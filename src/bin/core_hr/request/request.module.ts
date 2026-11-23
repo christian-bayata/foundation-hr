@@ -9,6 +9,8 @@ import {
   EmployeeRequestSchema,
 } from './entity/request.schema';
 import {
+  ApprovalRoute,
+  ApprovalRouteSchema,
   RequestActivity,
   RequestActivitySchema,
   RequestCounter,
@@ -31,6 +33,7 @@ import { RequestService } from './request.service';
 import { RequestFlowService } from './request-flow.service';
 import { RequestRepository } from './repository/request.repository';
 import {
+  ApprovalRouteRepository,
   RequestActivityRepository,
   RequestCounterRepository,
   RequestDelegationRepository,
@@ -50,6 +53,7 @@ import {
   imports: [
     MongooseModule.forFeature([
       { name: EmployeeRequest.name, schema: EmployeeRequestSchema },
+      { name: ApprovalRoute.name, schema: ApprovalRouteSchema },
       { name: RequestActivity.name, schema: RequestActivitySchema },
       { name: RequestDocument.name, schema: RequestDocumentSchema },
       { name: RequestDelegation.name, schema: RequestDelegationSchema },
@@ -73,6 +77,7 @@ import {
     RequestService,
     RequestFlowService,
     RequestRepository,
+    ApprovalRouteRepository,
     RequestActivityRepository,
     RequestDocumentRepository,
     RequestDelegationRepository,

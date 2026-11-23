@@ -12,11 +12,17 @@ import {
 import { NotificationService } from '../../generic/notification/notification.service';
 import { SystemRole } from '../../generic/auth/enum/role.enum';
 import {
+  ApproverRole,
+  DocumentSignatureRequirement,
   REQUEST_TYPE_LABELS,
   RequestType,
+  RequestTypeDirection,
+  WHO_MAY_RAISE_ROLES,
 } from '../../generic/setting/request-management/enum/request-management.enum';
 import { SettingsDomainOrganisationService } from '../../generic/setting/domain/settings.domain.organisation.service';
 import { EmployeeRepository } from '../employee/repository/employee.repository';
+import { CreateApprovalRouteDto } from '../../generic/setting/request-management/dto/create-approval-route.dto';
+import { UpdateApprovalRouteDto } from '../../generic/setting/request-management/dto/update-approval-route.dto';
 import {
   ApprovalChainPreviewDto,
   AddRequestDelegationDto,
@@ -69,6 +75,7 @@ import { getRequestFormDefinition } from './form/request-form.registry';
 import { RequestFormValidatorService } from './form/request-form-validator.service';
 import { EmployeeRequest, EmployeeRequestDocument } from './entity/request.schema';
 import {
+  ApprovalRouteRepository,
   RequestActivityRepository,
   RequestCounterRepository,
   RequestDelegationRepository,
@@ -132,6 +139,8 @@ export class RequestFlowService {
   constructor(
     @Inject(RequestRepository)
     private readonly requestRepository: RequestRepository,
+    @Inject(ApprovalRouteRepository)
+    private readonly approvalRouteRepository: ApprovalRouteRepository,
     @Inject(RequestActivityRepository)
     private readonly activityRepository: RequestActivityRepository,
     @Inject(RequestDocumentRepository)
@@ -833,6 +842,98 @@ export class RequestFlowService {
     }
   }
 
+  async createApprovalRoute(
+    organizationId: string,
+    dto: CreateApprovalRouteDto,
+  ) {
+    try {
+      const name = dto.name.trim();
+      const existing = await this.approvalRouteRepository.findByName(
+        organizationId,
+        name,
+      );
+      if (existing) {
+        AppResponse.error({
+          message: 'An approval route with this name already exists',
+          status: HttpStatus.CONFLICT,
+        });
+      }
+
+      const route = await this.approvalRouteRepository.create({
+        organizationId,
+        name,
+        approvers: dto.approvers,
+      });
+      return this.toApprovalRouteView(route);
+    } catch (error: any) {
+      error.location = `RequestFlowService.${this.createApprovalRoute.name}`;
+      AppResponse.error(error);
+      throw error;
+    }
+  }
+
+  async getApprovalRoutes(organizationId: string) {
+    try {
+      const routes = await this.approvalRouteRepository.findByOrganization(
+        organizationId,
+      );
+      return routes.map((route) => this.toApprovalRouteView(route));
+    } catch (error: any) {
+      error.location = `RequestFlowService.${this.getApprovalRoutes.name}`;
+      AppResponse.error(error);
+      throw error;
+    }
+  }
+
+  async updateApprovalRoute(
+    organizationId: string,
+    dto: UpdateApprovalRouteDto,
+  ) {
+    try {
+      const route = await this.getApprovalRouteOrFail(
+        organizationId,
+        dto.routeId,
+      );
+      const name = dto.name?.trim() ?? route.name;
+
+      if (name !== route.name) {
+        const existing = await this.approvalRouteRepository.findByName(
+          organizationId,
+          name,
+        );
+        if (existing) {
+          AppResponse.error({
+            message: 'An approval route with this name already exists',
+            status: HttpStatus.CONFLICT,
+          });
+        }
+      }
+
+      const updated = await this.approvalRouteRepository.updateById(
+        organizationId,
+        dto.routeId,
+        { name, approvers: dto.approvers ?? route.approvers },
+      );
+      return this.toApprovalRouteView(updated ?? route);
+    } catch (error: any) {
+      error.location = `RequestFlowService.${this.updateApprovalRoute.name}`;
+      AppResponse.error(error);
+      throw error;
+    }
+  }
+
+  async deleteApprovalRoute(organizationId: string, routeId: string) {
+    try {
+      await this.getApprovalRouteOrFail(organizationId, routeId);
+      await this.approvalRouteRepository.deleteById(organizationId, routeId);
+      return 'Approval route deleted';
+    } catch (error: any) {
+      error.location = `RequestFlowService.${this.deleteApprovalRoute.name}`;
+      AppResponse.error(error);
+      throw error;
+    }
+  }
+
   async getTypeCatalog(organizationId: string) {
     try {
       const configs = await this.typeConfigRepository.findByOrganization(
@@ -846,9 +947,13 @@ export class RequestFlowService {
           const config = configMap.get(type);
           return {
             type,
-            label: REQUEST_TYPE_LABELS[type],
-            category: definition.category ?? config?.category ?? 'general',
-            direction: definition.direction ?? RequestDirection.OUTGOING,
+            label: config?.label ?? REQUEST_TYPE_LABELS[type],
+            category: config?.category ?? definition.category ?? 'general',
+            direction:
+              config?.direction ??
+              this.toRequestTypeDirection(definition.direction),
+            customFields: config?.customFields ?? [],
+            routeId: config?.routeId ?? null,
             restricted: config?.restricted ?? definition.restricted ?? false,
             enabled: config?.enabled ?? true,
             whoMayRaise: config?.whoMayRaise ?? [],
@@ -874,21 +979,13 @@ export class RequestFlowService {
     dto: RequestTypeConfigDto,
   ) {
     try {
+      const data = this.buildTypeConfigData(dto);
+      await this.ensureTypeLabel(organizationId, dto.type, data);
+
       const config = await this.typeConfigRepository.upsert(
         organizationId,
         dto.type,
-        {
-          label: dto.label ?? REQUEST_TYPE_LABELS[dto.type as RequestType] ?? dto.type,
-          category: dto.category,
-          enabled: dto.enabled,
-          restricted: dto.restricted,
-          whoMayRaise: dto.whoMayRaise,
-          formKey: dto.formKey,
-          description: dto.description,
-          attachmentsRequired: dto.attachmentsRequired,
-          defaultWorkflowId: dto.defaultWorkflowId,
-          documentTemplateId: dto.documentTemplateId,
-        },
+        data,
       );
       return this.toTypeConfigView(config);
     } catch (error: any) {
@@ -900,18 +997,13 @@ export class RequestFlowService {
 
   async updateType(organizationId: string, dto: UpdateRequestTypeDto) {
     try {
+      const data = this.buildTypeConfigData(dto);
+      await this.ensureTypeLabel(organizationId, dto.requestType, data);
+
       const config = await this.typeConfigRepository.upsert(
         organizationId,
         dto.requestType,
-        {
-          label: REQUEST_TYPE_LABELS[dto.requestType],
-          enabled: dto.enabled,
-          restricted: dto.restricted,
-          whoMayRaise: dto.whoMayRaise,
-          formKey: dto.formKey,
-          description: dto.description,
-          attachmentsRequired: dto.attachmentsRequired,
-        },
+        data,
       );
       return this.toTypeConfigView(config);
     } catch (error: any) {
@@ -1223,15 +1315,36 @@ export class RequestFlowService {
   ) {
     try {
       const settings = await this.settingsRepository.ensure(organizationId);
+      const existing = settings.templates.find(
+        (template) => template.id === dto.id,
+      );
+      const signatureRequirement = this.normalizeSignatureRequirement(
+        dto.signatureRequirement ??
+          dto.signaturesNeeded ??
+          (dto.signatureRequired === undefined
+            ? existing?.signatureRequirement ??
+              (existing?.signatureRequired
+                ? DocumentSignatureRequirement.EMPLOYEE_AND_LINE_MANAGER
+                : DocumentSignatureRequirement.NONE)
+            : dto.signatureRequired
+              ? DocumentSignatureRequirement.EMPLOYEE_AND_LINE_MANAGER
+              : DocumentSignatureRequirement.NONE),
+      );
+      const body =
+        dto.body ?? dto.letterBody ?? dto.content ?? existing?.body ?? null;
+
       const templates = [
         ...settings.templates.filter((template) => template.id !== dto.id),
         {
           id: dto.id,
-          requestType: dto.requestType,
+          requestType: dto.requestType ?? existing?.requestType ?? null,
           name: dto.name,
-          url: dto.url ?? null,
-          signatureRequired: dto.signatureRequired ?? false,
-          storeIssuedDocs: dto.storeIssuedDocs ?? true,
+          url: dto.url ?? existing?.url ?? null,
+          body,
+          signatureRequirement,
+          signatureRequired:
+            signatureRequirement !== DocumentSignatureRequirement.NONE,
+          storeIssuedDocs: dto.storeIssuedDocs ?? existing?.storeIssuedDocs ?? true,
         },
       ];
       const updated = await this.settingsRepository.update(organizationId, {
@@ -2675,6 +2788,112 @@ export class RequestFlowService {
     };
   }
 
+  private toApprovalRouteView(route: {
+    _id: unknown;
+    name: string;
+    approvers: ApproverRole[];
+    createdAt?: Date;
+    updatedAt?: Date;
+  }) {
+    return {
+      id: String(route._id),
+      name: route.name,
+      approvers: route.approvers,
+      createdAt: this.formatDateTime(route.createdAt),
+      updatedAt: this.formatDateTime(route.updatedAt),
+    };
+  }
+
+  private async getApprovalRouteOrFail(organizationId: string, routeId: string) {
+    if (!Types.ObjectId.isValid(routeId)) {
+      AppResponse.error({
+        message: 'Approval route not found',
+        status: HttpStatus.NOT_FOUND,
+      });
+    }
+
+    const route = await this.approvalRouteRepository.findById(
+      organizationId,
+      routeId,
+    );
+    if (!route) {
+      AppResponse.error({
+        message: 'Approval route not found',
+        status: HttpStatus.NOT_FOUND,
+      });
+    }
+    return route!;
+  }
+
+  private normalizeSignatureRequirement(
+    requirement?: DocumentSignatureRequirement,
+  ): DocumentSignatureRequirement {
+    switch (requirement) {
+      case DocumentSignatureRequirement.EMPLOYEE_AND_MANAGER:
+        return DocumentSignatureRequirement.EMPLOYEE_AND_LINE_MANAGER;
+      case DocumentSignatureRequirement.EMPLOYEE:
+        return DocumentSignatureRequirement.EMPLOYEE_ONLY;
+      case DocumentSignatureRequirement.HR_ADMIN:
+        return DocumentSignatureRequirement.HR_ADMIN_ONLY;
+      case undefined:
+        return DocumentSignatureRequirement.NONE;
+      default:
+        return requirement;
+    }
+  }
+
+  private toRequestTypeDirection(direction?: string): RequestTypeDirection {
+    return direction === RequestDirection.INCOMING
+      ? RequestTypeDirection.FROM_EMPLOYEE
+      : RequestTypeDirection.TO_EMPLOYEE;
+  }
+
+  private definedValues<T extends Record<string, unknown>>(data: T): Partial<T> {
+    return Object.fromEntries(
+      Object.entries(data).filter(([, value]) => value !== undefined),
+    ) as Partial<T>;
+  }
+
+  private buildTypeConfigData(dto: RequestTypeConfigDto | UpdateRequestTypeDto) {
+    return this.definedValues({
+      label: dto.label,
+      category: dto.category,
+      enabled: dto.enabled,
+      restricted: dto.restricted,
+      whoMayRaise: dto.whoRaises
+        ? WHO_MAY_RAISE_ROLES[dto.whoRaises]
+        : dto.whoMayRaise,
+      customFields: dto.customFields?.map((field) => ({
+        label: field.label,
+        type: field.type,
+        options: field.options ?? [],
+      })),
+      direction: dto.direction,
+      routeId: dto.routeId,
+      formKey: dto.formKey,
+      description: dto.description,
+      attachmentsRequired: dto.attachmentsRequired,
+      defaultWorkflowId: dto.defaultWorkflowId,
+      documentTemplateId: dto.documentTemplateId,
+    });
+  }
+
+  private async ensureTypeLabel(
+    organizationId: string,
+    type: string,
+    data: { label?: string },
+  ) {
+    if (data.label !== undefined) return;
+
+    const existing = await this.typeConfigRepository.findByType(
+      organizationId,
+      type,
+    );
+    if (!existing) {
+      data.label = REQUEST_TYPE_LABELS[type as RequestType] ?? type;
+    }
+  }
+
   private toTypeConfigView(config: {
     _id?: unknown;
     type: string;
@@ -2683,6 +2902,9 @@ export class RequestFlowService {
     enabled: boolean;
     restricted: boolean;
     whoMayRaise: SystemRole[];
+    customFields?: { label: string; type: string; options?: string[] }[];
+    direction?: RequestTypeDirection;
+    routeId?: string | null;
     formKey: string | null;
     description: string | null;
     attachmentsRequired: boolean;
@@ -2697,6 +2919,9 @@ export class RequestFlowService {
       enabled: config.enabled,
       restricted: config.restricted,
       whoMayRaise: config.whoMayRaise,
+      customFields: config.customFields ?? [],
+      direction: config.direction ?? RequestTypeDirection.TO_EMPLOYEE,
+      routeId: config.routeId ?? null,
       formKey: config.formKey,
       description: config.description,
       attachmentsRequired: config.attachmentsRequired,
@@ -2734,7 +2959,27 @@ export class RequestFlowService {
           settings.visibility?.withdrawnRetentionMonths ?? 12,
         hrAdminOnlyExport: settings.visibility?.hrAdminOnlyExport ?? true,
       },
-      templates: settings.templates ?? [],
+      templates: (settings.templates ?? []).map((template) => {
+        const signatureRequirement = this.normalizeSignatureRequirement(
+          template.signatureRequirement ??
+            (template.signatureRequired
+              ? DocumentSignatureRequirement.EMPLOYEE_AND_LINE_MANAGER
+              : DocumentSignatureRequirement.NONE),
+        );
+        const plain =
+          typeof (template as any).toObject === 'function'
+            ? (template as any).toObject()
+            : template;
+        return {
+          ...plain,
+          requestType: template.requestType ?? null,
+          body: template.body ?? null,
+          letterBody: template.body ?? null,
+          signatureRequirement,
+          signatureRequired:
+            signatureRequirement !== DocumentSignatureRequirement.NONE,
+        };
+      }),
     };
   }
 

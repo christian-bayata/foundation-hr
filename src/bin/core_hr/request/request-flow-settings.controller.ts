@@ -17,6 +17,9 @@ import { RequiresSystemSettings } from '../../../common/decorators/requires-syst
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { RoleGuard } from '../../../common/guards/role.guard';
 import { SystemRole } from '../../generic/auth/enum/role.enum';
+import { ApprovalRouteQueryDto } from '../../generic/setting/request-management/dto/approval-route-query.dto';
+import { CreateApprovalRouteDto } from '../../generic/setting/request-management/dto/create-approval-route.dto';
+import { UpdateApprovalRouteDto } from '../../generic/setting/request-management/dto/update-approval-route.dto';
 import { RetrieveRequestFormDto } from './dto/request.dto';
 import {
   AddRequestDelegationDto,
@@ -42,6 +45,69 @@ import { RequestFlowService } from './request-flow.service';
 @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
 export class RequestFlowSettingsController {
   constructor(private readonly requestFlowService: RequestFlowService) {}
+
+  @Post('route/create')
+  @HttpCode(HttpStatus.CREATED)
+  async createApprovalRoute(
+    @CurrentUser() user: ICurrentUser,
+    @Body() dto: CreateApprovalRouteDto,
+  ) {
+    const data = await this.requestFlowService.createApprovalRoute(
+      user.organizationId!,
+      dto,
+    );
+    return AppResponse.success(
+      'Approval route created successfully',
+      201,
+      data,
+    );
+  }
+
+  @Get('route/retrieve/all')
+  async getApprovalRoutes(@CurrentUser() user: ICurrentUser) {
+    const data = await this.requestFlowService.getApprovalRoutes(
+      user.organizationId!,
+    );
+    return AppResponse.success(
+      'Approval routes retrieved successfully',
+      200,
+      data,
+    );
+  }
+
+  @Patch('route/update')
+  @HttpCode(HttpStatus.OK)
+  async updateApprovalRoute(
+    @CurrentUser() user: ICurrentUser,
+    @Body() dto: UpdateApprovalRouteDto,
+  ) {
+    const data = await this.requestFlowService.updateApprovalRoute(
+      user.organizationId!,
+      dto,
+    );
+    return AppResponse.success(
+      'Approval route updated successfully',
+      200,
+      data,
+    );
+  }
+
+  @Delete('route/delete')
+  @HttpCode(HttpStatus.OK)
+  async deleteApprovalRoute(
+    @CurrentUser() user: ICurrentUser,
+    @Query() query: ApprovalRouteQueryDto,
+  ) {
+    const data = await this.requestFlowService.deleteApprovalRoute(
+      user.organizationId!,
+      query.routeId,
+    );
+    return AppResponse.success(
+      'Approval route deleted successfully',
+      200,
+      data,
+    );
+  }
 
   @Get('settings/retrieve')
   async getSettings(@CurrentUser() user: ICurrentUser) {

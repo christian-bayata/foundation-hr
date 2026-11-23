@@ -1,7 +1,13 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
 import { SystemRole } from '../../../generic/auth/enum/role.enum';
-import { RequestType } from '../../../generic/setting/request-management/enum/request-management.enum';
+import {
+  ApproverRole,
+  DocumentSignatureRequirement,
+  RequestCustomFieldType,
+  RequestType,
+  RequestTypeDirection,
+} from '../../../generic/setting/request-management/enum/request-management.enum';
 import {
   RequestActivityType,
   RequestDelegationStatus,
@@ -15,6 +21,7 @@ export type RequestViewLogDocument = RequestViewLog & Document;
 export type RequestTypeConfigDocument = RequestTypeConfig & Document;
 export type RequestSettingsDocument = RequestSettings & Document;
 export type RequestCounterDocument = RequestCounter & Document;
+export type ApprovalRouteDocument = ApprovalRoute & Document;
 
 @Schema({ timestamps: true })
 export class RequestActivity {
@@ -160,6 +167,22 @@ export class RequestViewLog {
   updatedAt?: Date;
 }
 
+@Schema({ _id: false })
+export class RequestCustomField {
+  @Prop({ type: String, required: true })
+  label: string;
+
+  @Prop({
+    type: String,
+    enum: Object.values(RequestCustomFieldType),
+    required: true,
+  })
+  type: RequestCustomFieldType;
+
+  @Prop({ type: [String], default: [] })
+  options: string[];
+}
+
 @Schema({ timestamps: true })
 export class RequestTypeConfig {
   @Prop({ type: String, required: true })
@@ -197,6 +220,19 @@ export class RequestTypeConfig {
 
   @Prop({ type: String, default: null })
   documentTemplateId: string | null;
+
+  @Prop({ type: String, default: null })
+  routeId: string | null;
+
+  @Prop({
+    type: String,
+    enum: Object.values(RequestTypeDirection),
+    default: RequestTypeDirection.TO_EMPLOYEE,
+  })
+  direction: RequestTypeDirection;
+
+  @Prop({ type: [RequestCustomField], default: [] })
+  customFields: RequestCustomField[];
 
   createdAt?: Date;
   updatedAt?: Date;
@@ -264,14 +300,24 @@ export class RequestTemplateSettings {
   @Prop({ type: String, required: true })
   id: string;
 
-  @Prop({ type: String, enum: Object.values(RequestType), required: true })
-  requestType: RequestType;
+  @Prop({ type: String, enum: Object.values(RequestType), default: null })
+  requestType: RequestType | null;
 
   @Prop({ type: String, required: true })
   name: string;
 
   @Prop({ type: String, default: null })
   url: string | null;
+
+  @Prop({ type: String, default: null })
+  body: string | null;
+
+  @Prop({
+    type: String,
+    enum: Object.values(DocumentSignatureRequirement),
+    default: DocumentSignatureRequirement.NONE,
+  })
+  signatureRequirement: DocumentSignatureRequirement;
 
   @Prop({ type: Boolean, default: false })
   signatureRequired: boolean;
@@ -315,6 +361,32 @@ export class RequestCounter {
   createdAt?: Date;
   updatedAt?: Date;
 }
+
+@Schema({ timestamps: true })
+export class ApprovalRoute {
+  @Prop({ type: String, required: true })
+  organizationId: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  name: string;
+
+  @Prop({
+    type: [String],
+    enum: Object.values(ApproverRole),
+    required: true,
+    default: [],
+  })
+  approvers: ApproverRole[];
+
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+export const ApprovalRouteSchema = SchemaFactory.createForClass(ApprovalRoute);
+ApprovalRouteSchema.index(
+  { organizationId: 1, name: 1 },
+  { name: 'approval_route_org_name_idx', unique: true },
+);
 
 export const RequestActivitySchema =
   SchemaFactory.createForClass(RequestActivity);

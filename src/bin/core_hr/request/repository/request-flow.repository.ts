@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import {
+  ApprovalRoute,
+  ApprovalRouteDocument,
   RequestActivity,
   RequestActivityDocument,
   RequestCounter,
@@ -17,6 +19,63 @@ import {
   RequestViewLog,
   RequestViewLogDocument,
 } from '../entity/request-flow.schema';
+
+@Injectable()
+export class ApprovalRouteRepository {
+  constructor(
+    @InjectModel(ApprovalRoute.name)
+    private readonly model: Model<ApprovalRouteDocument>,
+  ) {}
+
+  async create(data: Partial<ApprovalRoute>): Promise<ApprovalRouteDocument> {
+    return this.model.create(data as any) as unknown as Promise<ApprovalRouteDocument>;
+  }
+
+  async findByOrganization(
+    organizationId: string,
+  ): Promise<ApprovalRouteDocument[]> {
+    return this.model
+      .find({ organizationId } as any)
+      .sort({ name: 1 })
+      .exec() as unknown as Promise<ApprovalRouteDocument[]>;
+  }
+
+  async findById(
+    organizationId: string,
+    routeId: string,
+  ): Promise<ApprovalRouteDocument | null> {
+    return this.model
+      .findOne({ _id: routeId, organizationId } as any)
+      .exec() as unknown as Promise<ApprovalRouteDocument | null>;
+  }
+
+  async findByName(
+    organizationId: string,
+    name: string,
+  ): Promise<ApprovalRouteDocument | null> {
+    return this.model
+      .findOne({ organizationId, name } as any)
+      .exec() as unknown as Promise<ApprovalRouteDocument | null>;
+  }
+
+  async updateById(
+    organizationId: string,
+    routeId: string,
+    data: Partial<ApprovalRoute>,
+  ): Promise<ApprovalRouteDocument | null> {
+    return this.model
+      .findOneAndUpdate(
+        { _id: routeId, organizationId } as any,
+        { $set: data },
+        { new: true },
+      )
+      .exec() as unknown as Promise<ApprovalRouteDocument | null>;
+  }
+
+  async deleteById(organizationId: string, routeId: string): Promise<void> {
+    await this.model.deleteOne({ _id: routeId, organizationId } as any).exec();
+  }
+}
 
 @Injectable()
 export class RequestActivityRepository {

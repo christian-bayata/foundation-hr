@@ -15,9 +15,16 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 import { SystemRole } from '../../../generic/auth/enum/role.enum';
-import { RequestType } from '../../../generic/setting/request-management/enum/request-management.enum';
+import {
+  DocumentSignatureRequirement,
+  RequestCustomFieldType,
+  RequestType,
+  RequestTypeDirection,
+  WhoMayRaiseOption,
+} from '../../../generic/setting/request-management/enum/request-management.enum';
 import { RequestDirection, RequestStepActionKind } from '../enum/request-flow.enum';
 import { EmployeeRequestStatus } from '../enum/request.enum';
 
@@ -388,6 +395,23 @@ export class RetrieveRequestDocumentDto {
   documentId: string;
 }
 
+export class RequestCustomFieldDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(160)
+  label: string;
+
+  @IsEnum(RequestCustomFieldType, {
+    message: 'Custom field type is not valid.',
+  })
+  type: RequestCustomFieldType;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  options?: string[];
+}
+
 export class RequestTypeConfigDto {
   @IsString()
   @IsNotEmpty()
@@ -415,6 +439,24 @@ export class RequestTypeConfigDto {
   whoMayRaise?: SystemRole[];
 
   @IsOptional()
+  @IsEnum(WhoMayRaiseOption)
+  whoRaises?: WhoMayRaiseOption;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => RequestCustomFieldDto)
+  customFields?: RequestCustomFieldDto[];
+
+  @IsOptional()
+  @IsEnum(RequestTypeDirection)
+  direction?: RequestTypeDirection;
+
+  @IsOptional()
+  @IsString()
+  routeId?: string;
+
+  @IsOptional()
   @IsString()
   formKey?: string;
 
@@ -440,6 +482,18 @@ export class UpdateRequestTypeDto {
   requestType: RequestType;
 
   @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(160)
+  label?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(120)
+  category?: string;
+
+  @IsOptional()
   @IsBoolean()
   enabled?: boolean;
 
@@ -453,6 +507,24 @@ export class UpdateRequestTypeDto {
   whoMayRaise?: SystemRole[];
 
   @IsOptional()
+  @IsEnum(WhoMayRaiseOption)
+  whoRaises?: WhoMayRaiseOption;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => RequestCustomFieldDto)
+  customFields?: RequestCustomFieldDto[];
+
+  @IsOptional()
+  @IsEnum(RequestTypeDirection)
+  direction?: RequestTypeDirection;
+
+  @IsOptional()
+  @IsString()
+  routeId?: string;
+
+  @IsOptional()
   @IsString()
   formKey?: string;
 
@@ -463,6 +535,14 @@ export class UpdateRequestTypeDto {
   @IsOptional()
   @IsBoolean()
   attachmentsRequired?: boolean;
+
+  @IsOptional()
+  @IsString()
+  defaultWorkflowId?: string;
+
+  @IsOptional()
+  @IsString()
+  documentTemplateId?: string;
 }
 
 export class ToggleRequestTypeDto {
@@ -587,8 +667,9 @@ export class RequestTemplateDto {
   @IsNotEmpty()
   id: string;
 
+  @IsOptional()
   @IsEnum(RequestType)
-  requestType: RequestType;
+  requestType?: RequestType;
 
   @IsString()
   @IsNotEmpty()
@@ -597,6 +678,26 @@ export class RequestTemplateDto {
   @IsOptional()
   @IsUrl()
   url?: string;
+
+  @IsOptional()
+  @IsString()
+  body?: string;
+
+  @IsOptional()
+  @IsString()
+  letterBody?: string;
+
+  @IsOptional()
+  @IsString()
+  content?: string;
+
+  @IsOptional()
+  @IsEnum(DocumentSignatureRequirement)
+  signatureRequirement?: DocumentSignatureRequirement;
+
+  @IsOptional()
+  @IsEnum(DocumentSignatureRequirement)
+  signaturesNeeded?: DocumentSignatureRequirement;
 
   @IsOptional()
   @IsBoolean()
