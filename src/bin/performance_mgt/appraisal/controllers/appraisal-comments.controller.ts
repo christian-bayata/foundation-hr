@@ -42,6 +42,7 @@ export class AppraisalCommentsController {
   ) {
     return this.appraisalCommentsService.listComments(
       user.organizationId!,
+      user,
       query,
     );
   }
@@ -69,6 +70,7 @@ export class AppraisalCommentsController {
   ) {
     return this.appraisalCommentsService.removeComment(
       user.organizationId!,
+      user,
       commentId,
     );
   }

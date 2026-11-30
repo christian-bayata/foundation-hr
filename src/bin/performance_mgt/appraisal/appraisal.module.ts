@@ -55,6 +55,7 @@ import { AppraisalsController } from './controllers/appraisals.controller';
 import { AppraisalReviewsController } from './controllers/appraisal-reviews.controller';
 import { AppraisalCommentsController } from './controllers/appraisal-comments.controller';
 import { AppraisalParticipantsController } from './controllers/appraisal-participants.controller';
+import { EmployeeAppraisalsController } from './controllers/employee-appraisals.controller';
 import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
 import {
   UserRole,
@@ -88,6 +89,7 @@ import {
   controllers: [
     AppraisalCyclesController,
     AppraisalsController,
+    EmployeeAppraisalsController,
     AppraisalReviewsController,
     AppraisalCommentsController,
     AppraisalParticipantsController,

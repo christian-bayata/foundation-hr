@@ -1,4 +1,5 @@
 import {
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -20,9 +21,11 @@ export class AppraisalCommentsService {
 
   async listComments(
     organizationId: string,
+    user: ICurrentUser,
     query: ListAppraisalCommentsQueryDto,
   ) {
-    await this.requireAppraisal(organizationId, query.appraisalId);
+    const appraisal = await this.requireAppraisal(organizationId, query.appraisalId);
+    this.assertAppraisalAccess(appraisal, user);
     const items = await this.commentRepository.list(organizationId, query);
 
     return AppResponse.success('Appraisal comments retrieved', 200, {
@@ -40,6 +43,7 @@ export class AppraisalCommentsService {
       organizationId,
       dto.appraisalId,
     );
+    this.assertAppraisalAccess(appraisal, user);
     const author = await this.resolveAuthor(organizationId, user);
 
     const comment = await this.commentRepository.create({
@@ -62,6 +66,7 @@ export class AppraisalCommentsService {
 
   async removeComment(
     organizationId: string,
+    user: ICurrentUser,
     commentId: string,
   ) {
     const comment = await this.commentRepository.findById(
@@ -71,6 +76,12 @@ export class AppraisalCommentsService {
     if (!comment) {
       throw new NotFoundException('Appraisal comment not found');
     }
+
+    const appraisal = await this.requireAppraisal(
+      organizationId,
+      comment.appraisalId,
+    );
+    this.assertCommentManageAccess(appraisal, comment, user);
 
     await this.commentRepository.deleteById(commentId);
 
@@ -111,5 +122,35 @@ export class AppraisalCommentsService {
       throw new NotFoundException('Appraisal not found');
     }
     return appraisal;
+  }
+
+  private isEmployeeUser(user: ICurrentUser): boolean {
+    return user.userType === 'EMPLOYEE';
+  }
+
+  private assertAppraisalAccess(
+    appraisal: { employeeId: string },
+    user: ICurrentUser,
+  ): void {
+    if (!this.isEmployeeUser(user)) {
+      return;
+    }
+    if (!user.employeeId || user.employeeId !== appraisal.employeeId) {
+      throw new ForbiddenException('You can only access your own appraisal.');
+    }
+  }
+
+  private assertCommentManageAccess(
+    appraisal: { employeeId: string },
+    comment: { authorId: string | null },
+    user: ICurrentUser,
+  ): void {
+    if (!this.isEmployeeUser(user)) {
+      return;
+    }
+    this.assertAppraisalAccess(appraisal, user);
+    if (!comment.authorId || comment.authorId !== user.userId) {
+      throw new ForbiddenException('You can only remove your own comment.');
+    }
   }
 }

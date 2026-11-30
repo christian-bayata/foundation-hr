@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -16,6 +17,7 @@ import { AppraisalReviewRepository } from '../repositories/appraisal-review.repo
 import { AppraisalBehaviouralRepository } from '../repositories/appraisal-behavioural.repository';
 import { AppraisalCommentRepository } from '../repositories/appraisal-comment.repository';
 import { ListAppraisalsQueryDto } from '../dto/list-appraisals-query.dto';
+import { ListMyAppraisalsQueryDto } from '../dto/list-my-appraisals-query.dto';
 import { RerouteAppraisalDto } from '../dto/reroute-appraisal.dto';
 import { CalibrateAppraisalDto } from '../dto/calibrate-appraisal.dto';
 import { RecomputeAppraisalDto } from '../dto/recompute-appraisal.dto';
@@ -99,6 +101,104 @@ export class AppraisalsService {
       cycleId: cycle._id.toString(),
       ...this.buildSummary(statusCounts),
     });
+  }
+
+  async listMyAppraisals(
+    organizationId: string,
+    user: ICurrentUser,
+    query: ListMyAppraisalsQueryDto,
+  ) {
+    const employeeId = this.requireEmployeeId(user);
+    const cycle = await this.resolveCycle(organizationId, query.cycleId);
+    const result = await this.appraisalRepository.paginatedList(
+      { ...query, employeeId },
+      organizationId,
+      cycle._id.toString(),
+    );
+    const statusCounts = await this.myStatusCounts(
+      organizationId,
+      cycle._id.toString(),
+      employeeId,
+    );
+
+    return AppResponse.success('My appraisals retrieved', 200, {
+      items: result.items.map((item) => this.toListItem(item)),
+      count: result.total,
+      batch: query.batch ?? 1,
+      limit: query.limit ?? 10,
+      cycle: {
+        id: cycle._id.toString(),
+        name: cycle.name,
+        code: cycle.code,
+        startDate: cycle.startDate,
+        endDate: cycle.endDate,
+      },
+      summary: this.buildSummary(statusCounts),
+    });
+  }
+
+  async getMySummary(
+    organizationId: string,
+    user: ICurrentUser,
+    query: ListMyAppraisalsQueryDto,
+  ) {
+    const employeeId = this.requireEmployeeId(user);
+    const cycle = await this.resolveCycle(organizationId, query.cycleId);
+    const statusCounts = await this.myStatusCounts(
+      organizationId,
+      cycle._id.toString(),
+      employeeId,
+    );
+
+    return AppResponse.success('My appraisal summary retrieved', 200, {
+      cycleId: cycle._id.toString(),
+      ...this.buildSummary(statusCounts),
+    });
+  }
+
+  async getMyOptions(organizationId: string) {
+    return this.getOptions(organizationId);
+  }
+
+  async getMyAppraisal(
+    organizationId: string,
+    user: ICurrentUser,
+    appraisalId: string,
+  ) {
+    await this.requireOwnedAppraisal(organizationId, user, appraisalId);
+    return this.getAppraisal(organizationId, appraisalId);
+  }
+
+  async getMyScorecard(
+    organizationId: string,
+    user: ICurrentUser,
+    appraisalId: string,
+  ) {
+    await this.requireOwnedAppraisal(organizationId, user, appraisalId);
+    return this.getScorecard(organizationId, appraisalId);
+  }
+
+  async getMyBehavioural(
+    organizationId: string,
+    user: ICurrentUser,
+    appraisalId: string,
+  ) {
+    await this.requireOwnedAppraisal(organizationId, user, appraisalId);
+    return this.getBehavioural(organizationId, appraisalId);
+  }
+
+  async getMyReviews(
+    organizationId: string,
+    user: ICurrentUser,
+    appraisalId: string,
+  ) {
+    await this.requireOwnedAppraisal(organizationId, user, appraisalId);
+    return this.getReviews(organizationId, appraisalId);
+  }
+
+  async getMyHistory(organizationId: string, user: ICurrentUser) {
+    const employeeId = this.requireEmployeeId(user);
+    return this.getHistory(organizationId, employeeId);
   }
 
   async getOptions(organizationId: string) {
@@ -790,6 +890,38 @@ export class AppraisalsService {
       throw new NotFoundException('Appraisal not found');
     }
     return appraisal;
+  }
+
+  private requireEmployeeId(user: ICurrentUser): string {
+    if (!user.employeeId) {
+      throw new ForbiddenException('Employee profile not found for user.');
+    }
+    return user.employeeId;
+  }
+
+  private async requireOwnedAppraisal(
+    organizationId: string,
+    user: ICurrentUser,
+    appraisalId: string,
+  ): Promise<AppraisalDocument> {
+    const employeeId = this.requireEmployeeId(user);
+    const appraisal = await this.requireAppraisal(organizationId, appraisalId);
+    if (appraisal.employeeId !== employeeId) {
+      throw new ForbiddenException('You can only access your own appraisal.');
+    }
+    return appraisal;
+  }
+
+  private async myStatusCounts(
+    organizationId: string,
+    cycleId: string,
+    employeeId: string,
+  ): Promise<Record<string, number>> {
+    return this.appraisalRepository.statusCounts(
+      organizationId,
+      cycleId,
+      employeeId,
+    );
   }
 
   private escapeCsv(value: string): string {

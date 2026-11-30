@@ -14,6 +14,7 @@ export interface ListAppraisalsFilters {
   departmentId?: string;
   status?: AppraisalStatus;
   ratingTag?: AppraisalRatingTag;
+  employeeId?: string;
   batch?: number;
   limit?: number;
   sortBy?: string;
@@ -160,6 +161,7 @@ export class AppraisalRepository {
     const filter: Record<string, unknown> = {
       organizationId,
       cycleId,
+      ...(filters.employeeId && { employeeId: filters.employeeId }),
       ...(filters.role && { jobTitleCode: filters.role }),
       ...(filters.departmentCode && {
         departmentCode: filters.departmentCode,
@@ -204,10 +206,17 @@ export class AppraisalRepository {
   async statusCounts(
     organizationId: string,
     cycleId: string,
+    employeeId?: string,
   ): Promise<Record<string, number>> {
     const rows = await this.appraisalModel
       .aggregate<{ _id: string; count: number }>([
-        { $match: { organizationId, cycleId } },
+        {
+          $match: {
+            organizationId,
+            cycleId,
+            ...(employeeId && { employeeId }),
+          },
+        },
         { $group: { _id: '$status', count: { $sum: 1 } } },
       ])
       .exec();

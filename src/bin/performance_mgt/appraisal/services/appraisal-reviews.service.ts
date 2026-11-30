@@ -242,7 +242,7 @@ export class AppraisalReviewsService {
   ) {
     const appraisal = await this.requireAppraisal(organizationId, appraisalId);
     this.assertNotSkipped(appraisal);
-    this.assertSelfStageAccess(appraisal, user, dto.stage);
+    this.assertStageAccess(appraisal, user, dto.stage);
 
     await this.applyBehavioural(
       organizationId,
@@ -285,7 +285,7 @@ export class AppraisalReviewsService {
   ) {
     const appraisal = await this.requireAppraisal(organizationId, appraisalId);
     this.assertNotSkipped(appraisal);
-    this.assertSelfStageAccess(appraisal, user, dto.stage);
+    this.assertStageAccess(appraisal, user, dto.stage);
 
     await this.applyGoalActuals(
       organizationId,
@@ -456,6 +456,19 @@ export class AppraisalReviewsService {
         'You can only complete your own self-assessment.',
       );
     }
+  }
+
+  private assertStageAccess(
+    appraisal: AppraisalDocument,
+    user: ICurrentUser,
+    stage: AppraisalStage,
+  ) {
+    if (user.userType === 'EMPLOYEE' && stage !== AppraisalStage.SELF) {
+      throw new ForbiddenException(
+        'Employees can only submit self-assessment stage data.',
+      );
+    }
+    this.assertSelfStageAccess(appraisal, user, stage);
   }
 
   private async requireAppraisal(

@@ -7,6 +7,7 @@ export * from './create-calibration-session.dto';
 export * from './list-appraisal-comments.dto';
 export * from './list-appraisal-cycles-query.dto';
 export * from './list-appraisals-query.dto';
+export * from './list-my-appraisals-query.dto';
 export * from './list-calibration-sessions-query.dto';
 export * from './recompute-appraisal.dto';
 export * from './reroute-appraisal.dto';
