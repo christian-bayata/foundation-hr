@@ -12,6 +12,7 @@ import {
   LeaveRequestSchema,
 } from './entity/leave-request.schema';
 import { LeaveController } from './leave.controller';
+import { LeaveSelfServiceController } from './leave-self-service.controller';
 import { LeaveService } from './leave.service';
 import { LeaveBalanceRepository } from './repository/leave-balance.repository';
 import { LeaveRequestRepository } from './repository/leave-request.repository';
@@ -32,7 +33,7 @@ import {
     OrganizationModule,
     NotificationModule,
   ],
-  controllers: [LeaveController],
+  controllers: [LeaveController, LeaveSelfServiceController],
   providers: [
     LeaveService,
     LeaveRequestRepository,

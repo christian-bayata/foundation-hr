@@ -11,14 +11,22 @@ import { OrganizationDepartmentRepository } from '../organization/repository/org
 import { OrganizationRepository } from '../organization/repository/organization.repository';
 import {
   ApproveLeaveRequestDto,
+  CancelLeaveRequestDto,
+  CreateLeaveRequestDto,
   LeaveSummaryQueryDto,
   ListLeaveRequestQueryDto,
+  ListMyLeaveRequestsQueryDto,
+  MyLeaveSummaryQueryDto,
   RejectLeaveRequestDto,
   RetrieveLeaveRequestDto,
+  UpdateLeaveRequestDto,
 } from './dto/leave.dto';
 import { LeaveBalanceDocument } from './entity/leave-balance.schema';
 import { LeaveRequestDocument } from './entity/leave-request.schema';
-import { LeaveRequestStatus } from './enum/leave.enum';
+import {
+  LeaveRequestStatus,
+  LeaveRequestViewStatus,
+} from './enum/leave.enum';
 import {
   LeaveBalanceDefault,
   LeaveBalanceRepository,
@@ -53,6 +61,11 @@ interface LeaveTypeBalance {
   usedDays: number;
   pendingDays: number;
   remainingDays: number;
+}
+
+interface LeaveSettings {
+  categories: LeaveCategory[];
+  leaveBalance: number;
 }
 
 interface LeaveSummaryEmployee {
@@ -220,11 +233,9 @@ export class LeaveService {
       const yearStart = new Date(year, 0, 1);
       const yearEnd = new Date(year, 11, 31, 23, 59, 59, 999);
 
-      const organization = await this.organizationRepository.findOrg(
-        { _id: organizationId },
-        'leaveManagement',
+      const { categories, leaveBalance } = await this.getLeaveSettings(
+        organizationId,
       );
-      const categories = organization?.leaveManagement?.leaveCategories ?? [];
 
       const allEmployees = await this.employeeRepository.findByOrganization(
         organizationId,
@@ -236,6 +247,7 @@ export class LeaveService {
       const balanceDefaults = this.buildBalanceDefaults(
         employeeIds,
         categories,
+        leaveBalance,
       );
       await this.leaveBalanceRepository.upsertDefaults(
         organizationId,
@@ -282,6 +294,7 @@ export class LeaveService {
         employees,
         balanceMap,
         requests,
+        leaveBalance,
       );
 
       const pageEmployees = employees.slice((batch - 1) * limit, batch * limit);
@@ -293,6 +306,7 @@ export class LeaveService {
           requests,
           departmentMap,
           jobTitleMap,
+          leaveBalance,
         ),
       );
 
@@ -387,6 +401,280 @@ export class LeaveService {
     }
   }
 
+  async listMyRequests(
+    organizationId: string,
+    user: ICurrentUser,
+    query: ListMyLeaveRequestsQueryDto,
+  ) {
+    try {
+      const employeeId = this.requireEmployeeId(user);
+      const batch = query.batch ?? 1;
+      const limit = query.limit ?? 10;
+      const where = this.buildMyRequestWhere(organizationId, employeeId, query);
+
+      const { items, total } = await this.leaveRequestRepository.paginatedQuery(
+        where,
+        { createdAt: -1 },
+        batch,
+        limit,
+      );
+
+      return {
+        data: items.map((request) => this.toMyLeaveRequestView(request)),
+        count: total,
+        page: batch,
+        limit,
+      };
+    } catch (error: unknown) {
+      this.handleError(error, this.listMyRequests.name);
+    }
+  }
+
+  async retrieveMyRequest(
+    organizationId: string,
+    user: ICurrentUser,
+    dto: RetrieveLeaveRequestDto,
+  ) {
+    try {
+      const employeeId = this.requireEmployeeId(user);
+      const request = await this.findMyRequestOrFail(
+        organizationId,
+        employeeId,
+        dto.leaveRequestId,
+      );
+
+      return this.toMyLeaveRequestView(request);
+    } catch (error: unknown) {
+      this.handleError(error, this.retrieveMyRequest.name);
+    }
+  }
+
+  async createRequest(
+    organizationId: string,
+    user: ICurrentUser,
+    dto: CreateLeaveRequestDto,
+  ) {
+    try {
+      const employeeId = this.requireEmployeeId(user);
+      const employee = await this.findEmployeeForUser(organizationId, user);
+      const settings = await this.getLeaveSettings(organizationId);
+      const category = this.findCategoryOrFail(settings, dto.leaveCategoryId);
+      const { start, end } = this.assertDateRange(dto.startDate, dto.endDate);
+
+      await this.assertSufficientBalance(
+        organizationId,
+        employeeId,
+        category,
+        start.getFullYear(),
+        dto.durationDays,
+        settings,
+      );
+
+      const employeeSnapshot = await this.buildEmployeeSnapshot(
+        organizationId,
+        employee,
+      );
+      const created = await this.leaveRequestRepository.create({
+        organizationId,
+        employeeId,
+        employee: employeeSnapshot,
+        leaveCategoryId: category.id,
+        leaveCategory: { id: category.id, label: category.label },
+        startDate: start,
+        endDate: end,
+        durationDays: dto.durationDays,
+        reliefStaff: this.normaliseOptionalString(dto.reliefStaff),
+        note: this.normaliseOptionalString(dto.note),
+        attachmentUrls: dto.attachmentUrls ?? [],
+        status: LeaveRequestStatus.PENDING,
+        requestedAt: new Date(),
+        reviewedBy: null,
+        reviewedAt: null,
+        reviewComment: null,
+        rejectionReason: null,
+      });
+
+      return this.toMyLeaveRequestView(created);
+    } catch (error: unknown) {
+      this.handleError(error, this.createRequest.name);
+    }
+  }
+
+  async updateMyRequest(
+    organizationId: string,
+    user: ICurrentUser,
+    dto: UpdateLeaveRequestDto,
+  ) {
+    try {
+      const employeeId = this.requireEmployeeId(user);
+      const request = await this.findMyRequestOrFail(
+        organizationId,
+        employeeId,
+        dto.leaveRequestId,
+      );
+      this.assertEditable(request);
+
+      const settings = await this.getLeaveSettings(organizationId);
+      const category = this.findCategoryOrFail(settings, dto.leaveCategoryId);
+      const { start, end } = this.assertDateRange(dto.startDate, dto.endDate);
+
+      await this.assertSufficientBalance(
+        organizationId,
+        employeeId,
+        category,
+        start.getFullYear(),
+        dto.durationDays,
+        settings,
+        String(request._id),
+      );
+
+      const updated = await this.leaveRequestRepository.updateById(
+        String(request._id),
+        {
+          leaveCategoryId: category.id,
+          leaveCategory: { id: category.id, label: category.label },
+          startDate: start,
+          endDate: end,
+          durationDays: dto.durationDays,
+          reliefStaff: this.normaliseOptionalString(dto.reliefStaff),
+          note: this.normaliseOptionalString(dto.note),
+          attachmentUrls: dto.attachmentUrls ?? [],
+        },
+      );
+
+      return this.toMyLeaveRequestView(updated ?? request);
+    } catch (error: unknown) {
+      this.handleError(error, this.updateMyRequest.name);
+    }
+  }
+
+  async cancelMyRequest(
+    organizationId: string,
+    user: ICurrentUser,
+    dto: CancelLeaveRequestDto,
+  ) {
+    try {
+      const employeeId = this.requireEmployeeId(user);
+      const request = await this.findMyRequestOrFail(
+        organizationId,
+        employeeId,
+        dto.leaveRequestId,
+      );
+      this.assertEditable(request);
+
+      const updated = await this.leaveRequestRepository.updateById(
+        String(request._id),
+        {
+          status: LeaveRequestStatus.CANCELLED,
+          reviewedBy: null,
+          reviewedAt: null,
+          reviewComment: null,
+          rejectionReason: null,
+        },
+      );
+
+      return this.toMyLeaveRequestView(updated ?? request);
+    } catch (error: unknown) {
+      this.handleError(error, this.cancelMyRequest.name);
+    }
+  }
+
+  async listLeaveCategories(organizationId: string) {
+    try {
+      const { categories, leaveBalance } = await this.getLeaveSettings(
+        organizationId,
+      );
+
+      return categories.map((category) => ({
+        id: category.id,
+        label: category.label,
+        entitlementDays: this.resolveEntitlement(category, leaveBalance),
+        configuredEntitlementDays: category.entitlementDays ?? 0,
+        defaultLeaveBalance: leaveBalance,
+      }));
+    } catch (error: unknown) {
+      this.handleError(error, this.listLeaveCategories.name);
+    }
+  }
+
+  async getMySummary(
+    organizationId: string,
+    user: ICurrentUser,
+    query: MyLeaveSummaryQueryDto,
+  ) {
+    try {
+      const employee = await this.findEmployeeForUser(organizationId, user);
+      const employeeId = String(employee._id);
+      const year = query.year ?? new Date().getFullYear();
+      const yearStart = new Date(year, 0, 1);
+      const yearEnd = new Date(year, 11, 31, 23, 59, 59, 999);
+      const { categories, leaveBalance } = await this.getLeaveSettings(
+        organizationId,
+      );
+
+      await this.leaveBalanceRepository.upsertDefaults(
+        organizationId,
+        year,
+        this.buildBalanceDefaults([employeeId], categories, leaveBalance),
+      );
+
+      const [balances, requests] = await Promise.all([
+        this.leaveBalanceRepository.findForEmployeesYear(
+          organizationId,
+          [employeeId],
+          year,
+        ),
+        this.leaveRequestRepository.findForSummary(
+          organizationId,
+          [employeeId],
+          yearStart,
+          yearEnd,
+        ),
+      ]);
+
+      const balanceMap = new Map<string, LeaveBalanceDocument>();
+      for (const balance of balances) {
+        balanceMap.set(
+          this.balanceKey(balance.employeeId, balance.leaveCategoryId),
+          balance,
+        );
+      }
+
+      const summary = this.toSummaryEmployee(
+        employee,
+        categories,
+        balanceMap,
+        requests,
+        new Map(),
+        new Map(),
+        leaveBalance,
+      );
+
+      const completedRequests = requests.filter(
+        (request) =>
+          request.status === LeaveRequestStatus.APPROVED &&
+          request.endDate < this.startOfToday(),
+      );
+
+      return {
+        year,
+        ...summary,
+        pendingRequests: requests.filter(
+          (request) => request.status === LeaveRequestStatus.PENDING,
+        ).length,
+        approvedRequests: requests.filter(
+          (request) => request.status === LeaveRequestStatus.APPROVED,
+        ).length,
+        rejectedRequests: requests.filter(
+          (request) => request.status === LeaveRequestStatus.REJECTED,
+        ).length,
+        completedRequests: completedRequests.length,
+      };
+    } catch (error: unknown) {
+      this.handleError(error, this.getMySummary.name);
+    }
+  }
+
   private buildRequestWhere(
     organizationId: string,
     query: ListLeaveRequestQueryDto,
@@ -446,6 +734,324 @@ export class LeaveService {
     }
 
     return request as LeaveRequestDocument;
+  }
+
+  private buildMyRequestWhere(
+    organizationId: string,
+    employeeId: string,
+    query: ListMyLeaveRequestsQueryDto,
+  ): MongoFilter {
+    const conditions: Record<string, unknown>[] = [
+      { organizationId },
+      { employeeId },
+    ];
+
+    if (query.status) {
+      const mapped = this.mapViewStatus(query.status);
+      conditions.push({ status: mapped.status });
+      if (mapped.completed) {
+        conditions.push({ endDate: { $lt: this.startOfToday() } });
+      }
+    }
+    if (query.leaveCategoryId) {
+      conditions.push({ leaveCategoryId: query.leaveCategoryId });
+    }
+
+    if (query.search?.trim()) {
+      const search = this.escapeRegex(query.search.trim());
+      conditions.push({
+        $or: [
+          { 'leaveCategory.label': { $regex: search, $options: 'i' } },
+          { reliefStaff: { $regex: search, $options: 'i' } },
+          { note: { $regex: search, $options: 'i' } },
+        ],
+      });
+    }
+
+    const startDate = this.parseDate(query.startDate);
+    const endDate = this.parseDate(query.endDate, true);
+    if (startDate) {
+      conditions.push({ endDate: { $gte: startDate } });
+    }
+    if (endDate) {
+      conditions.push({ startDate: { $lte: endDate } });
+    }
+
+    return { $and: conditions } as MongoFilter;
+  }
+
+  private mapViewStatus(status: LeaveRequestViewStatus): {
+    status: LeaveRequestStatus;
+    completed: boolean;
+  } {
+    switch (status) {
+      case LeaveRequestViewStatus.DENIED:
+        return { status: LeaveRequestStatus.REJECTED, completed: false };
+      case LeaveRequestViewStatus.COMPLETED:
+        return { status: LeaveRequestStatus.APPROVED, completed: true };
+      case LeaveRequestViewStatus.CANCELLED:
+        return { status: LeaveRequestStatus.CANCELLED, completed: false };
+      case LeaveRequestViewStatus.APPROVED:
+        return { status: LeaveRequestStatus.APPROVED, completed: false };
+      case LeaveRequestViewStatus.PENDING:
+      default:
+        return { status: LeaveRequestStatus.PENDING, completed: false };
+    }
+  }
+
+  private async findMyRequestOrFail(
+    organizationId: string,
+    employeeId: string,
+    leaveRequestId: string,
+  ): Promise<LeaveRequestDocument> {
+    const request = await this.findRequestOrFail(
+      organizationId,
+      leaveRequestId,
+    );
+
+    if (request.employeeId !== employeeId) {
+      AppResponse.error({
+        message: 'Leave request not found',
+        status: HttpStatus.NOT_FOUND,
+      });
+    }
+
+    return request;
+  }
+
+  private async findEmployeeForUser(
+    organizationId: string,
+    user: ICurrentUser,
+  ): Promise<EmployeeDocument> {
+    const employeeId = this.requireEmployeeId(user);
+    const employee = await this.employeeRepository.findById(employeeId);
+
+    if (!employee || String(employee.organizationId) !== organizationId) {
+      AppResponse.error({
+        message: 'Employee not found',
+        status: HttpStatus.NOT_FOUND,
+      });
+    }
+
+    return employee as EmployeeDocument;
+  }
+
+  private async getLeaveSettings(
+    organizationId: string,
+  ): Promise<LeaveSettings> {
+    const organization = await this.organizationRepository.findOrg(
+      { _id: organizationId },
+      'leaveManagement leaveEntitlement',
+    );
+
+    return {
+      categories: organization?.leaveManagement?.leaveCategories ?? [],
+      leaveBalance: organization?.leaveEntitlement?.leaveBalance ?? 15,
+    };
+  }
+
+  private findCategoryOrFail(
+    settings: LeaveSettings,
+    leaveCategoryId: string,
+  ): LeaveCategory {
+    const category = settings.categories.find(
+      (item) => item.id === leaveCategoryId,
+    );
+
+    if (!category) {
+      AppResponse.error({
+        message: 'Leave category not found',
+        status: HttpStatus.NOT_FOUND,
+      });
+    }
+
+    return category as LeaveCategory;
+  }
+
+  private assertDateRange(
+    startDate: string,
+    endDate: string,
+  ): { start: Date; end: Date } {
+    const start = this.parseDate(startDate);
+    const end = this.parseDate(endDate, true);
+
+    if (!start || !end || end < start) {
+      AppResponse.error({
+        message: 'End date must be on or after the start date',
+        status: HttpStatus.BAD_REQUEST,
+      });
+    }
+
+    return { start: start as Date, end: end as Date };
+  }
+
+  private async assertSufficientBalance(
+    organizationId: string,
+    employeeId: string,
+    category: LeaveCategory,
+    year: number,
+    requestedDays: number,
+    settings: LeaveSettings,
+    excludedRequestId?: string,
+  ): Promise<void> {
+    const yearStart = new Date(year, 0, 1);
+    const yearEnd = new Date(year, 11, 31, 23, 59, 59, 999);
+    const entitledDays = this.resolveEntitlement(
+      category,
+      settings.leaveBalance,
+    );
+
+    await this.leaveBalanceRepository.upsertDefaults(
+      organizationId,
+      year,
+      this.buildBalanceDefaults([employeeId], [category], settings.leaveBalance),
+    );
+
+    const [balances, requests] = await Promise.all([
+      this.leaveBalanceRepository.findForEmployeesYear(
+        organizationId,
+        [employeeId],
+        year,
+      ),
+      this.leaveRequestRepository.findForSummary(
+        organizationId,
+        [employeeId],
+        yearStart,
+        yearEnd,
+      ),
+    ]);
+
+    const balance = balances.find(
+      (item) => item.leaveCategoryId === category.id,
+    );
+    const categoryRequests = requests.filter(
+      (request) =>
+        request.leaveCategoryId === category.id &&
+        String(request._id) !== excludedRequestId,
+    );
+    const usedDays = categoryRequests
+      .filter((request) => request.status === LeaveRequestStatus.APPROVED)
+      .reduce((total, request) => total + request.durationDays, 0);
+    const pendingDays = categoryRequests
+      .filter((request) => request.status === LeaveRequestStatus.PENDING)
+      .reduce((total, request) => total + request.durationDays, 0);
+    const remainingDays =
+      (balance?.entitledDays ?? entitledDays) +
+      (balance?.carriedOverDays ?? 0) +
+      (balance?.adjustmentDays ?? 0) -
+      usedDays -
+      pendingDays;
+
+    if (requestedDays > remainingDays) {
+      AppResponse.error({
+        message: `Insufficient ${category.label} balance`,
+        status: HttpStatus.BAD_REQUEST,
+      });
+    }
+  }
+
+  private assertEditable(request: LeaveRequestDocument): void {
+    if (request.status !== LeaveRequestStatus.PENDING) {
+      AppResponse.error({
+        message: 'Only pending leave requests can be edited or cancelled',
+        status: HttpStatus.BAD_REQUEST,
+      });
+    }
+  }
+
+  private requireEmployeeId(user: ICurrentUser): string {
+    if (!user.employeeId) {
+      AppResponse.error({
+        message: 'Employee id is required for leave requests',
+        status: HttpStatus.BAD_REQUEST,
+      });
+    }
+
+    return user.employeeId as string;
+  }
+
+  private async buildEmployeeSnapshot(
+    organizationId: string,
+    employee: EmployeeDocument,
+  ) {
+    const [departments, jobTitles] = await Promise.all([
+      this.organizationDepartmentRepository.findByOrganization(
+        organizationId,
+        'code name',
+      ),
+      this.jobTitleRepository.findByOrganization(organizationId, 'code name'),
+    ]);
+    const departmentMap = new Map(
+      departments.map((department) => [department.code, department.name]),
+    );
+    const jobTitleMap = new Map(
+      jobTitles.map((jobTitle) => [jobTitle.code, jobTitle.name]),
+    );
+
+    return {
+      employeeId: String(employee._id),
+      employeeUniqueId: employee.employeeId ?? null,
+      employeeName: this.getEmployeeName(employee),
+      email: employee.email,
+      avatarUrl: employee.avatarUrl ?? null,
+      jobTitle: employee.jobTitleCode
+        ? (jobTitleMap.get(employee.jobTitleCode) ?? null)
+        : null,
+      departmentCode: employee.departmentCode ?? null,
+      department: employee.departmentCode
+        ? (departmentMap.get(employee.departmentCode) ?? null)
+        : null,
+    };
+  }
+
+  private toMyLeaveRequestView(request: LeaveRequestDocument) {
+    const base = this.toLeaveRequestView(request);
+
+    return {
+      ...base,
+      leaveRequestId: base.id,
+      employeeId: request.employeeId,
+      leaveType: request.leaveCategory?.label ?? null,
+      status: this.toViewStatus(request),
+      duration: this.formatDuration(request.durationDays),
+      requestedOn: this.formatDate(request.requestedAt ?? request.createdAt),
+      attachments: base.attachmentUrls,
+    };
+  }
+
+  private toViewStatus(request: LeaveRequestDocument): LeaveRequestViewStatus {
+    if (request.status === LeaveRequestStatus.REJECTED) {
+      return LeaveRequestViewStatus.DENIED;
+    }
+    if (
+      request.status === LeaveRequestStatus.APPROVED &&
+      request.endDate < this.startOfToday()
+    ) {
+      return LeaveRequestViewStatus.COMPLETED;
+    }
+    if (request.status === LeaveRequestStatus.APPROVED) {
+      return LeaveRequestViewStatus.APPROVED;
+    }
+    if (request.status === LeaveRequestStatus.CANCELLED) {
+      return LeaveRequestViewStatus.CANCELLED;
+    }
+    return LeaveRequestViewStatus.PENDING;
+  }
+
+  private startOfToday(): Date {
+    const today = new Date();
+    return new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  }
+
+  private formatDuration(days: number): string {
+    return `${days} ${days === 1 ? 'day' : 'days'}`;
+  }
+
+  private resolveEntitlement(
+    category: LeaveCategory,
+    leaveBalance: number,
+  ): number {
+    return category.entitlementDays > 0 ? category.entitlementDays : leaveBalance;
   }
 
   private assertPending(request: LeaveRequestDocument): void {
@@ -508,6 +1114,7 @@ export class LeaveService {
   private buildBalanceDefaults(
     employeeIds: string[],
     categories: LeaveCategory[],
+    leaveBalance: number,
   ): LeaveBalanceDefault[] {
     const defaults: LeaveBalanceDefault[] = [];
     for (const employeeId of employeeIds) {
@@ -515,7 +1122,7 @@ export class LeaveService {
         defaults.push({
           employeeId,
           leaveCategoryId: category.id,
-          entitledDays: category.entitlementDays ?? 0,
+          entitledDays: this.resolveEntitlement(category, leaveBalance),
         });
       }
     }
@@ -527,6 +1134,7 @@ export class LeaveService {
     employees: EmployeeDocument[],
     balanceMap: Map<string, LeaveBalanceDocument>,
     requests: LeaveRequestDocument[],
+    leaveBalance: number,
   ): LeaveCategoryTotals[] {
     return categories.map((category) => {
       let entitledDays = 0;
@@ -537,7 +1145,8 @@ export class LeaveService {
           this.balanceKey(employeeId, category.id),
         );
         entitledDays +=
-          (balance?.entitledDays ?? category.entitlementDays ?? 0) +
+          (balance?.entitledDays ??
+            this.resolveEntitlement(category, leaveBalance)) +
           (balance?.carriedOverDays ?? 0) +
           (balance?.adjustmentDays ?? 0);
       }
@@ -570,13 +1179,15 @@ export class LeaveService {
     requests: LeaveRequestDocument[],
     departmentMap: Map<string, string>,
     jobTitleMap: Map<string, string>,
+    leaveBalance: number,
   ): LeaveSummaryEmployee {
     const employeeId = String(employee._id);
 
     const leaveBalances = categories.map((category) => {
       const balance = balanceMap.get(this.balanceKey(employeeId, category.id));
       const entitledDays =
-        balance?.entitledDays ?? category.entitlementDays ?? 0;
+        balance?.entitledDays ??
+        this.resolveEntitlement(category, leaveBalance);
       const carriedOverDays = balance?.carriedOverDays ?? 0;
       const adjustmentDays = balance?.adjustmentDays ?? 0;
 

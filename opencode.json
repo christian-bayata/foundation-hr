@@ -5,8 +5,15 @@
       "type": "local",
       "command": ["npx", "-y", "@gethopp/figma-mcp-bridge"],
       "enabled": true
+    },
+    "postman": {
+      "type": "remote",
+      "url": "https://mcp.postman.com/mcp"
     }
   }
 }
 // npx -y @gethopp/figma-mcp-bridge
 // opencode mcp list
+
+// Use the postman tool to add the endpoints you just created to a new collection called 'My API' in my workspace.
+// Generate an importable collection JSON.
