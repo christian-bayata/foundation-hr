@@ -36,6 +36,7 @@ describe('RoleGuard', () => {
   let reflector: Record<string, jest.Mock<AnyFn>>;
   let userRoleRepository: Record<string, jest.Mock<AnyPromiseFn>>;
   let organizationRepository: Record<string, jest.Mock<AnyPromiseFn>>;
+  let employeeExists: jest.Mock<AnyPromiseFn>;
   let context: ExecutionContext;
 
   /** Builds a context whose request carries `user`, with the given metadata. */
@@ -80,10 +81,13 @@ describe('RoleGuard', () => {
       findOrganizationByOwner: jest.fn<AnyPromiseFn>().mockResolvedValue(null),
     };
 
+    employeeExists = jest.fn<AnyPromiseFn>().mockResolvedValue(null);
+
     guard = new RoleGuard(
       reflector as unknown as Reflector,
       userRoleRepository as any,
       organizationRepository as any,
+      { model: () => ({ exists: employeeExists }) } as any,
     );
     context = contextFor(withRoles(), {
       userId: USER_ID,
@@ -201,6 +205,56 @@ describe('RoleGuard', () => {
       });
 
       await expect(guard.canActivate(context)).resolves.toBe(true);
+    });
+  });
+
+  describe('employee identity', () => {
+    const EMPLOYEE_ID = '64f1b2c3d4e5f678901234cd';
+    const employeeUser = {
+      userId: EMPLOYEE_ID,
+      employeeId: EMPLOYEE_ID,
+      organizationId: ORG_ID,
+    };
+    const employeeRoute = { [ROLES_KEY]: [SystemRole.EMPLOYEE] };
+
+    beforeEach(() => {
+      userRoleRepository.findByUserAndOrganization.mockResolvedValue([]);
+    });
+
+    it('allows an employee of the organization with no assignments', async () => {
+      employeeExists.mockResolvedValue({ _id: EMPLOYEE_ID });
+      context = contextFor(employeeRoute, employeeUser);
+
+      await expect(guard.canActivate(context)).resolves.toBe(true);
+      expect(employeeExists).toHaveBeenCalledWith({
+        _id: EMPLOYEE_ID,
+        organizationId: ORG_ID,
+      });
+    });
+
+    it('denies an employee of another organization', async () => {
+      context = contextFor(employeeRoute, employeeUser);
+
+      await expect(guard.canActivate(context)).resolves.toBe(false);
+    });
+
+    it('denies an employee on an admin-only route', async () => {
+      employeeExists.mockResolvedValue({ _id: EMPLOYEE_ID });
+      context = contextFor(withRoles(), employeeUser);
+
+      await expect(guard.canActivate(context)).resolves.toBe(false);
+      expect(employeeExists).not.toHaveBeenCalled();
+    });
+
+    it('checks ownership with the organization id first', async () => {
+      context = contextFor(withRoles(), employeeUser);
+
+      await guard.canActivate(context);
+
+      expect(organizationRepository.isOwner).toHaveBeenCalledWith(
+        ORG_ID,
+        EMPLOYEE_ID,
+      );
     });
   });
 

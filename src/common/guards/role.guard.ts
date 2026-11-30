@@ -5,6 +5,8 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { InjectConnection } from '@nestjs/mongoose';
+import { Connection, isValidObjectId } from 'mongoose';
 import { ROLES_KEY } from '../decorators/roles.decorator';
 import { REQUIRES_SYSTEM_SETTINGS_KEY } from '../decorators/requires-system-settings.decorator';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
@@ -13,6 +15,7 @@ import { CurrentUser, IRequest } from '../interfaces/request.interface';
 import { UserRoleRepository } from '../../bin/generic/setting/access-control/repository/user-role.repository';
 import { OrganizationRepository } from '../../bin/core_hr/organization/repository/organization.repository';
 import { RoleDocument } from '../../bin/generic/setting/access-control/entity/role.schema';
+import { Employee } from '../../bin/core_hr/employee/entity/employee.schema';
 
 @Injectable()
 export class RoleGuard implements CanActivate {
@@ -22,6 +25,7 @@ export class RoleGuard implements CanActivate {
     private readonly reflector: Reflector,
     private readonly userRoleRepository: UserRoleRepository,
     private readonly organizationRepository: OrganizationRepository,
+    @InjectConnection() private readonly connection: Connection,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -75,7 +79,15 @@ export class RoleGuard implements CanActivate {
           organizationId,
         );
 
-        if (!requiredRoles!.some((role) => userRoles.includes(role))) {
+        const isAllowed =
+          requiredRoles!.some((role) => userRoles.includes(role)) ||
+          (requiredRoles!.includes(SystemRole.EMPLOYEE) &&
+            (await this.isOrganizationEmployee(
+              user.employeeId,
+              organizationId,
+            )));
+
+        if (!isAllowed) {
           this.logger.warn(
             `RoleGuard: User ${user.userId} lacks required roles [${requiredRoles!.join(', ')}] in org ${organizationId}`,
           );
@@ -124,11 +136,31 @@ export class RoleGuard implements CanActivate {
       }
     }
 
-    if (await this.organizationRepository.isOwner(userId, organizationId)) {
+    if (await this.organizationRepository.isOwner(organizationId, userId)) {
       systemRoles.push(SystemRole.COMPANY_OWNER);
     }
 
     return [...new Set(systemRoles)];
+  }
+
+  /**
+   * Employees hold no role assignment for the EMPLOYEE role: it follows from
+   * their employee record. The record must belong to the organization being
+   * accessed, since a dual-identity token carries the admin's organization.
+   */
+  private async isOrganizationEmployee(
+    employeeId: string | undefined,
+    organizationId: string,
+  ): Promise<boolean> {
+    if (!employeeId || !isValidObjectId(employeeId)) {
+      return false;
+    }
+
+    const exists = await this.connection
+      .model(Employee.name)
+      .exists({ _id: employeeId, organizationId });
+
+    return Boolean(exists);
   }
 
   /**
@@ -140,7 +172,7 @@ export class RoleGuard implements CanActivate {
     userId: string,
     organizationId: string,
   ): Promise<boolean> {
-    if (await this.organizationRepository.isOwner(userId, organizationId)) {
+    if (await this.organizationRepository.isOwner(organizationId, userId)) {
       return true;
     }
 
