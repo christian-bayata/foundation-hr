@@ -22,6 +22,7 @@ describe('LeaveSelfServiceController (integration)', () => {
     updateMyRequest: jest.Mock<AnyPromiseFn>;
     cancelMyRequest: jest.Mock<AnyPromiseFn>;
     listLeaveCategories: jest.Mock<AnyPromiseFn>;
+    getMyLeaveSettings: jest.Mock<AnyPromiseFn>;
     getMySummary: jest.Mock<AnyPromiseFn>;
   };
 
@@ -60,6 +61,7 @@ describe('LeaveSelfServiceController (integration)', () => {
       updateMyRequest: jest.fn(),
       cancelMyRequest: jest.fn(),
       listLeaveCategories: jest.fn(),
+      getMyLeaveSettings: jest.fn(),
       getMySummary: jest.fn(),
     };
 
@@ -205,6 +207,27 @@ describe('LeaveSelfServiceController (integration)', () => {
       expect(response.status).toBe(200);
       expect(response.body.data).toEqual(categories);
       expect(leaveService.listLeaveCategories).toHaveBeenCalledWith(ORG_ID);
+    });
+  });
+
+  describe('GET /leave/settings/retrieve', () => {
+    it('retrieves organisation leave settings for the current employee', async () => {
+      const settings = {
+        leaveCategories: [{ id: 'annual_leave', label: 'Annual leave', entitlementDays: 20 }],
+        holidaysCountAsLeave: true,
+        employmentTypes: ['full_time'],
+        restrictedPeriods: [],
+        leaveBalance: 15,
+      };
+      leaveService.getMyLeaveSettings.mockResolvedValue(settings);
+
+      const response = await request(app.getHttpServer()).get(
+        '/leave/settings/retrieve',
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.body.data).toEqual(settings);
+      expect(leaveService.getMyLeaveSettings).toHaveBeenCalledWith(ORG_ID);
     });
   });
 

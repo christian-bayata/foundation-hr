@@ -1,0 +1,49 @@
+{
+  "info": {
+    "name": "Foundation HR Leave Settings",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "FOUNDATION_HR_STAGING_URL",
+      "value": "https://foundation-hr.onrender.com"
+    },
+    {
+      "key": "accessToken",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "employee self service",
+      "item": [
+        {
+          "name": "leave requests",
+          "item": [
+            {
+              "name": "Retrieve leave settings",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{FOUNDATION_HR_STAGING_URL}}/leave/settings/retrieve",
+                  "host": ["{{FOUNDATION_HR_STAGING_URL}}"],
+                  "path": ["leave", "settings", "retrieve"]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

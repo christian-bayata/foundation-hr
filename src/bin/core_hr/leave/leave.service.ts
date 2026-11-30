@@ -5,7 +5,10 @@ import { AppResponse } from '../../../common/response/app-response';
 import { EmployeeDocument } from '../employee/entity/employee.schema';
 import { EmployeeStatus } from '../employee/enum/employee.enum';
 import { EmployeeRepository } from '../employee/repository/employee.repository';
-import { LeaveCategory } from '../organization/entity/organization.schema';
+import {
+  LeaveCategory,
+  LeaveRestrictedPeriod,
+} from '../organization/entity/organization.schema';
 import { JobTitleRepository } from '../organization/repository/job-title.repository';
 import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
 import { OrganizationRepository } from '../organization/repository/organization.repository';
@@ -40,6 +43,7 @@ import {
   NotificationResolution,
   NotificationType,
 } from '../../generic/notification/enum/notification.enum';
+import { EmploymentType } from '../../generic/setting/employee-profiles/enum/employee-profile.enum';
 
 type MongoFilter = QueryFilter<LeaveRequestDocument>;
 
@@ -65,6 +69,9 @@ interface LeaveTypeBalance {
 
 interface LeaveSettings {
   categories: LeaveCategory[];
+  holidaysCountAsLeave: boolean;
+  employmentTypes: EmploymentType[];
+  restrictedPeriods: LeaveRestrictedPeriod[];
   leaveBalance: number;
 }
 
@@ -597,6 +604,32 @@ export class LeaveService {
     }
   }
 
+  async getMyLeaveSettings(organizationId: string) {
+    try {
+      const settings = await this.getLeaveSettings(organizationId);
+
+      return {
+        leaveCategories: settings.categories.map((category) => ({
+          id: category.id,
+          label: category.label,
+          entitlementDays: category.entitlementDays ?? 0,
+        })),
+        holidaysCountAsLeave: settings.holidaysCountAsLeave,
+        employmentTypes: settings.employmentTypes,
+        restrictedPeriods: settings.restrictedPeriods.map((period) => ({
+          id: period.id,
+          name: period.name,
+          startDate: period.startDate ?? null,
+          endDate: period.endDate ?? null,
+          departmentCodes: period.departmentCodes ?? [],
+        })),
+        leaveBalance: settings.leaveBalance,
+      };
+    } catch (error: unknown) {
+      this.handleError(error, this.getMyLeaveSettings.name);
+    }
+  }
+
   async getMySummary(
     organizationId: string,
     user: ICurrentUser,
@@ -846,6 +879,11 @@ export class LeaveService {
 
     return {
       categories: organization?.leaveManagement?.leaveCategories ?? [],
+      holidaysCountAsLeave:
+        organization?.leaveManagement?.holidaysCountAsLeave ?? false,
+      employmentTypes: organization?.leaveEntitlement?.employmentTypes ?? [],
+      restrictedPeriods:
+        organization?.leaveEntitlement?.restrictedPeriods ?? [],
       leaveBalance: organization?.leaveEntitlement?.leaveBalance ?? 15,
     };
   }

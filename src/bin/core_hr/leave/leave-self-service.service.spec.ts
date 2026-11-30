@@ -356,6 +356,67 @@ describe('LeaveService (employee self-service)', () => {
     });
   });
 
+  describe('getMyLeaveSettings', () => {
+    it('returns only the employee-facing organisation leave settings', async () => {
+      organizationRepository.findOrg.mockResolvedValue({
+        leaveManagement: {
+          leaveCategories: categories,
+          holidaysCountAsLeave: true,
+        },
+        leaveEntitlement: {
+          employmentTypes: ['full_time', 'part_time'],
+          restrictedPeriods: [
+            {
+              id: 'winter_break',
+              name: 'Winter break',
+              startDate: '2026-12-24',
+              endDate: '2026-12-26',
+              departmentCodes: ['eng'],
+            },
+          ],
+          leaveBalance: 18,
+        },
+      });
+
+      const result = await service.getMyLeaveSettings(ORG_ID);
+
+      expect(result).toEqual({
+        leaveCategories: [
+          { id: 'annual_leave', label: 'Annual leave', entitlementDays: 0 },
+          { id: 'sick_leave', label: 'Sick leave', entitlementDays: 0 },
+        ],
+        holidaysCountAsLeave: true,
+        employmentTypes: ['full_time', 'part_time'],
+        restrictedPeriods: [
+          {
+            id: 'winter_break',
+            name: 'Winter break',
+            startDate: '2026-12-24',
+            endDate: '2026-12-26',
+            departmentCodes: ['eng'],
+          },
+        ],
+        leaveBalance: 18,
+      });
+      expect(organizationRepository.findOrg).toHaveBeenCalledWith(
+        { _id: ORG_ID },
+        'leaveManagement leaveEntitlement',
+      );
+    });
+
+    it('uses defaults when leave settings are not configured', async () => {
+      organizationRepository.findOrg.mockResolvedValue(null);
+
+      await expect(service.getMyLeaveSettings(ORG_ID)).resolves.toEqual({
+        leaveCategories: [],
+        holidaysCountAsLeave: false,
+        employmentTypes: [],
+        restrictedPeriods: [],
+        leaveBalance: 15,
+      });
+    });
+  });
+
   describe('getMySummary', () => {
     it('returns balances for the current employee', async () => {
       leaveBalanceRepository.findForEmployeesYear.mockResolvedValue([

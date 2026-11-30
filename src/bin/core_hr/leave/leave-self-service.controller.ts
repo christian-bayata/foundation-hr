@@ -133,6 +133,19 @@ export class LeaveSelfServiceController {
     );
   }
 
+  @Get('settings/retrieve')
+  @Roles(...ESS_ROLES)
+  async retrieveLeaveSettings(@CurrentUser() user: ICurrentUser) {
+    const data = await this.leaveService.getMyLeaveSettings(
+      user.organizationId!,
+    );
+    return AppResponse.success(
+      'Leave settings retrieved successfully',
+      200,
+      data,
+    );
+  }
+
   @Get('summary/your/retrieve')
   @Roles(...ESS_ROLES)
   async retrieveMySummary(
