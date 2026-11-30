@@ -224,6 +224,7 @@ export const DEFAULT_LEAVE_ENTITLEMENT_SETTINGS: LeaveEntitlementSettings = {
   allocationMethod: null,
   employmentTypes: [],
   restrictedPeriods: [],
+  leaveBalance: 15,
 };
 
 export const DEFAULT_OFFBOARDING_SETTINGS: OffboardingSettings = {
@@ -4038,6 +4039,9 @@ export class SettingsDomainOrganisationService {
       restrictedPeriods: (settings.restrictedPeriods ?? []).map((period) =>
         this.toLeaveRestrictedPeriodPlain(period),
       ),
+      leaveBalance:
+        settings.leaveBalance ??
+        DEFAULT_LEAVE_ENTITLEMENT_SETTINGS.leaveBalance,
     };
   }
 
@@ -4104,6 +4108,9 @@ export class SettingsDomainOrganisationService {
       restrictedPeriods: (settings.restrictedPeriods ?? []).map((period) =>
         this.toLeaveRestrictedPeriodView(period),
       ),
+      leaveBalance:
+        settings.leaveBalance ??
+        DEFAULT_LEAVE_ENTITLEMENT_SETTINGS.leaveBalance,
     };
   }
 
@@ -4169,6 +4176,8 @@ export class SettingsDomainOrganisationService {
         current.allocationMethod = dto.allocationMethod;
       if (dto.employmentTypes !== undefined)
         current.employmentTypes = [...new Set(dto.employmentTypes)];
+      if (dto.leaveBalance !== undefined)
+        current.leaveBalance = dto.leaveBalance;
 
       const updated = await this.organizationRepository.updateById(
         organizationId,

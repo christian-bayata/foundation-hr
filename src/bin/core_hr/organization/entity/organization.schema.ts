@@ -326,6 +326,9 @@ export class LeaveEntitlementSettings {
 
   @Prop({ type: () => [LeaveRestrictedPeriod], default: [] })
   restrictedPeriods: LeaveRestrictedPeriod[];
+
+  @Prop({ type: Number, min: 0, default: 15 })
+  leaveBalance: number;
 }
 
 @Schema({ _id: false })

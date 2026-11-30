@@ -3392,6 +3392,7 @@ describe('SettingsDomainOrganisationService', () => {
               departmentCodes: ['fin', 'hr'],
             },
           ],
+          leaveBalance: 18,
         },
       });
 
@@ -3410,6 +3411,7 @@ describe('SettingsDomainOrganisationService', () => {
             departmentCodes: ['fin', 'hr'],
           },
         ],
+        leaveBalance: 18,
       });
     });
 
@@ -3441,6 +3443,7 @@ describe('SettingsDomainOrganisationService', () => {
           EmploymentType.FULL_TIME,
           EmploymentType.CONTRACT,
         ],
+        leaveBalance: 20,
       });
 
       expect(result.allocationMethod).toBe(LeaveAllocationMethod.ACCRUAL);
@@ -3448,6 +3451,30 @@ describe('SettingsDomainOrganisationService', () => {
         EmploymentType.FULL_TIME,
         EmploymentType.CONTRACT,
       ]);
+      expect(result.leaveBalance).toBe(20);
+      expect(organizationRepository.updateById).toHaveBeenCalledWith(ORG_ID, {
+        leaveEntitlement: expect.objectContaining({ leaveBalance: 20 }),
+      });
+    });
+
+    it('keeps the existing leave balance when the field is omitted', async () => {
+      organizationRepository.findOrg.mockResolvedValue({
+        _id: ORG_ID,
+        leaveEntitlement: {
+          allocationMethod: null,
+          employmentTypes: [],
+          restrictedPeriods: [],
+          leaveBalance: 25,
+        },
+      });
+      organizationRepository.updateById.mockResolvedValue({ _id: ORG_ID });
+
+      const result = await service.updateLeaveEntitlementSettings(ORG_ID, {});
+
+      expect(result.leaveBalance).toBe(25);
+      expect(organizationRepository.updateById).toHaveBeenCalledWith(ORG_ID, {
+        leaveEntitlement: expect.objectContaining({ leaveBalance: 25 }),
+      });
     });
 
     it('can clear the allocation method', async () => {

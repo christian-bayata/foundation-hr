@@ -49,6 +49,7 @@ describe('LeaveManagementController (integration)', () => {
         departmentCodes: ['fin', 'hr'],
       },
     ],
+    leaveBalance: 15,
   };
 
   beforeEach(async () => {
@@ -272,6 +273,7 @@ describe('LeaveManagementController (integration)', () => {
         .send({
           allocationMethod: 'fixed_days',
           employmentTypes: ['full_time', 'intern'],
+          leaveBalance: 20,
         });
 
       expect(response.status).toBe(200);
@@ -281,6 +283,7 @@ describe('LeaveManagementController (integration)', () => {
       ).toHaveBeenCalledWith(ORG_ID, {
         allocationMethod: 'fixed_days',
         employmentTypes: ['full_time', 'intern'],
+        leaveBalance: 20,
       });
     });
 
@@ -305,6 +308,20 @@ describe('LeaveManagementController (integration)', () => {
         organisationService.updateLeaveEntitlementSettings,
       ).not.toHaveBeenCalled();
     });
+
+    it.each([-1, 'twenty', null])(
+      'rejects an invalid leave balance (%p)',
+      async (leaveBalance) => {
+        const response = await request(app.getHttpServer())
+          .patch('/setting/leave-management/entitlement/update')
+          .send({ leaveBalance });
+
+        expect(response.status).toBe(400);
+        expect(
+          organisationService.updateLeaveEntitlementSettings,
+        ).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe('POST /setting/leave-management/entitlement/restricted-period/add', () => {
