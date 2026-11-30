@@ -80,6 +80,7 @@ describe('LeaveService', () => {
     paginatedQuery: jest.Mock<AnyPromiseFn>;
     findAll: jest.Mock<AnyPromiseFn>;
     findForSummary: jest.Mock<AnyPromiseFn>;
+    findHistoryForEmployees: jest.Mock<AnyPromiseFn>;
   };
   let leaveBalanceRepository: {
     findForEmployeesYear: jest.Mock<AnyPromiseFn>;
@@ -107,6 +108,7 @@ describe('LeaveService', () => {
       paginatedQuery: jest.fn(),
       findAll: jest.fn(),
       findForSummary: jest.fn(),
+      findHistoryForEmployees: jest.fn<AnyPromiseFn>().mockResolvedValue([]),
     };
     leaveBalanceRepository = {
       findForEmployeesYear: jest.fn(),
@@ -138,6 +140,14 @@ describe('LeaveService', () => {
         items: [buildLeaveRequest()],
         total: 1,
       });
+      leaveRequestRepository.findHistoryForEmployees.mockResolvedValue([
+        buildLeaveRequest(),
+        buildLeaveRequest({
+          leaveCategory: { id: 'sick_leave', label: 'Sick leave' },
+          durationDays: 2,
+        }),
+        buildLeaveRequest({ employeeId: 'another-employee' }),
+      ]);
 
       const result = await service.listRequests(ORG_ID, {
         batch: 1,
@@ -154,6 +164,13 @@ describe('LeaveService', () => {
         leaveCategory: { id: 'annual_leave', label: 'Annual leave' },
         durationDays: 3,
       });
+      expect(result.data[0].summary).toEqual([
+        { leaveType: 'Annual leave', durationDays: 3 },
+        { leaveType: 'Sick leave', durationDays: 2 },
+      ]);
+      expect(
+        leaveRequestRepository.findHistoryForEmployees,
+      ).toHaveBeenCalledWith(ORG_ID, [EMPLOYEE_ID]);
 
       const [where, sort, page, pageSize] =
         leaveRequestRepository.paginatedQuery.mock.calls[0];

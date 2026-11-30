@@ -233,17 +233,16 @@ describe('LeaveService (employee self-service)', () => {
       });
     });
 
-    it('rejects a request that exceeds the available balance', async () => {
-      leaveBalanceRepository.findForEmployeesYear.mockResolvedValue([
-        {
-          employeeId: EMPLOYEE_ID,
-          leaveCategoryId: 'annual_leave',
-          entitledDays: 1,
-          carriedOverDays: 0,
-          adjustmentDays: 0,
-        },
+    it('rejects a request when other leave types have used up the shared balance', async () => {
+      leaveBalanceRepository.findForEmployeesYear.mockResolvedValue([]);
+      leaveRequestRepository.findForSummary.mockResolvedValue([
+        buildRequest({
+          _id: 'another-request',
+          leaveCategoryId: 'sick_leave',
+          status: LeaveRequestStatus.APPROVED,
+          durationDays: 14,
+        }),
       ]);
-      leaveRequestRepository.findForSummary.mockResolvedValue([]);
 
       await expect(
         service.createRequest(ORG_ID, user, createDto),

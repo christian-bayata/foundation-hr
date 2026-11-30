@@ -74,6 +74,21 @@ export class LeaveRequestRepository {
     return this.leaveRequestModel.find(where).sort(sort).limit(limit).exec();
   }
 
+  async findHistoryForEmployees(
+    organizationId: string,
+    employeeIds: string[],
+  ): Promise<LeaveRequestDocument[]> {
+    if (employeeIds.length === 0) {
+      return [];
+    }
+
+    return this.leaveRequestModel
+      .find({ organizationId, employeeId: { $in: employeeIds } })
+      .select('employeeId leaveCategory durationDays')
+      .sort({ createdAt: -1 })
+      .exec();
+  }
+
   async count(where: QueryFilter<LeaveRequestDocument>): Promise<number> {
     return this.leaveRequestModel.countDocuments(where).exec();
   }

@@ -35,6 +35,13 @@ import {
   LeaveBalanceRepository,
 } from './repository/leave-balance.repository';
 import { LeaveRequestRepository } from './repository/leave-request.repository';
+import {
+  buildEmployeeLeaveBalances,
+  DEFAULT_LEAVE_BALANCE,
+  leaveBalanceKey,
+  LeaveTypeBalance,
+  roundDays,
+} from './util/leave-balance.util';
 import { NotificationService } from '../../generic/notification/notification.service';
 import {
   NotificationActionType,
@@ -51,17 +58,6 @@ interface LeaveCategoryTotals {
   leaveCategoryId: string;
   label: string;
   entitledDays: number;
-  usedDays: number;
-  pendingDays: number;
-  remainingDays: number;
-}
-
-interface LeaveTypeBalance {
-  leaveCategoryId: string;
-  label: string;
-  entitledDays: number;
-  carriedOverDays: number;
-  adjustmentDays: number;
   usedDays: number;
   pendingDays: number;
   remainingDays: number;
@@ -128,8 +124,22 @@ export class LeaveService {
         limit,
       );
 
+      // History ignores the list filters: it covers every request the employee made
+      const history = await this.leaveRequestRepository.findHistoryForEmployees(
+        organizationId,
+        [...new Set(items.map((request) => request.employeeId))],
+      );
+
       return {
-        data: items.map((request) => this.toLeaveRequestView(request)),
+        data: items.map((request) => ({
+          ...this.toLeaveRequestView(request),
+          summary: history
+            .filter((entry) => entry.employeeId === request.employeeId)
+            .map((entry) => ({
+              leaveType: entry.leaveCategory?.label ?? null,
+              durationDays: entry.durationDays,
+            })),
+        })),
         count: total,
       };
     } catch (error: unknown) {
@@ -284,7 +294,7 @@ export class LeaveService {
       const balanceMap = new Map<string, LeaveBalanceDocument>();
       for (const balance of balances) {
         balanceMap.set(
-          this.balanceKey(balance.employeeId, balance.leaveCategoryId),
+          leaveBalanceKey(balance.employeeId, balance.leaveCategoryId),
           balance,
         );
       }
@@ -668,7 +678,7 @@ export class LeaveService {
       const balanceMap = new Map<string, LeaveBalanceDocument>();
       for (const balance of balances) {
         balanceMap.set(
-          this.balanceKey(balance.employeeId, balance.leaveCategoryId),
+          leaveBalanceKey(balance.employeeId, balance.leaveCategoryId),
           balance,
         );
       }
@@ -884,7 +894,7 @@ export class LeaveService {
       employmentTypes: organization?.leaveEntitlement?.employmentTypes ?? [],
       restrictedPeriods:
         organization?.leaveEntitlement?.restrictedPeriods ?? [],
-      leaveBalance: organization?.leaveEntitlement?.leaveBalance ?? 15,
+      leaveBalance: organization?.leaveEntitlement?.leaveBalance ?? DEFAULT_LEAVE_BALANCE,
     };
   }
 
@@ -934,15 +944,12 @@ export class LeaveService {
   ): Promise<void> {
     const yearStart = new Date(year, 0, 1);
     const yearEnd = new Date(year, 11, 31, 23, 59, 59, 999);
-    const entitledDays = this.resolveEntitlement(
-      category,
-      settings.leaveBalance,
-    );
+    const { categories, leaveBalance } = settings;
 
     await this.leaveBalanceRepository.upsertDefaults(
       organizationId,
       year,
-      this.buildBalanceDefaults([employeeId], [category], settings.leaveBalance),
+      this.buildBalanceDefaults([employeeId], [category], leaveBalance),
     );
 
     const [balances, requests] = await Promise.all([
@@ -959,26 +966,21 @@ export class LeaveService {
       ),
     ]);
 
-    const balance = balances.find(
-      (item) => item.leaveCategoryId === category.id,
+    const { leaveBalances } = buildEmployeeLeaveBalances(
+      employeeId,
+      categories,
+      new Map(
+        balances.map((balance) => [
+          leaveBalanceKey(employeeId, balance.leaveCategoryId),
+          balance,
+        ]),
+      ),
+      requests.filter((request) => String(request._id) !== excludedRequestId),
+      leaveBalance,
     );
-    const categoryRequests = requests.filter(
-      (request) =>
-        request.leaveCategoryId === category.id &&
-        String(request._id) !== excludedRequestId,
-    );
-    const usedDays = categoryRequests
-      .filter((request) => request.status === LeaveRequestStatus.APPROVED)
-      .reduce((total, request) => total + request.durationDays, 0);
-    const pendingDays = categoryRequests
-      .filter((request) => request.status === LeaveRequestStatus.PENDING)
-      .reduce((total, request) => total + request.durationDays, 0);
     const remainingDays =
-      (balance?.entitledDays ?? entitledDays) +
-      (balance?.carriedOverDays ?? 0) +
-      (balance?.adjustmentDays ?? 0) -
-      usedDays -
-      pendingDays;
+      leaveBalances.find((item) => item.leaveCategoryId === category.id)
+        ?.remainingDays ?? 0;
 
     if (requestedDays > remainingDays) {
       AppResponse.error({
@@ -1174,38 +1176,32 @@ export class LeaveService {
     requests: LeaveRequestDocument[],
     leaveBalance: number,
   ): LeaveCategoryTotals[] {
-    return categories.map((category) => {
-      let entitledDays = 0;
+    const employeeRows = employees.map(
+      (employee) =>
+        buildEmployeeLeaveBalances(
+          String(employee._id),
+          categories,
+          balanceMap,
+          requests,
+          leaveBalance,
+        ).leaveBalances,
+    );
 
-      for (const employee of employees) {
-        const employeeId = String(employee._id);
-        const balance = balanceMap.get(
-          this.balanceKey(employeeId, category.id),
+    return categories.map((category, index) => {
+      const total = (pick: (row: LeaveTypeBalance) => number) =>
+        roundDays(
+          employeeRows.reduce((sum, rows) => sum + pick(rows[index]), 0),
         );
-        entitledDays +=
-          (balance?.entitledDays ??
-            this.resolveEntitlement(category, leaveBalance)) +
-          (balance?.carriedOverDays ?? 0) +
-          (balance?.adjustmentDays ?? 0);
-      }
-
-      const categoryRequests = requests.filter(
-        (request) => request.leaveCategoryId === category.id,
-      );
-      const usedDays = categoryRequests
-        .filter((request) => request.status === LeaveRequestStatus.APPROVED)
-        .reduce((total, request) => total + request.durationDays, 0);
-      const pendingDays = categoryRequests
-        .filter((request) => request.status === LeaveRequestStatus.PENDING)
-        .reduce((total, request) => total + request.durationDays, 0);
 
       return {
         leaveCategoryId: category.id,
         label: category.label,
-        entitledDays: this.roundDays(entitledDays),
-        usedDays: this.roundDays(usedDays),
-        pendingDays: this.roundDays(pendingDays),
-        remainingDays: this.roundDays(entitledDays - usedDays - pendingDays),
+        entitledDays: total(
+          (row) => row.entitledDays + row.carriedOverDays + row.adjustmentDays,
+        ),
+        usedDays: total((row) => row.usedDays),
+        pendingDays: total((row) => row.pendingDays),
+        remainingDays: total((row) => row.remainingDays),
       };
     });
   }
@@ -1221,43 +1217,13 @@ export class LeaveService {
   ): LeaveSummaryEmployee {
     const employeeId = String(employee._id);
 
-    const leaveBalances = categories.map((category) => {
-      const balance = balanceMap.get(this.balanceKey(employeeId, category.id));
-      const entitledDays =
-        balance?.entitledDays ??
-        this.resolveEntitlement(category, leaveBalance);
-      const carriedOverDays = balance?.carriedOverDays ?? 0;
-      const adjustmentDays = balance?.adjustmentDays ?? 0;
-
-      const categoryRequests = requests.filter(
-        (request) =>
-          request.employeeId === employeeId &&
-          request.leaveCategoryId === category.id,
-      );
-      const usedDays = categoryRequests
-        .filter((request) => request.status === LeaveRequestStatus.APPROVED)
-        .reduce((total, request) => total + request.durationDays, 0);
-      const pendingDays = categoryRequests
-        .filter((request) => request.status === LeaveRequestStatus.PENDING)
-        .reduce((total, request) => total + request.durationDays, 0);
-
-      return {
-        leaveCategoryId: category.id,
-        label: category.label,
-        entitledDays: this.roundDays(entitledDays),
-        carriedOverDays: this.roundDays(carriedOverDays),
-        adjustmentDays: this.roundDays(adjustmentDays),
-        usedDays: this.roundDays(usedDays),
-        pendingDays: this.roundDays(pendingDays),
-        remainingDays: this.roundDays(
-          entitledDays +
-            carriedOverDays +
-            adjustmentDays -
-            usedDays -
-            pendingDays,
-        ),
-      };
-    });
+    const { leaveBalances, totals } = buildEmployeeLeaveBalances(
+      employeeId,
+      categories,
+      balanceMap,
+      requests,
+      leaveBalance,
+    );
 
     return {
       employeeId,
@@ -1274,33 +1240,7 @@ export class LeaveService {
         : null,
       status: employee.status,
       leaveBalances,
-      totals: {
-        entitledDays: this.roundDays(
-          leaveBalances.reduce(
-            (total, balance) =>
-              total +
-              balance.entitledDays +
-              balance.carriedOverDays +
-              balance.adjustmentDays,
-            0,
-          ),
-        ),
-        usedDays: this.roundDays(
-          leaveBalances.reduce((total, balance) => total + balance.usedDays, 0),
-        ),
-        pendingDays: this.roundDays(
-          leaveBalances.reduce(
-            (total, balance) => total + balance.pendingDays,
-            0,
-          ),
-        ),
-        remainingDays: this.roundDays(
-          leaveBalances.reduce(
-            (total, balance) => total + balance.remainingDays,
-            0,
-          ),
-        ),
-      },
+      totals,
     };
   }
 
@@ -1410,10 +1350,6 @@ export class LeaveService {
     );
   }
 
-  private balanceKey(employeeId: string, leaveCategoryId: string): string {
-    return `${employeeId}:${leaveCategoryId}`;
-  }
-
   private normaliseOptionalString(value?: string | null): string | null {
     const trimmed = value?.trim();
     return trimmed ? trimmed : null;
@@ -1449,10 +1385,6 @@ export class LeaveService {
 
   private formatDateTime(value?: Date | null): string | null {
     return value ? new Date(value).toISOString() : null;
-  }
-
-  private roundDays(value: number): number {
-    return Math.round((value + Number.EPSILON) * 100) / 100;
   }
 
   private escapeRegex(value: string): string {
