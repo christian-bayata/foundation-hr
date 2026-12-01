@@ -199,7 +199,7 @@ describe('LeaveController (integration)', () => {
   describe('GET /leave/summary/retrieve', () => {
     it('retrieves the leave summary', async () => {
       const summary = {
-        year: 2026,
+        duration: '30_days',
         totalEmployees: 1,
         categoryTotals: [],
         data: [],
@@ -208,20 +208,20 @@ describe('LeaveController (integration)', () => {
       leaveService.getSummary.mockResolvedValue(summary);
 
       const response = await request(app.getHttpServer()).get(
-        '/leave/summary/retrieve?year=2026&departmentCode=eng',
+        '/leave/summary/retrieve?duration=30_days&departmentCode=eng',
       );
 
       expect(response.status).toBe(200);
       expect(response.body.data).toEqual(summary);
       expect(leaveService.getSummary).toHaveBeenCalledWith(ORG_ID, {
-        year: 2026,
+        duration: '30_days',
         departmentCode: 'eng',
       });
     });
 
-    it('rejects an invalid year', async () => {
+    it('rejects an invalid duration', async () => {
       const response = await request(app.getHttpServer()).get(
-        '/leave/summary/retrieve?year=1999',
+        '/leave/summary/retrieve?duration=90_days',
       );
 
       expect(response.status).toBe(400);

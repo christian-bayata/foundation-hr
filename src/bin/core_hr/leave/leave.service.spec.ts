@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, jest } from '@jest/globals';
 import { AppException } from '../../../common/response/app-exception';
 import { LeaveService } from './leave.service';
 import { LeaveRequestStatus } from './enum/leave.enum';
+import { DashboardInterval } from '../dashboard/enum/dashboard.enum';
 
 const ORG_ID = '64f1b2c3d4e5f678901234ab';
 const EMPLOYEE_ID = '64f1b2c3d4e5f678901234ba';
@@ -408,9 +409,8 @@ describe('LeaveService', () => {
         { code: 'eng', name: 'Engineer' },
       ]);
 
-      const result = await service.getSummary(ORG_ID, { year });
+      const result = await service.getSummary(ORG_ID, {});
 
-      expect(result.year).toBe(year);
       expect(result.totalEmployees).toBe(2);
       expect(result.onLeave).toBe(1);
       expect(result.pendingRequests).toBe(1);
@@ -459,6 +459,8 @@ describe('LeaveService', () => {
         (employee: any) => employee.employeeId === EMPLOYEE_TWO_ID,
       );
 
+      expect(result.duration).toBe('12_months');
+      expect(result.chart).toHaveLength(12);
       expect(result.data).toHaveLength(2);
       expect(john).toMatchObject({
         employeeName: 'John Doe',
@@ -482,13 +484,15 @@ describe('LeaveService', () => {
       });
     });
 
-    it('defaults to the current year and paginates employees', async () => {
+    it('returns every employee without pagination', async () => {
       organizationRepository.findOrg.mockResolvedValue({
         leaveManagement: { leaveCategories: [] },
       });
-      employeeRepository.findByOrganization.mockResolvedValue([
-        buildEmployee(),
-      ]);
+      employeeRepository.findByOrganization.mockResolvedValue(
+        Array.from({ length: 12 }, (_, index) =>
+          buildEmployee({ _id: `employee-${index}` }),
+        ),
+      );
       leaveBalanceRepository.findForEmployeesYear.mockResolvedValue([]);
       leaveRequestRepository.findForSummary.mockResolvedValue([]);
       organizationDepartmentRepository.findByOrganization.mockResolvedValue(
@@ -498,9 +502,67 @@ describe('LeaveService', () => {
 
       const result = await service.getSummary(ORG_ID, {});
 
-      expect(result.year).toBe(new Date().getFullYear());
       expect(result.categoryTotals).toEqual([]);
       expect(result.data[0].leaveBalances).toEqual([]);
+      expect(result.data).toHaveLength(12);
+      expect(result.leaveUtilisationRate).toBe(0);
+    });
+
+    it('reports leave taken inside the selected duration', async () => {
+      jest.useFakeTimers({ now: new Date(2026, 11, 10, 12) });
+      organizationRepository.findOrg.mockResolvedValue({
+        leaveManagement: { leaveCategories: categories },
+      });
+      employeeRepository.findByOrganization.mockResolvedValue([
+        buildEmployee(),
+      ]);
+      leaveBalanceRepository.findForEmployeesYear.mockResolvedValue([]);
+      leaveRequestRepository.findForSummary.mockResolvedValue([
+        // Starts two days before the 7-day window: only half counts
+        buildLeaveRequest({
+          status: LeaveRequestStatus.APPROVED,
+          startDate: new Date(2026, 11, 2),
+          endDate: new Date(2026, 11, 5),
+          durationDays: 4,
+        }),
+        buildLeaveRequest({
+          status: LeaveRequestStatus.PENDING,
+          startDate: new Date(2026, 11, 20),
+          endDate: new Date(2026, 11, 21),
+          durationDays: 2,
+        }),
+      ]);
+      organizationDepartmentRepository.findByOrganization.mockResolvedValue([
+        { code: 'eng', name: 'Engineering' },
+      ]);
+      jobTitleRepository.findByOrganization.mockResolvedValue([]);
+
+      const result = await service.getSummary(ORG_ID, {
+        duration: DashboardInterval.SEVEN_DAYS,
+      });
+      jest.useRealTimers();
+
+      expect(result.chart).toHaveLength(7);
+      expect(result.chart[0]).toEqual({
+        date: new Date(2026, 11, 4).toISOString(),
+        total: 1,
+        leaveCategories: { annual_leave: 1, sick_leave: 0 },
+      });
+      expect(result.chart.map((point: any) => point.total)).toEqual([
+        1, 1, 0, 0, 0, 0, 0,
+      ]);
+      expect(result.pendingRequests).toBe(1);
+      expect(result.leaveUtilisationRate).toBe(8);
+      expect(result.departmentUsage).toEqual([
+        {
+          departmentCode: 'eng',
+          department: 'Engineering',
+          totalEmployees: 1,
+          usedDays: 2,
+          entitledDays: 25,
+          utilisationRate: 8,
+        },
+      ]);
     });
   });
 

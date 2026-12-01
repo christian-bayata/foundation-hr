@@ -14,6 +14,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { DashboardInterval } from '../../dashboard/enum/dashboard.enum';
 import {
   LeaveRequestStatus,
   LeaveRequestViewStatus,
@@ -94,24 +95,8 @@ export class RejectLeaveRequestDto extends RetrieveLeaveRequestDto {
 
 export class LeaveSummaryQueryDto {
   @IsOptional()
-  @Type(() => Number)
-  @IsInt({ message: 'Year must be an integer.' })
-  @Min(2000, { message: 'Year must be at least 2000.' })
-  @Max(2100, { message: 'Year must be at most 2100.' })
-  year?: number;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt({ message: 'Batch must be an integer.' })
-  @Min(1, { message: 'Batch must be at least 1.' })
-  batch?: number;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt({ message: 'Limit must be an integer.' })
-  @Min(1, { message: 'Limit must be at least 1.' })
-  @Max(100, { message: 'Limit must be at most 100.' })
-  limit?: number;
+  @IsEnum(DashboardInterval, { message: 'Duration is not valid.' })
+  duration?: DashboardInterval;
 
   @IsOptional()
   @IsString({ message: 'Search must be a string.' })
