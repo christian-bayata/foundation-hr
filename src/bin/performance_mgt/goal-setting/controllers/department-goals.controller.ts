@@ -8,7 +8,6 @@ import {
   Query,
   Patch,
   Post,
-  Param,
   UseGuards,
 } from '@nestjs/common';
 import { Roles } from '../../../../common';
