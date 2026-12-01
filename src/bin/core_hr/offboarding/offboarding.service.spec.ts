@@ -184,6 +184,23 @@ describe('OffboardingService', () => {
     });
   });
 
+  describe('getMyOffboardingSettings', () => {
+    it('returns only the five employee-facing settings', async () => {
+      settingsService.getOffboardingSettings.mockResolvedValue(settings);
+      settingsService.getOffboardingDocumentsSettings.mockResolvedValue(documents);
+
+      const result = await service.getMyOffboardingSettings(ORG_ID);
+
+      expect(result).toEqual({
+        offboardingTypes: settings.offboardingTypes,
+        exitReasons: settings.exitReasons,
+        exitChecklist: settings.exitChecklist,
+        employerExitDocuments: documents.employerExitDocuments,
+        complianceChecklist: documents.complianceChecklist,
+      });
+    });
+  });
+
   describe('listRequests', () => {
     it('returns paginated exit requests with tracking progress', async () => {
       const request = buildRequest({ status: EmployeeRequestStatus.PENDING });

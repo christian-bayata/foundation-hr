@@ -9,6 +9,7 @@ import {
   ExitTrackingSchema,
 } from './entity/exit-tracking.schema';
 import { OffboardingController } from './offboarding.controller';
+import { OffboardingSelfServiceController } from './offboarding-self-service.controller';
 import { OffboardingService } from './offboarding.service';
 import { ExitTrackingRepository } from './repository/exit-tracking.repository';
 import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
@@ -34,7 +35,7 @@ import {
     SettingModule,
     NotificationModule,
   ],
-  controllers: [OffboardingController],
+  controllers: [OffboardingController, OffboardingSelfServiceController],
   providers: [
     OffboardingService,
     ExitTrackingRepository,

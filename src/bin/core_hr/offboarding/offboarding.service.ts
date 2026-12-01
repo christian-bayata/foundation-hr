@@ -169,6 +169,29 @@ export class OffboardingService {
     }
   }
 
+  /**
+   * @Responsibility: Off-boarding configuration an employee may see. Admin-only
+   * settings such as data retention are left out.
+   */
+  async getMyOffboardingSettings(organizationId: string) {
+    try {
+      const [settings, documents] = await Promise.all([
+        this.getOffboardingSettings(organizationId),
+        this.getOffboardingDocumentsSettings(organizationId),
+      ]);
+
+      return {
+        offboardingTypes: settings.offboardingTypes,
+        exitReasons: settings.exitReasons,
+        exitChecklist: settings.exitChecklist,
+        employerExitDocuments: documents.employerExitDocuments,
+        complianceChecklist: documents.complianceChecklist,
+      };
+    } catch (error: unknown) {
+      this.handleError(error, this.getMyOffboardingSettings.name);
+    }
+  }
+
   async listRequests(organizationId: string, query: ListExitRequestQueryDto) {
     try {
       const batch = query.batch ?? 1;
