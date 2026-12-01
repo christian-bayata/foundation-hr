@@ -84,7 +84,7 @@ export class LeaveRequestRepository {
 
     return this.leaveRequestModel
       .find({ organizationId, employeeId: { $in: employeeIds } })
-      .select('employeeId leaveCategory durationDays')
+      .select('employeeId leaveCategory durationDays status')
       .sort({ createdAt: -1 })
       .exec();
   }

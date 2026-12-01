@@ -15,6 +15,7 @@ export interface LeaveUsagePeriod {
 
 /** One calendar day's share of a leave request */
 export interface LeaveDayUsage {
+  requestId: string;
   date: Date;
   employeeId: string;
   leaveCategoryId: string;
@@ -65,6 +66,7 @@ export function toLeaveDayUsage(
     const span = Math.max(daysBetween(firstDay, request.endDate) + 1, 1);
 
     return Array.from({ length: span }, (_, index) => ({
+      requestId: String(request._id),
       date: addDays(firstDay, index),
       employeeId: request.employeeId,
       leaveCategoryId: request.leaveCategoryId,

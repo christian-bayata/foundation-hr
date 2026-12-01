@@ -106,6 +106,18 @@ export class LeaveSummaryQueryDto {
   @IsOptional()
   @IsString({ message: 'Department code must be a string.' })
   departmentCode?: string;
+
+  @IsOptional()
+  @IsString({ message: 'Department id must be a string.' })
+  departmentId?: string;
+
+  @IsOptional()
+  @IsString({ message: 'Employee id must be a string.' })
+  employeeId?: string;
+
+  @IsOptional()
+  @IsString({ message: 'Leave category id must be a string.' })
+  leaveCategoryId?: string;
 }
 
 export class CreateLeaveRequestDto {

@@ -131,20 +131,28 @@ export class LeaveService {
         limit,
       );
 
+      const employeeIds = [
+        ...new Set(items.map((request) => request.employeeId)),
+      ];
       // History ignores the list filters: it covers every request the employee made
-      const history = await this.leaveRequestRepository.findHistoryForEmployees(
-        organizationId,
-        [...new Set(items.map((request) => request.employeeId))],
-      );
+      const [history, leaveBalances] = await Promise.all([
+        this.leaveRequestRepository.findHistoryForEmployees(
+          organizationId,
+          employeeIds,
+        ),
+        this.getCurrentLeaveBalances(organizationId, employeeIds),
+      ]);
 
       return {
         data: items.map((request) => ({
           ...this.toLeaveRequestView(request),
+          leaveBalance: leaveBalances.get(request.employeeId),
           summary: history
             .filter((entry) => entry.employeeId === request.employeeId)
             .map((entry) => ({
               leaveType: entry.leaveCategory?.label ?? null,
               durationDays: entry.durationDays,
+              status: entry.status,
             })),
         })),
         count: total,
@@ -263,11 +271,27 @@ export class LeaveService {
         organizationId,
       );
 
-      const allEmployees = await this.employeeRepository.findByOrganization(
-        organizationId,
-        'firstName lastName employeeId employeeUniqueId email avatarUrl departmentCode jobTitleCode status',
+      const [allEmployees, departments] = await Promise.all([
+        this.employeeRepository.findByOrganization(
+          organizationId,
+          'firstName lastName employeeId employeeUniqueId email avatarUrl departmentCode jobTitleCode status',
+        ),
+        this.organizationDepartmentRepository.findByOrganization(
+          organizationId,
+          'code name',
+        ),
+      ]);
+      // Employees reference departments by code, so resolve the id to its code
+      const selectedDepartment = departments.find(
+        (department) => String(department._id) === query.departmentId,
       );
-      const employees = this.filterEmployees(allEmployees, query);
+      const employees = this.filterEmployees(allEmployees, query).filter(
+        (employee) =>
+          (!query.employeeId || String(employee._id) === query.employeeId) &&
+          (!query.departmentId ||
+            (!!selectedDepartment &&
+              employee.departmentCode === selectedDepartment.code)),
+      );
       const employeeIds = employees.map((employee) => String(employee._id));
 
       const balanceDefaults = this.buildBalanceDefaults(
@@ -281,7 +305,7 @@ export class LeaveService {
         balanceDefaults,
       );
 
-      const [balances, requests, periodRequests, departments, jobTitles] =
+      const [balances, requests, periodRequests, jobTitles] =
         await Promise.all([
           this.leaveBalanceRepository.findForEmployeesYear(
             organizationId,
@@ -301,10 +325,6 @@ export class LeaveService {
             period.start,
             new Date(2100, 11, 31),
           ),
-          this.organizationDepartmentRepository.findByOrganization(
-            organizationId,
-            'code name',
-          ),
           this.jobTitleRepository.findByOrganization(organizationId, 'code name'),
         ]);
 
@@ -323,15 +343,20 @@ export class LeaveService {
         jobTitles.map((jobTitle) => [jobTitle.code, jobTitle.name]),
       );
 
+      const { leaveCategoryId } = query;
+      const isSelectedCategory = (id: string) =>
+        !leaveCategoryId || id === leaveCategoryId;
+      // Balances are built from every category first, because categories can
+      // share one pool; the category filter only narrows what is reported
       const categoryTotals = this.buildCategoryTotals(
         categories,
         employees,
         balanceMap,
         requests,
         leaveBalance,
-      );
+      ).filter((total) => isSelectedCategory(total.leaveCategoryId));
 
-      const data = employees.map((employee) =>
+      const employeeRows = employees.map((employee) =>
         this.toSummaryEmployee(
           employee,
           categories,
@@ -342,11 +367,18 @@ export class LeaveService {
           leaveBalance,
         ),
       );
+      const data = leaveCategoryId
+        ? employeeRows.map((row) => this.narrowToCategory(row, leaveCategoryId))
+        : employeeRows;
+      const selectedPeriodRequests = periodRequests.filter((request) =>
+        isSelectedCategory(request.leaveCategoryId),
+      );
 
       const onLeaveEmployeeIds = new Set(
         requests
           .filter(
             (request) =>
+              isSelectedCategory(request.leaveCategoryId) &&
               request.status === LeaveRequestStatus.APPROVED &&
               request.startDate <= now &&
               request.endDate >= now,
@@ -354,11 +386,12 @@ export class LeaveService {
           .map((request) => request.employeeId),
       );
       const countByStatus = (status: LeaveRequestStatus) =>
-        periodRequests.filter((request) => request.status === status).length;
+        selectedPeriodRequests.filter((request) => request.status === status)
+          .length;
 
       // Leave taken: approved days that fall inside the window, up to today
       const usage = toLeaveDayUsage(
-        periodRequests.filter(
+        selectedPeriodRequests.filter(
           (request) => request.status === LeaveRequestStatus.APPROVED,
         ),
         period.start,
@@ -378,7 +411,11 @@ export class LeaveService {
           this.sumUsageDays(usage),
           data.reduce((sum, row) => sum + row.totals.entitledDays, 0),
         ),
-        chart: this.buildLeaveChart(period, categories, usage),
+        chart: this.buildLeaveChart(
+          period,
+          categories.filter((category) => isSelectedCategory(category.id)),
+          usage,
+        ),
         departmentUsage: this.buildDepartmentUsage(data, usage),
         categoryTotals,
         data,
@@ -959,6 +996,52 @@ export class LeaveService {
     return { start: start as Date, end: end as Date };
   }
 
+  /** Each employee's own balance across all categories for the current year */
+  private async getCurrentLeaveBalances(
+    organizationId: string,
+    employeeIds: string[],
+  ) {
+    if (employeeIds.length === 0) {
+      return new Map<string, LeaveSummaryEmployee['totals']>();
+    }
+
+    const year = new Date().getFullYear();
+    const [{ categories, leaveBalance }, balances, requests] =
+      await Promise.all([
+        this.getLeaveSettings(organizationId),
+        this.leaveBalanceRepository.findForEmployeesYear(
+          organizationId,
+          employeeIds,
+          year,
+        ),
+        this.leaveRequestRepository.findForSummary(
+          organizationId,
+          employeeIds,
+          new Date(year, 0, 1),
+          new Date(year, 11, 31, 23, 59, 59, 999),
+        ),
+      ]);
+    const balanceMap = new Map(
+      balances.map((balance) => [
+        leaveBalanceKey(balance.employeeId, balance.leaveCategoryId),
+        balance,
+      ]),
+    );
+
+    return new Map(
+      employeeIds.map((employeeId) => [
+        employeeId,
+        buildEmployeeLeaveBalances(
+          employeeId,
+          categories,
+          balanceMap,
+          requests,
+          leaveBalance,
+        ).totals,
+      ]),
+    );
+  }
+
   private async assertSufficientBalance(
     organizationId: string,
     employeeId: string,
@@ -1236,6 +1319,35 @@ export class LeaveService {
     return usage.reduce((sum, item) => sum + item.days, 0);
   }
 
+  /** A leave counts once in every bucket that any of its days fall in */
+  private countLeaves(usage: LeaveDayUsage[]): number {
+    return new Set(usage.map((item) => item.requestId)).size;
+  }
+
+  private narrowToCategory(
+    employee: LeaveSummaryEmployee,
+    leaveCategoryId: string,
+  ): LeaveSummaryEmployee {
+    const leaveBalances = employee.leaveBalances.filter(
+      (row) => row.leaveCategoryId === leaveCategoryId,
+    );
+    const total = (pick: (row: LeaveTypeBalance) => number) =>
+      roundDays(leaveBalances.reduce((sum, row) => sum + pick(row), 0));
+
+    return {
+      ...employee,
+      leaveBalances,
+      totals: {
+        entitledDays: total(
+          (row) => row.entitledDays + row.carriedOverDays + row.adjustmentDays,
+        ),
+        usedDays: total((row) => row.usedDays),
+        pendingDays: total((row) => row.pendingDays),
+        remainingDays: total((row) => row.remainingDays),
+      },
+    };
+  }
+
   private toUtilisationRate(usedDays: number, entitledDays: number): number {
     return entitledDays > 0 ? roundDays((usedDays / entitledDays) * 100) : 0;
   }
@@ -1257,14 +1369,12 @@ export class LeaveService {
 
       return {
         date: bucket.start.toISOString(),
-        total: roundDays(this.sumUsageDays(bucketUsage)),
+        total: this.countLeaves(bucketUsage),
         leaveCategories: Object.fromEntries(
           [...categoryIds].map((id) => [
             id,
-            roundDays(
-              this.sumUsageDays(
-                bucketUsage.filter((item) => item.leaveCategoryId === id),
-              ),
+            this.countLeaves(
+              bucketUsage.filter((item) => item.leaveCategoryId === id),
             ),
           ]),
         ),

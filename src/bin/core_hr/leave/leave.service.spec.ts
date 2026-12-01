@@ -146,8 +146,19 @@ describe('LeaveService', () => {
         buildLeaveRequest({
           leaveCategory: { id: 'sick_leave', label: 'Sick leave' },
           durationDays: 2,
+          status: LeaveRequestStatus.APPROVED,
         }),
         buildLeaveRequest({ employeeId: 'another-employee' }),
+      ]);
+      organizationRepository.findOrg.mockResolvedValue({
+        leaveManagement: { leaveCategories: categories },
+      });
+      leaveBalanceRepository.findForEmployeesYear.mockResolvedValue([]);
+      leaveRequestRepository.findForSummary.mockResolvedValue([
+        buildLeaveRequest({
+          status: LeaveRequestStatus.APPROVED,
+          durationDays: 3,
+        }),
       ]);
 
       const result = await service.listRequests(ORG_ID, {
@@ -166,9 +177,15 @@ describe('LeaveService', () => {
         durationDays: 3,
       });
       expect(result.data[0].summary).toEqual([
-        { leaveType: 'Annual leave', durationDays: 3 },
-        { leaveType: 'Sick leave', durationDays: 2 },
+        { leaveType: 'Annual leave', durationDays: 3, status: 'pending' },
+        { leaveType: 'Sick leave', durationDays: 2, status: 'approved' },
       ]);
+      expect(result.data[0].leaveBalance).toEqual({
+        entitledDays: 25,
+        usedDays: 3,
+        pendingDays: 0,
+        remainingDays: 22,
+      });
       expect(
         leaveRequestRepository.findHistoryForEmployees,
       ).toHaveBeenCalledWith(ORG_ID, [EMPLOYEE_ID]);
@@ -563,6 +580,61 @@ describe('LeaveService', () => {
           utilisationRate: 8,
         },
       ]);
+    });
+
+    it('filters by department id, employee and leave category', async () => {
+      organizationRepository.findOrg.mockResolvedValue({
+        leaveManagement: { leaveCategories: categories },
+      });
+      employeeRepository.findByOrganization.mockResolvedValue([
+        buildEmployee(),
+        buildEmployee({ _id: EMPLOYEE_TWO_ID }),
+        buildEmployee({ _id: DRAFT_EMPLOYEE_ID, departmentCode: 'hr' }),
+      ]);
+      leaveBalanceRepository.findForEmployeesYear.mockResolvedValue([]);
+      // Fractional per day, but the chart must still count one whole leave
+      const taken = {
+        status: LeaveRequestStatus.APPROVED,
+        startDate: new Date(),
+        endDate: new Date(),
+        durationDays: 0.5,
+      };
+      leaveRequestRepository.findForSummary.mockResolvedValue([
+        buildLeaveRequest(taken),
+        buildLeaveRequest({
+          ...taken,
+          _id: '64f1b2c3d4e5f678901234be',
+          leaveCategoryId: 'sick_leave',
+        }),
+      ]);
+      organizationDepartmentRepository.findByOrganization.mockResolvedValue([
+        { _id: 'dept-eng', code: 'eng', name: 'Engineering' },
+      ]);
+      jobTitleRepository.findByOrganization.mockResolvedValue([]);
+
+      const result = await service.getSummary(ORG_ID, {
+        departmentId: 'dept-eng',
+        employeeId: EMPLOYEE_ID,
+        leaveCategoryId: 'sick_leave',
+      });
+
+      expect(result.totalEmployees).toBe(1);
+      expect(result.approvedRequests).toBe(1);
+      expect(result.categoryTotals).toHaveLength(1);
+      expect(result.data[0].leaveBalances).toHaveLength(1);
+      expect(result.data[0].totals).toEqual({
+        entitledDays: 5,
+        usedDays: 0.5,
+        pendingDays: 0,
+        remainingDays: 4.5,
+      });
+      expect(result.chart[11].total).toBe(1);
+      expect(result.chart[11].leaveCategories).toEqual({ sick_leave: 1 });
+
+      const unknown = await service.getSummary(ORG_ID, {
+        departmentId: 'missing',
+      });
+      expect(unknown.totalEmployees).toBe(0);
     });
   });
 
