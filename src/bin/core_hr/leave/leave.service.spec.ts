@@ -575,7 +575,7 @@ describe('LeaveService', () => {
           departmentCode: 'eng',
           department: 'Engineering',
           totalEmployees: 1,
-          usedDays: 2,
+          usedDays: 1,
           entitledDays: 25,
           utilisationRate: 8,
         },

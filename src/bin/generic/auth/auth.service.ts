@@ -38,6 +38,7 @@ import { Product } from './enum/product.enum';
 import { UserType } from './enum/user.enum';
 import { v4 as uuidv4 } from 'uuid';
 import * as crypto from 'crypto';
+import { LeaveService } from '../../core_hr/leave/leave.service';
 
 const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -73,6 +74,7 @@ export class AuthService {
     @Inject(SettingService) private readonly settingService: SettingService,
     @Inject(EmployeeRepository)
     private readonly employeeRepository: EmployeeRepository,
+    @Inject(LeaveService) private readonly leaveService: LeaveService,
   ) {}
 
   /**
@@ -499,10 +501,13 @@ export class AuthService {
       const response: AuthProfileResponse = {};
 
       if (employee) {
-        response.employeeData = this.toPlainObject(
-          employee,
-          EMPLOYEE_PRIVATE_FIELDS,
-        );
+        response.employeeData = {
+          ...this.toPlainObject(employee, EMPLOYEE_PRIVATE_FIELDS),
+          leaveBalance: await this.leaveService.getEmployeeLeaveBalance(
+            employee.organizationId,
+            employee._id.toString(),
+          ),
+        };
       }
 
       if (adminUser) {

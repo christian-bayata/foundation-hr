@@ -996,6 +996,18 @@ export class LeaveService {
     return { start: start as Date, end: end as Date };
   }
 
+  /**
+   * @Responsibility: One employee's own balance across all categories for the
+   * current year
+   */
+  async getEmployeeLeaveBalance(organizationId: string, employeeId: string) {
+    const balances = await this.getCurrentLeaveBalances(organizationId, [
+      employeeId,
+    ]);
+
+    return balances.get(employeeId);
+  }
+
   /** Each employee's own balance across all categories for the current year */
   private async getCurrentLeaveBalances(
     organizationId: string,
@@ -1396,8 +1408,8 @@ export class LeaveService {
     return [...groups.entries()]
       .map(([departmentCode, members]) => {
         const memberIds = new Set(members.map((member) => member.employeeId));
-        const usedDays = this.sumUsageDays(
-          usage.filter((item) => memberIds.has(item.employeeId)),
+        const departmentUsage = usage.filter((item) =>
+          memberIds.has(item.employeeId),
         );
         const entitledDays = members.reduce(
           (sum, member) => sum + member.totals.entitledDays,
@@ -1408,9 +1420,13 @@ export class LeaveService {
           departmentCode,
           department: members[0].department ?? departmentCode ?? 'Unspecified',
           totalEmployees: members.length,
-          usedDays: roundDays(usedDays),
+          // A count of leaves, like the chart; the rate is measured in days
+          usedDays: this.countLeaves(departmentUsage),
           entitledDays: roundDays(entitledDays),
-          utilisationRate: this.toUtilisationRate(usedDays, entitledDays),
+          utilisationRate: this.toUtilisationRate(
+            this.sumUsageDays(departmentUsage),
+            entitledDays,
+          ),
         };
       })
       .sort((a, b) => b.usedDays - a.usedDays);

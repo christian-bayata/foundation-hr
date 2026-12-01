@@ -10,6 +10,7 @@ import { OrganizationRepository } from '../../core_hr/organization/repository/or
 import { OrganizationService } from '../../core_hr/organization/organization.service';
 import { SettingService } from '../setting/setting.service';
 import { EmployeeRepository } from '../../core_hr/employee/repository/employee.repository';
+import { LeaveService } from '../../core_hr/leave/leave.service';
 import { PrincipalType } from './enum/principal-type.enum';
 import { SystemRole } from './enum/role.enum';
 
@@ -66,6 +67,7 @@ describe('AuthService (unified principal flow)', () => {
     assignCompanyOwner: jest.Mock<AnyPromiseFn>;
     buildDefaultEmployeeWorkflow: jest.Mock<() => any>;
   };
+  let leaveService: { getEmployeeLeaveBalance: jest.Mock<AnyPromiseFn> };
   let configService: { get: jest.Mock<(key: string) => string | undefined> };
 
   const employee = (overrides: Record<string, any> = {}) => ({
@@ -168,6 +170,14 @@ describe('AuthService (unified principal flow)', () => {
         .fn<AnyPromiseFn>()
         .mockResolvedValue('acme'),
     };
+    leaveService = {
+      getEmployeeLeaveBalance: jest.fn<AnyPromiseFn>().mockResolvedValue({
+        entitledDays: 25,
+        usedDays: 3,
+        pendingDays: 2,
+        remainingDays: 20,
+      }),
+    };
     settingService = {
       getUserSystemRoles: jest
         .fn<AnyPromiseFn>()
@@ -200,6 +210,7 @@ describe('AuthService (unified principal flow)', () => {
     const module = await Test.createTestingModule({
       providers: [
         AuthService,
+        { provide: LeaveService, useValue: leaveService },
         { provide: UserRepository, useValue: userRepository },
         { provide: EmployeeRepository, useValue: employeeRepository },
         { provide: TokenService, useValue: tokenService },
@@ -587,7 +598,12 @@ describe('AuthService (unified principal flow)', () => {
       expect(result.employeeData).toMatchObject({
         email: EMAIL,
         firstName: 'John',
+        leaveBalance: { remainingDays: 20 },
       });
+      expect(leaveService.getEmployeeLeaveBalance).toHaveBeenCalledWith(
+        ORG_ID,
+        EMPLOYEE_ID,
+      );
       expect(result.adminData).toMatchObject({
         email: EMAIL,
         role: [SystemRole.COMPANY_OWNER],
@@ -611,6 +627,7 @@ describe('AuthService (unified principal flow)', () => {
 
       expect(result.employeeData).toBeUndefined();
       expect(result.adminData).toBeDefined();
+      expect(leaveService.getEmployeeLeaveBalance).not.toHaveBeenCalled();
     });
 
     it('strips passwords, sessions and token hashes from both blocks', async () => {
