@@ -91,6 +91,8 @@ import { AddEmployerExitDocumentDto } from '../offboarding/dto/add-employer-exit
 import { UpdateEmployerExitDocumentDto } from '../offboarding/dto/update-employer-exit-document.dto';
 import { AddComplianceChecklistItemDto } from '../offboarding/dto/add-compliance-checklist-item.dto';
 import { UpdateComplianceChecklistItemDto } from '../offboarding/dto/update-compliance-checklist-item.dto';
+import { AddInternalVerificationDto } from '../offboarding/dto/add-internal-verification.dto';
+import { UpdateInternalVerificationDto } from '../offboarding/dto/update-internal-verification.dto';
 import { UpdateDataRetentionDto } from '../offboarding/dto/update-data-retention.dto';
 import { DATA_RETENTION_PERIOD_LABELS } from '../offboarding/enum/offboarding.enum';
 import { AddJobTitleDto } from '../organisation/dto/add-job-title.dto';
@@ -237,6 +239,7 @@ export const DEFAULT_OFFBOARDING_DOCUMENTS_SETTINGS: OffboardingDocumentsSetting
   {
     employerExitDocuments: [],
     complianceChecklist: [],
+    internalVerifications: [],
     dataRetentionPeriod: null,
   };
 
@@ -4954,6 +4957,9 @@ export class SettingsDomainOrganisationService {
       complianceChecklist: (settings.complianceChecklist ?? []).map((item) =>
         this.toExitChecklistItemPlain(item),
       ),
+      internalVerifications: (settings.internalVerifications ?? []).map(
+        (item) => this.toExitChecklistItemPlain(item),
+      ),
       dataRetentionPeriod: settings.dataRetentionPeriod ?? null,
     };
   }
@@ -5002,6 +5008,9 @@ export class SettingsDomainOrganisationService {
       ),
       complianceChecklist: (settings.complianceChecklist ?? []).map((item) =>
         this.toExitChecklistItemView(item),
+      ),
+      internalVerifications: (settings.internalVerifications ?? []).map(
+        (item) => this.toExitChecklistItemView(item),
       ),
       dataRetentionPeriod,
       dataRetentionPeriodLabel: dataRetentionPeriod
@@ -5407,6 +5416,193 @@ export class SettingsDomainOrganisationService {
       return this.toOffboardingDocumentsSettingsView(current);
     } catch (error: any) {
       error.location = `SettingsDomainOrganisationService.${this.removeComplianceChecklistItem.name}`;
+      AppResponse.error(error);
+      throw error;
+    }
+  }
+
+  /**
+   * @Responsibility: Add an internal verification item. The item id is
+   * generated from the label; duplicates (by label, ignoring case) are ignored.
+   *
+   * @param organizationId - The organization to update
+   * @param dto - The new internal verification payload
+   *
+   * @throws {404} Organization not found
+   */
+  async addInternalVerification(
+    organizationId: string,
+    dto: AddInternalVerificationDto,
+  ) {
+    try {
+      const found = await this.organizationRepository.findOrg({
+        _id: organizationId,
+      });
+      if (!found) {
+        AppResponse.error({
+          message: 'Organization not found',
+          status: HttpStatus.NOT_FOUND,
+        });
+      }
+
+      const current = this.cloneOffboardingDocumentsSettings(
+        found!.offboardingDocuments ?? DEFAULT_OFFBOARDING_DOCUMENTS_SETTINGS,
+      );
+
+      const label = dto.label.trim();
+      const exists = current.internalVerifications.some(
+        (item) => item.label.toLowerCase() === label.toLowerCase(),
+      );
+      if (!exists) {
+        current.internalVerifications.push({
+          id: this.uniqueOffboardingItemId(current.internalVerifications, label),
+          label,
+          description: dto.description?.trim() || null,
+          selected: true,
+        });
+      }
+
+      const updated = await this.organizationRepository.updateById(
+        organizationId,
+        { offboardingDocuments: current },
+      );
+
+      if (!updated) {
+        AppResponse.error({
+          message: 'Failed to add organization internal verification',
+          status: HttpStatus.INTERNAL_SERVER_ERROR,
+        });
+      }
+
+      this.logger.log(
+        `Added internal verification "${label}" for org ${organizationId}`,
+      );
+      return this.toOffboardingDocumentsSettingsView(current);
+    } catch (error: any) {
+      error.location = `SettingsDomainOrganisationService.${this.addInternalVerification.name}`;
+      AppResponse.error(error);
+      throw error;
+    }
+  }
+
+  /**
+   * @Responsibility: Toggle whether an internal verification item is selected.
+   *
+   * @param organizationId - The organization to update
+   * @param id - The internal verification id to update
+   * @param dto - The selection payload
+   *
+   * @throws {404} Organization or internal verification not found
+   */
+  async updateInternalVerification(
+    organizationId: string,
+    id: string,
+    dto: UpdateInternalVerificationDto,
+  ) {
+    try {
+      const found = await this.organizationRepository.findOrg({
+        _id: organizationId,
+      });
+      if (!found) {
+        AppResponse.error({
+          message: 'Organization not found',
+          status: HttpStatus.NOT_FOUND,
+        });
+      }
+
+      const current = this.cloneOffboardingDocumentsSettings(
+        found!.offboardingDocuments ?? DEFAULT_OFFBOARDING_DOCUMENTS_SETTINGS,
+      );
+
+      const item = current.internalVerifications.find(
+        (entry) => entry.id === id,
+      );
+      if (!item) {
+        AppResponse.error({
+          message: 'Internal verification not found',
+          status: HttpStatus.NOT_FOUND,
+        });
+      }
+
+      item!.selected = dto.selected;
+
+      const updated = await this.organizationRepository.updateById(
+        organizationId,
+        { offboardingDocuments: current },
+      );
+
+      if (!updated) {
+        AppResponse.error({
+          message: 'Failed to update organization internal verification',
+          status: HttpStatus.INTERNAL_SERVER_ERROR,
+        });
+      }
+
+      this.logger.log(
+        `Updated internal verification "${id}" for org ${organizationId}`,
+      );
+      return this.toOffboardingDocumentsSettingsView(current);
+    } catch (error: any) {
+      error.location = `SettingsDomainOrganisationService.${this.updateInternalVerification.name}`;
+      AppResponse.error(error);
+      throw error;
+    }
+  }
+
+  /**
+   * @Responsibility: Remove an internal verification item by its id.
+   *
+   * @param organizationId - The organization to update
+   * @param id - The internal verification id to remove
+   *
+   * @throws {404} Organization or internal verification not found
+   */
+  async removeInternalVerification(organizationId: string, id: string) {
+    try {
+      const found = await this.organizationRepository.findOrg({
+        _id: organizationId,
+      });
+      if (!found) {
+        AppResponse.error({
+          message: 'Organization not found',
+          status: HttpStatus.NOT_FOUND,
+        });
+      }
+
+      const current = this.cloneOffboardingDocumentsSettings(
+        found!.offboardingDocuments ?? DEFAULT_OFFBOARDING_DOCUMENTS_SETTINGS,
+      );
+
+      const index = current.internalVerifications.findIndex(
+        (item) => item.id === id,
+      );
+      if (index === -1) {
+        AppResponse.error({
+          message: 'Internal verification not found',
+          status: HttpStatus.NOT_FOUND,
+        });
+      }
+
+      current.internalVerifications.splice(index, 1);
+
+      const updated = await this.organizationRepository.updateById(
+        organizationId,
+        { offboardingDocuments: current },
+      );
+
+      if (!updated) {
+        AppResponse.error({
+          message: 'Failed to remove organization internal verification',
+          status: HttpStatus.INTERNAL_SERVER_ERROR,
+        });
+      }
+
+      this.logger.log(
+        `Removed internal verification "${id}" for org ${organizationId}`,
+      );
+      return this.toOffboardingDocumentsSettingsView(current);
+    } catch (error: any) {
+      error.location = `SettingsDomainOrganisationService.${this.removeInternalVerification.name}`;
       AppResponse.error(error);
       throw error;
     }

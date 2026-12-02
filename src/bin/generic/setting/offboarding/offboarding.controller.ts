@@ -26,6 +26,8 @@ import { AddEmployerExitDocumentDto } from './dto/add-employer-exit-document.dto
 import { UpdateEmployerExitDocumentDto } from './dto/update-employer-exit-document.dto';
 import { AddComplianceChecklistItemDto } from './dto/add-compliance-checklist-item.dto';
 import { UpdateComplianceChecklistItemDto } from './dto/update-compliance-checklist-item.dto';
+import { AddInternalVerificationDto } from './dto/add-internal-verification.dto';
+import { UpdateInternalVerificationDto } from './dto/update-internal-verification.dto';
 import { UpdateDataRetentionDto } from './dto/update-data-retention.dto';
 import { OffboardingItemQueryDto } from './dto/offboarding-item-query.dto';
 
@@ -290,6 +292,62 @@ export class OffboardingController {
     );
     return AppResponse.success(
       'Compliance checklist item removed successfully',
+      200,
+      data,
+    );
+  }
+
+  @Post('exit-documents/internal-verification/add')
+  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
+  @HttpCode(HttpStatus.CREATED)
+  async addInternalVerification(
+    @CurrentUser() user: ICurrentUser,
+    @Body() dto: AddInternalVerificationDto,
+  ) {
+    const data = await this.organisationService.addInternalVerification(
+      user.organizationId!,
+      dto,
+    );
+    return AppResponse.success(
+      'Internal verification added successfully',
+      201,
+      data,
+    );
+  }
+
+  @Patch('exit-documents/internal-verification/update')
+  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
+  @HttpCode(HttpStatus.OK)
+  async updateInternalVerification(
+    @CurrentUser() user: ICurrentUser,
+    @Query() { id }: OffboardingItemQueryDto,
+    @Body() dto: UpdateInternalVerificationDto,
+  ) {
+    const data = await this.organisationService.updateInternalVerification(
+      user.organizationId!,
+      id,
+      dto,
+    );
+    return AppResponse.success(
+      'Internal verification updated successfully',
+      200,
+      data,
+    );
+  }
+
+  @Delete('exit-documents/internal-verification/remove')
+  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
+  @HttpCode(HttpStatus.OK)
+  async removeInternalVerification(
+    @CurrentUser() user: ICurrentUser,
+    @Query() { id }: OffboardingItemQueryDto,
+  ) {
+    const data = await this.organisationService.removeInternalVerification(
+      user.organizationId!,
+      id,
+    );
+    return AppResponse.success(
+      'Internal verification removed successfully',
       200,
       data,
     );

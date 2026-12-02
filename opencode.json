@@ -16,4 +16,4 @@
 // opencode mcp list
 
 // Use the postman tool to add the endpoints you just created to a new collection called 'My API' in my workspace.
-// Generate an importable collection JSON.
+// Generate an importable collection JSON for the endpoints you just created, that I can import in Postman.

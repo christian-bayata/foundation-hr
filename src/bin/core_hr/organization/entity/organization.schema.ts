@@ -402,6 +402,9 @@ export class OffboardingDocumentsSettings {
   @Prop({ type: () => [ExitChecklistItem], default: [] })
   complianceChecklist: ExitChecklistItem[];
 
+  @Prop({ type: () => [ExitChecklistItem], default: [] })
+  internalVerifications: ExitChecklistItem[];
+
   @Prop({
     type: String,
     enum: Object.values(DataRetentionPeriod),
