@@ -114,6 +114,8 @@ describe('OffboardingService', () => {
   let exitTrackingRepository: Record<string, jest.Mock<AnyPromiseFn>>;
   let employeeRepository: Record<string, jest.Mock<AnyPromiseFn>>;
   let settingsService: Record<string, jest.Mock<AnyPromiseFn>>;
+  let notificationService: { dispatch: jest.Mock<AnyPromiseFn> };
+  let emailService: { emailDispatcher: jest.Mock<AnyPromiseFn> };
 
   const mockRepository = () => ({
     findById: jest.fn<AnyPromiseFn>(),
@@ -149,6 +151,8 @@ describe('OffboardingService', () => {
     exitTrackingRepository = mockRepository();
     employeeRepository = mockRepository();
     settingsService = mockSettingsService();
+    notificationService = { dispatch: jest.fn() };
+    emailService = { emailDispatcher: jest.fn() };
 
     const { OffboardingService: OS } = require('./offboarding.service');
     service = new OS(
@@ -157,6 +161,8 @@ describe('OffboardingService', () => {
       exitTrackingRepository as any,
       employeeRepository as any,
       settingsService as any,
+      notificationService as any,
+      emailService as any,
     );
   });
 
@@ -456,6 +462,71 @@ describe('OffboardingService', () => {
       expect(result.completed).toBe(1);
       expect(result.onExit).toBe(1);
       expect(result.upcomingExits.length).toBeGreaterThanOrEqual(0);
+    });
+  });
+
+  describe('nudgeExitRequest', () => {
+    const nudgableRequest = buildRequest({
+      status: EmployeeRequestStatus.IN_PROGRESS,
+      steps: [
+        { order: 1, stepId: 'step-1', status: EmployeeRequestStepStatus.APPROVED },
+        { order: 2, stepId: 'step-2', status: EmployeeRequestStepStatus.PENDING },
+      ],
+    });
+
+    it('sends a nudge email and records nudgedAt for an incomplete exit request', async () => {
+      requestRepository.findById.mockResolvedValue(nudgableRequest);
+      emailService.emailDispatcher.mockResolvedValue(undefined);
+      notificationService.dispatch.mockResolvedValue(undefined);
+      exitTrackingRepository.upsertByRequestId.mockResolvedValue(
+        buildTracking({ nudgedAt: new Date() }),
+      );
+
+      const result = await service.nudgeExitRequest(ORG_ID, {
+        requestId: REQUEST_ID,
+      }, user);
+
+      expect(emailService.emailDispatcher).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: 'john.doe@example.com',
+          subject: 'Reminder: Complete your exit process',
+        }),
+      );
+      expect(exitTrackingRepository.upsertByRequestId).toHaveBeenCalledWith(
+        ORG_ID,
+        REQUEST_ID,
+        expect.objectContaining({ nudgedAt: expect.any(Date) }),
+      );
+      expect(result.requestId).toBe(REQUEST_ID);
+      expect(result.email).toBe('john.doe@example.com');
+      expect(result.nudgedAt).toBeInstanceOf(Date);
+    });
+
+    it('throws 400 when the exit request is already terminal', async () => {
+      requestRepository.findById.mockResolvedValue(
+        buildRequest({ status: EmployeeRequestStatus.APPROVED }),
+      );
+
+      await expect(
+        service.nudgeExitRequest(ORG_ID, { requestId: REQUEST_ID }, user),
+      ).rejects.toBeInstanceOf(AppException);
+
+      expect(emailService.emailDispatcher).not.toHaveBeenCalled();
+    });
+
+    it('throws 400 when the employee has no email address', async () => {
+      requestRepository.findById.mockResolvedValue(
+        buildRequest({
+          status: EmployeeRequestStatus.IN_PROGRESS,
+          employee: { ...buildEmployee(), email: null },
+        }),
+      );
+
+      await expect(
+        service.nudgeExitRequest(ORG_ID, { requestId: REQUEST_ID }, user),
+      ).rejects.toBeInstanceOf(AppException);
+
+      expect(emailService.emailDispatcher).not.toHaveBeenCalled();
     });
   });
 });

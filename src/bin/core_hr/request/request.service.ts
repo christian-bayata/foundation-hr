@@ -526,14 +526,16 @@ export class RequestService {
       }
 
       const now = new Date();
-      const completedAt =
-        dto.action === EmployeeRequestStepAction.REJECT ? now : now;
+      const completedAt = now;
+
       steps[activeIndex] = {
         ...activeStep!,
         status:
           dto.action === EmployeeRequestStepAction.APPROVE
             ? EmployeeRequestStepStatus.APPROVED
-            : EmployeeRequestStepStatus.REJECTED,
+            : dto.action === EmployeeRequestStepAction.SKIP
+              ? EmployeeRequestStepStatus.CLOSED
+              : EmployeeRequestStepStatus.REJECTED,
         completedAt,
         actedByUserId: user.userId,
         actedByName: user.email,
@@ -547,6 +549,18 @@ export class RequestService {
       if (dto.action === EmployeeRequestStepAction.REJECT) {
         status = EmployeeRequestStatus.REJECTED;
         requestCompletedAt = now;
+      } else if (dto.action === EmployeeRequestStepAction.SKIP) {
+        const nextStep = steps[activeIndex + 1];
+
+        if (nextStep) {
+          nextStep.status = EmployeeRequestStepStatus.IN_PROGRESS;
+          nextStep.startedAt = nextStep.startedAt ?? now;
+          status = EmployeeRequestStatus.IN_PROGRESS;
+          currentStepOrder = nextStep.order;
+        } else {
+          status = EmployeeRequestStatus.APPROVED;
+          requestCompletedAt = now;
+        }
       } else {
         const nextStep = steps[activeIndex + 1];
 

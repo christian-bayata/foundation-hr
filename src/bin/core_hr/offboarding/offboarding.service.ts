@@ -3,6 +3,8 @@ import { QueryFilter, Types } from 'mongoose';
 import type { CurrentUser as ICurrentUser } from '../../../common';
 import { AppResponse } from '../../../common/response/app-response';
 import { EmployeeRequestDocument } from '../request/entity/request.schema';
+import { EmailService } from '../../../email/email.service';
+import { offboardingNudgeTemplate } from '../../../email/template/offboarding-nudge.template';
 import {
   EmployeeRequestStatus,
   EmployeeRequestStepAction,
@@ -23,6 +25,7 @@ import {
   ExitSummaryQueryDto,
   InitiateExitRequestDto,
   ListExitRequestQueryDto,
+  NudgeExitRequestDto,
   RetrieveExitRequestDto,
   UpdateExitChecklistDto,
   UpdateExitDocumentDto,
@@ -122,6 +125,8 @@ export class OffboardingService {
     private readonly settingsDomainOrganisationService: SettingsDomainOrganisationService,
     @Inject(NotificationService)
     private readonly notificationService: NotificationService,
+    @Inject(EmailService)
+    private readonly emailService: EmailService,
   ) {}
 
   async getFormOptions(organizationId: string) {
@@ -500,6 +505,108 @@ export class OffboardingService {
       });
     } catch (error: unknown) {
       this.handleError(error, this.updateRequestStep.name);
+    }
+  }
+
+  async nudgeExitRequest(
+    organizationId: string,
+    dto: NudgeExitRequestDto,
+    user?: ICurrentUser,
+  ) {
+    try {
+      const request = await this.findRequestOrFail(
+        organizationId,
+        dto.requestId,
+      );
+
+      const isTerminal =
+        request.status === EmployeeRequestStatus.APPROVED ||
+        request.status === EmployeeRequestStatus.REJECTED ||
+        request.status === EmployeeRequestStatus.CANCELLED;
+
+      if (isTerminal) {
+        AppResponse.error({
+          message: 'Completed exits can no longer be nudged',
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+
+      const employee = request.employee;
+      if (!employee?.email) {
+        AppResponse.error({
+          message: 'Employee has no email address',
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+
+      const steps = [...(request.steps ?? [])].sort(
+        (a, b) => a.order - b.order,
+      );
+      const outstandingSteps = steps
+        .filter(
+          (step) =>
+            step.status !== EmployeeRequestStepStatus.APPROVED &&
+            step.status !== EmployeeRequestStepStatus.CLOSED,
+        )
+        .map((step) => step.stepId ?? 'Step')
+        .join(', ') || 'remaining steps';
+
+      const nudgedAt = new Date();
+
+      await this.emailService.emailDispatcher({
+        to: employee!.email,
+        from: 'Foundation HR <no-reply@foundationhr.com>',
+        subject: 'Reminder: Complete your exit process',
+        html: offboardingNudgeTemplate(
+          employee!.employeeName ?? 'there',
+          outstandingSteps,
+        ),
+      });
+
+      this.logger.log(
+        `Nudged exit request ${dto.requestId} (${employee!.email}) in org ${organizationId}`,
+      );
+
+      await this.notificationService.dispatch({
+        organizationId,
+        type: NotificationType.EXIT_REQUEST_NUDGED,
+        category: NotificationCategory.REQUEST,
+        message: `Reminder: complete your exit process. Outstanding steps: ${outstandingSteps}`,
+        createdByUserId: user?.userId ?? String(request.employeeId),
+        createdByEmail: user?.email ?? employee!.email ?? '',
+        actor: {
+          id: dto.requestId,
+          name: employee!.employeeName ?? null,
+          avatarUrl: employee!.avatarUrl ?? null,
+        },
+        entity: {
+          type: NotificationEntityType.REQUEST,
+          id: dto.requestId,
+        },
+        action: {
+          type: NotificationActionType.VIEW,
+          resolution: NotificationResolution.PENDING,
+        },
+        metadata: { requestId: dto.requestId, outstandingSteps },
+        recipientEmails: employee!.email ? [employee!.email] : [],
+        excludeUserIds: user?.userId ? [user.userId] : [],
+      });
+
+      await this.exitTrackingRepository.upsertByRequestId(
+        organizationId,
+        dto.requestId,
+        { nudgedAt },
+      );
+
+      return {
+        requestId: dto.requestId,
+        email: employee!.email,
+        nudgedAt,
+      };
+    } catch (error: any) {
+      error.location = `OffboardingService.${this.nudgeExitRequest.name}`;
+      AppResponse.error(error);
+      throw error;
     }
   }
 
@@ -957,6 +1064,29 @@ export class OffboardingService {
     if (requestedTo) createdAt.$lte = requestedTo;
     if (Object.keys(createdAt).length > 0) {
       conditions.push({ createdAt });
+    }
+
+    const exitStartDate: Record<string, Date> = {};
+    const exitStartDateFrom = this.parseDate(query.exitStartDateFrom);
+    const exitStartDateTo = this.parseDate(query.exitStartDateTo, true);
+    if (exitStartDateFrom) exitStartDate.$gte = exitStartDateFrom;
+    if (exitStartDateTo) exitStartDate.$lte = exitStartDateTo;
+    if (Object.keys(exitStartDate).length > 0) {
+      conditions.push({ effectiveDate: exitStartDate });
+    }
+
+    if (query.role?.trim()) {
+      conditions.push({ 'employee.jobTitle': query.role.trim() });
+    }
+
+    if (query.department?.trim()) {
+      const department = query.department.trim();
+      conditions.push({
+        $or: [
+          { 'employee.department': department },
+          { 'employee.departmentCode': department },
+        ],
+      });
     }
 
     return { $and: conditions } as MongoFilter;

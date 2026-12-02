@@ -10,6 +10,7 @@ export enum NotificationType {
   OFFBOARDING_CHECKLIST_UPDATED = 'offboarding_checklist_updated',
   OFFBOARDING_DOCUMENT_UPDATED = 'offboarding_document_updated',
   OFFBOARDING_COMPLETED = 'offboarding_completed',
+  EXIT_REQUEST_NUDGED = 'exit_request_nudged',
   ONBOARDING_CREATED = 'onboarding_created',
   ONBOARDING_STEP_UPDATED = 'onboarding_step_updated',
   ONBOARDING_CANCELLED = 'onboarding_cancelled',

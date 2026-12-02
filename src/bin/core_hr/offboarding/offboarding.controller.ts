@@ -22,6 +22,7 @@ import {
   ExitSummaryQueryDto,
   InitiateExitRequestDto,
   ListExitRequestQueryDto,
+  NudgeExitRequestDto,
   RetrieveExitRequestDto,
   UpdateExitChecklistDto,
   UpdateExitDocumentDto,
@@ -195,6 +196,21 @@ export class OffboardingController {
       dto,
     );
     return AppResponse.success('Exit completed successfully', 200, data);
+  }
+
+  @Post('requests/nudge')
+  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
+  @HttpCode(HttpStatus.OK)
+  async nudgeExitRequest(
+    @CurrentUser() user: ICurrentUser,
+    @Body() dto: NudgeExitRequestDto,
+  ) {
+    const data = await this.offboardingService.nudgeExitRequest(
+      user.organizationId!,
+      dto,
+      user,
+    );
+    return AppResponse.success('Exit request nudge sent successfully', 200, data);
   }
 
   @Get('summary/retrieve')

@@ -571,6 +571,72 @@ describe('RequestService', () => {
 
       expect(requestRepository.updateById).not.toHaveBeenCalled();
     });
+
+    it('skips a mid-step closing it and advancing the next step', async () => {
+      const request = buildRequest();
+      requestRepository.findById.mockResolvedValue(request);
+      requestRepository.updateById.mockImplementation(
+        async (id: string, updates: any) => ({ ...request, ...updates }),
+      );
+
+      const result = await service.updateRequestStep(ORG_ID, user, REQUEST_ID, {
+        stepId: STEP_ONE_ID,
+        action: EmployeeRequestStepAction.SKIP,
+        comment: 'Not applicable',
+      });
+
+      const updates = requestRepository.updateById.mock.calls[0][1] as any;
+      expect(updates.status).toBe(EmployeeRequestStatus.IN_PROGRESS);
+      expect(updates.currentStepOrder).toBe(2);
+      expect(updates.completedAt).toBeNull();
+      expect(updates.steps[0]).toEqual(
+        expect.objectContaining({
+          status: EmployeeRequestStepStatus.CLOSED,
+          actedByUserId: user.userId,
+          actedByName: user.email,
+          comment: 'Not applicable',
+        }),
+      );
+      expect(updates.steps[1].status).toBe(
+        EmployeeRequestStepStatus.IN_PROGRESS,
+      );
+      expect(updates.steps[1].startedAt).toBeInstanceOf(Date);
+      expect(result.currentStep).toEqual(
+        expect.objectContaining({ stepId: STEP_TWO_ID, number: 2 }),
+      );
+    });
+
+    it('completes the request when skipping the final step', async () => {
+      const request = buildRequest({
+        status: EmployeeRequestStatus.IN_PROGRESS,
+        currentStepOrder: 2,
+        steps: [
+          buildStep({ status: EmployeeRequestStepStatus.APPROVED }),
+          buildStep({
+            stepId: STEP_TWO_ID,
+            order: 2,
+            status: EmployeeRequestStepStatus.IN_PROGRESS,
+          }),
+        ],
+      });
+      requestRepository.findById.mockResolvedValue(request);
+      requestRepository.updateById.mockImplementation(
+        async (id: string, updates: any) => ({ ...request, ...updates }),
+      );
+
+      const result = await service.updateRequestStep(ORG_ID, user, REQUEST_ID, {
+        stepId: STEP_TWO_ID,
+        action: EmployeeRequestStepAction.SKIP,
+      });
+
+      const updates = requestRepository.updateById.mock.calls[0][1] as any;
+      expect(updates.status).toBe(EmployeeRequestStatus.APPROVED);
+      expect(updates.completedAt).toBeInstanceOf(Date);
+      expect(updates.steps[1].status).toBe(EmployeeRequestStepStatus.CLOSED);
+      expect(result.status).toBe(EmployeeRequestStatus.APPROVED);
+      expect(result.progress).toBe(50);
+      expect(result.currentStep).toBeNull();
+    });
   });
 
   describe('cancelRequest', () => {

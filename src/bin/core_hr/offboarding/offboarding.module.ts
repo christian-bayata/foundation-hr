@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
+import { EmailModule } from '../../../email/email.module';
 import { EmployeeModule } from '../employee/employee.module';
 import { RequestModule } from '../request/request.module';
 import { SettingModule } from '../../generic/setting/setting.module';
@@ -34,6 +35,7 @@ import {
     EmployeeModule,
     SettingModule,
     NotificationModule,
+    EmailModule,
   ],
   controllers: [OffboardingController, OffboardingSelfServiceController],
   providers: [

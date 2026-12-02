@@ -7,6 +7,7 @@ import {
   IsDateString,
   IsEnum,
   IsInt,
+  IsMongoId,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -77,6 +78,30 @@ export class ListExitRequestQueryDto {
     message: 'Requested to must be in YYYY-MM-DD format.',
   })
   requestedTo?: string;
+
+  @IsOptional()
+  @IsString({ message: 'Role must be a string.' })
+  @MaxLength(120, { message: 'Role must be at most 120 characters.' })
+  role?: string;
+
+  @IsOptional()
+  @IsString({ message: 'Department must be a string.' })
+  @MaxLength(120, { message: 'Department must be at most 120 characters.' })
+  department?: string;
+
+  @IsOptional()
+  @IsDateString({}, { message: 'Exit start date from must be a valid date.' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'Exit start date from must be in YYYY-MM-DD format.',
+  })
+  exitStartDateFrom?: string;
+
+  @IsOptional()
+  @IsDateString({}, { message: 'Exit start date to must be a valid date.' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'Exit start date to must be in YYYY-MM-DD format.',
+  })
+  exitStartDateTo?: string;
 }
 
 export class RetrieveExitRequestDto {
@@ -287,4 +312,11 @@ export class ExitSummaryQueryDto {
   @Min(1, { message: 'Upcoming days must be at least 1.' })
   @Max(365, { message: 'Upcoming days must be at most 365.' })
   upcomingDays?: number;
+}
+
+export class NudgeExitRequestDto {
+  @IsString({ message: 'Exit request id must be a string.' })
+  @IsNotEmpty({ message: 'Exit request id is required.' })
+  @IsMongoId({ message: 'Exit request id must be a valid MongoDB ID.' })
+  requestId: string;
 }

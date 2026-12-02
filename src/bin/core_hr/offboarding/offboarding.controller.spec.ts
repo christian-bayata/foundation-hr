@@ -50,6 +50,7 @@ describe('OffboardingController (integration)', () => {
       updateChecklist: jest.fn(),
       updateDocument: jest.fn(),
       completeRequest: jest.fn(),
+      nudgeExitRequest: jest.fn(),
       getSummary: jest.fn(),
     };
 
@@ -328,6 +329,27 @@ describe('OffboardingController (integration)', () => {
         ORG_ID,
         user,
         { requestId: REQUEST_ID },
+      );
+    });
+  });
+
+  describe('POST /offboarding/requests/nudge', () => {
+    it('nudges an exit request', async () => {
+      offboardingService.nudgeExitRequest.mockResolvedValue({
+        requestId: REQUEST_ID,
+        email: 'john.doe@example.com',
+        nudgedAt: new Date(),
+      });
+
+      const response = await request(app.getHttpServer())
+        .post('/offboarding/requests/nudge')
+        .send({ requestId: REQUEST_ID });
+
+      expect(response.status).toBe(200);
+      expect(offboardingService.nudgeExitRequest).toHaveBeenCalledWith(
+        ORG_ID,
+        { requestId: REQUEST_ID },
+        user,
       );
     });
   });

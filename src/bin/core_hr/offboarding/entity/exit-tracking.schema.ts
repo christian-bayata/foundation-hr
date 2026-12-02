@@ -101,6 +101,9 @@ export class ExitTracking {
   @Prop({ type: String, default: null })
   completedByName: string | null;
 
+  @Prop({ type: Date, default: null })
+  nudgedAt: Date | null;
+
   createdAt?: Date;
   updatedAt?: Date;
 }

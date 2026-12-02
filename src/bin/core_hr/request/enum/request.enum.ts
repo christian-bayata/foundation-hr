@@ -29,6 +29,7 @@ export enum EmployeeRequestStepStatus {
 export enum EmployeeRequestStepAction {
   APPROVE = 'approve',
   REJECT = 'reject',
+  SKIP = 'skip',
 }
 
 export const EMPLOYEE_REQUEST_STATUSES: EmployeeRequestStatus[] = Object.values(
