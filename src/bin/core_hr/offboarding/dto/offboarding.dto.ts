@@ -113,6 +113,25 @@ export class ListExitRequestQueryDto {
   exitStartDateTo?: string;
 }
 
+export class ListYourExitRequestQueryDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Batch must be an integer.' })
+  @Min(1, { message: 'Batch must be at least 1.' })
+  batch?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Limit must be an integer.' })
+  @Min(1, { message: 'Limit must be at least 1.' })
+  @Max(100, { message: 'Limit must be at most 100.' })
+  limit?: number;
+
+  @IsOptional()
+  @IsEnum(ExitRequestStatus, { message: 'Status is not valid.' })
+  status?: ExitRequestStatus;
+}
+
 export class RetrieveExitRequestDto {
   @IsString({ message: 'Exit request id must be a string.' })
   @IsNotEmpty({ message: 'Exit request id is required.' })

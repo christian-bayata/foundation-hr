@@ -1,0 +1,149 @@
+{
+  "info": {
+    "name": "Foundation HR Offboarding - Your Exits & Cancel",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Employee endpoints for their own exit requests, and admin cancel of an exit at any stage. Set accessToken to an employee's token for the employee requests and to an HR admin or company owner's token for cancel."
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "FOUNDATION_HR_STAGING_URL",
+      "value": "https://foundation-hr.onrender.com"
+    },
+    {
+      "key": "accessToken",
+      "value": ""
+    },
+    {
+      "key": "REQUEST_ID",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "employee self service",
+      "item": [
+        {
+          "name": "Retrieve your exit requests",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/api/v1/offboarding/requests/your/retrieve/all?batch=1&limit=10",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "offboarding",
+                "requests",
+                "your",
+                "retrieve",
+                "all"
+              ],
+              "query": [
+                {
+                  "key": "batch",
+                  "value": "1",
+                  "description": "Page number, from 1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10",
+                  "description": "Items per page, 1-100"
+                },
+                {
+                  "key": "status",
+                  "value": "in_progress",
+                  "disabled": true,
+                  "description": "pending | in_progress | completed | cancelled | rejected"
+                }
+              ]
+            },
+            "description": "Lists the signed-in employee's own exits (resignations and exits an admin started for them), newest first. Returns { data, count }. 400 if the account has no employee record."
+          }
+        },
+        {
+          "name": "Retrieve your exit request",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/api/v1/offboarding/requests/your/retrieve/single?requestId={{REQUEST_ID}}",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "offboarding",
+                "requests",
+                "your",
+                "retrieve",
+                "single"
+              ],
+              "query": [
+                {
+                  "key": "requestId",
+                  "value": "{{REQUEST_ID}}",
+                  "description": "Exit request id"
+                }
+              ]
+            },
+            "description": "Details of one of the signed-in employee's own exits: workflow steps and progress, checklists, documents and initiator. 404 if the exit is not theirs."
+          }
+        }
+      ]
+    },
+    {
+      "name": "admin",
+      "item": [
+        {
+          "name": "Cancel exit request",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/api/v1/offboarding/requests/cancel",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "offboarding",
+                "requests",
+                "cancel"
+              ]
+            },
+            "description": "Cancels an exit at any stage: awaiting approval, approved, mid-workflow or mid-checklist. reason is optional (max 2000 characters). 400 if the exit is already cancelled, rejected or completed.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"requestId\": \"{{REQUEST_ID}}\",\n  \"reason\": \"Employee decided to stay\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

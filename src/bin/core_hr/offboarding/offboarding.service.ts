@@ -25,6 +25,7 @@ import {
   ExitSummaryQueryDto,
   InitiateExitRequestDto,
   ListExitRequestQueryDto,
+  ListYourExitRequestQueryDto,
   NudgeExitRequestDto,
   ResignExitRequestDto,
   RetrieveExitRequestDto,
@@ -295,6 +296,64 @@ export class OffboardingService {
   }
 
   /**
+   * @Responsibility: The signed-in employee's own exit requests, newest first.
+   *
+   * @throws {400} The signed-in user has no employee record
+   */
+  async listYourRequests(
+    organizationId: string,
+    user: ICurrentUser,
+    query: ListYourExitRequestQueryDto,
+  ) {
+    try {
+      const employeeId = this.requireEmployeeId(user);
+
+      // Pick the allowed filters only: the query is not whitelisted, so an
+      // employeeId sent by the caller must never reach the filter.
+      return await this.listRequests(organizationId, {
+        batch: query.batch,
+        limit: query.limit,
+        status: query.status,
+        employeeId,
+      });
+    } catch (error: unknown) {
+      this.handleError(error, this.listYourRequests.name);
+    }
+  }
+
+  /**
+   * @Responsibility: Details of one of the signed-in employee's own exit
+   * requests. Another employee's exit is reported as not found.
+   *
+   * @throws {400} The signed-in user has no employee record
+   * @throws {404} Exit request not found, or not the employee's own
+   */
+  async retrieveYourRequest(
+    organizationId: string,
+    user: ICurrentUser,
+    dto: RetrieveExitRequestDto,
+  ) {
+    try {
+      const employeeId = this.requireEmployeeId(user);
+      const request = await this.findRequestOrFail(
+        organizationId,
+        dto.requestId,
+      );
+
+      if (request.employeeId !== employeeId) {
+        AppResponse.error({
+          message: 'Exit request not found',
+          status: HttpStatus.NOT_FOUND,
+        });
+      }
+
+      return await this.retrieveRequest(organizationId, dto);
+    } catch (error: unknown) {
+      this.handleError(error, this.retrieveYourRequest.name);
+    }
+  }
+
+  /**
    * @Responsibility: An admin starts an exit for an employee.
    */
   async initiateRequest(
@@ -327,17 +386,15 @@ export class OffboardingService {
     dto: ResignExitRequestDto,
   ) {
     try {
-      if (!user.employeeId) {
-        AppResponse.error({
-          message: 'Only employees can resign',
-          status: HttpStatus.BAD_REQUEST,
-        });
-      }
+      const employeeId = this.requireEmployeeId(
+        user,
+        'Only employees can resign',
+      );
 
       return await this.startExit(
         organizationId,
         user,
-        user.employeeId!,
+        employeeId,
         dto,
         ExitInitiatedBy.EMPLOYEE,
       );
@@ -1040,12 +1097,50 @@ export class OffboardingService {
     }
   }
 
+  /**
+   * @Responsibility: An admin cancels an exit at any stage of its approval,
+   * workflow or checklists, until the exit is completed.
+   *
+   * @throws {404} Exit request not found
+   * @throws {400} Exit is already cancelled, rejected or completed
+   */
   async cancelRequest(organizationId: string, dto: CancelExitRequestDto) {
     try {
-      await this.findRequestOrFail(organizationId, dto.requestId);
-      await this.requestService.cancelRequest(organizationId, dto.requestId, {
-        reason: dto.reason,
-      });
+      const request = await this.findRequestOrFail(
+        organizationId,
+        dto.requestId,
+      );
+      const tracking = await this.exitTrackingRepository.findByRequestId(
+        organizationId,
+        dto.requestId,
+      );
+
+      if (request.status === EmployeeRequestStatus.CANCELLED) {
+        AppResponse.error({
+          message: 'This exit is already cancelled',
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+      if (request.status === EmployeeRequestStatus.REJECTED) {
+        AppResponse.error({
+          message: 'This exit was rejected and can no longer be cancelled',
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+      if (tracking?.completedAt) {
+        AppResponse.error({
+          message:
+            'This exit is completed and the employee has left, so it can no longer be cancelled',
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+
+      await this.requestService.cancelRequest(
+        organizationId,
+        dto.requestId,
+        { reason: dto.reason },
+        { allowApproved: true },
+      );
 
       return this.retrieveRequest(organizationId, {
         requestId: dto.requestId,
@@ -1584,6 +1679,7 @@ export class OffboardingService {
       documentsProgress: tracking
         ? this.progressPercent(tracking.employerDocuments)
         : null,
+      canCancel: this.canCancelExit(request.status, tracking),
       requestedAt: this.formatDateTime(request.createdAt),
       submittedAt: this.formatDateTime(request.submittedAt),
       completedAt: this.formatDateTime(tracking?.completedAt),
@@ -1652,6 +1748,7 @@ export class OffboardingService {
       canComplete:
         request.status === EmployeeRequestStatus.APPROVED &&
         !tracking?.completedAt,
+      canCancel: this.canCancelExit(request.status, tracking),
     };
   }
 
@@ -2033,6 +2130,17 @@ export class OffboardingService {
     });
   }
 
+  private canCancelExit(
+    requestStatus: EmployeeRequestStatus | string,
+    tracking?: ExitTrackingDocument | Record<string, any> | null,
+  ): boolean {
+    return (
+      requestStatus !== EmployeeRequestStatus.CANCELLED &&
+      requestStatus !== EmployeeRequestStatus.REJECTED &&
+      !tracking?.completedAt
+    );
+  }
+
   private toExitStatus(
     requestStatus: EmployeeRequestStatus | string,
     tracking?: ExitTrackingDocument | Record<string, any> | null,
@@ -2150,6 +2258,16 @@ export class OffboardingService {
 
     const completed = items.filter((item) => item.completed).length;
     return Math.round((completed / items.length) * 100);
+  }
+
+  private requireEmployeeId(
+    user: ICurrentUser,
+    message = 'Only employees can view their exit requests',
+  ): string {
+    if (!user.employeeId) {
+      AppResponse.error({ message, status: HttpStatus.BAD_REQUEST });
+    }
+    return user.employeeId!;
   }
 
   private async findRequestOrFail(

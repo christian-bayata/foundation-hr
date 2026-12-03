@@ -457,14 +457,17 @@ export class RequestService {
     organizationId: string,
     requestId: string,
     dto: CancelEmployeeRequestDto,
+    // Exits stay cancellable after approval, until the exit is completed.
+    options: { allowApproved?: boolean } = {},
   ) {
     try {
       const request = await this.findRequestOrFail(organizationId, requestId);
 
       if (
         request.status === EmployeeRequestStatus.CANCELLED ||
-        request.status === EmployeeRequestStatus.APPROVED ||
-        request.status === EmployeeRequestStatus.REJECTED
+        request.status === EmployeeRequestStatus.REJECTED ||
+        (request.status === EmployeeRequestStatus.APPROVED &&
+          !options.allowApproved)
       ) {
         AppResponse.error({
           message: 'Request can no longer be cancelled',

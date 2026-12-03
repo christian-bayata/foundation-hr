@@ -730,6 +730,34 @@ describe('RequestService', () => {
 
       expect(requestRepository.updateById).not.toHaveBeenCalled();
     });
+
+    it('cancels an approved request when allowApproved is set', async () => {
+      const request = buildRequest({ status: EmployeeRequestStatus.APPROVED });
+      requestRepository.findById.mockResolvedValue(request);
+      requestRepository.updateById.mockImplementation(
+        async (id: string, updates: any) => ({ ...request, ...updates }),
+      );
+
+      const result = await service.cancelRequest(
+        ORG_ID,
+        REQUEST_ID,
+        {},
+        { allowApproved: true },
+      );
+
+      expect(result.status).toBe(EmployeeRequestStatus.CANCELLED);
+    });
+
+    it('does not cancel a rejected request even when allowApproved is set', async () => {
+      requestRepository.findById.mockResolvedValue(
+        buildRequest({ status: EmployeeRequestStatus.REJECTED }),
+      );
+
+      await expect(
+        service.cancelRequest(ORG_ID, REQUEST_ID, {}, { allowApproved: true }),
+      ).rejects.toThrow(AppException);
+      expect(requestRepository.updateById).not.toHaveBeenCalled();
+    });
   });
 
   describe('updateRequest', () => {

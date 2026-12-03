@@ -326,6 +326,61 @@ describe('OffboardingService', () => {
     });
   });
 
+  describe('listYourRequests', () => {
+    const employeeUser = { userId: 'usr1', email: 'john.doe@example.com', employeeId: EMPLOYEE_ID, organizationId: ORG_ID } as any;
+
+    it('lists only the signed-in employee\'s exits, ignoring any employeeId sent', async () => {
+      requestRepository.paginatedQuery.mockResolvedValue({ items: [buildRequest()], total: 1 });
+      exitTrackingRepository.findByRequestIds.mockResolvedValue([buildTracking()]);
+
+      const result = await service.listYourRequests(ORG_ID, employeeUser, { batch: 2, limit: 5, employeeId: 'someone-else' } as any);
+
+      expect(result!.count).toBe(1);
+      const [where, , batch, limit] = requestRepository.paginatedQuery.mock.calls[0];
+      expect((where as any).$and).toContainEqual({ employeeId: EMPLOYEE_ID });
+      expect((where as any).$and).not.toContainEqual({ employeeId: 'someone-else' });
+      expect(batch).toBe(2);
+      expect(limit).toBe(5);
+    });
+
+    it('throws 400 when the user has no employee record', async () => {
+      await expect(
+        service.listYourRequests(ORG_ID, { userId: 'usr1', email: 'a@b.c' } as any, {}),
+      ).rejects.toMatchObject({ status: 400 });
+      expect(requestRepository.paginatedQuery).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('retrieveYourRequest', () => {
+    const employeeUser = { userId: 'usr1', email: 'john.doe@example.com', employeeId: EMPLOYEE_ID, organizationId: ORG_ID } as any;
+
+    it('returns the detail view of the employee\'s own exit', async () => {
+      requestRepository.findById.mockResolvedValue(buildRequest());
+      requestService.getRequest.mockResolvedValue(buildRequest());
+      exitTrackingRepository.findByRequestId.mockResolvedValue(buildTracking());
+
+      const result = await service.retrieveYourRequest(ORG_ID, employeeUser, { requestId: REQUEST_ID });
+
+      expect(result!.status).toBe(ExitRequestStatus.PENDING);
+      expect(requestService.getRequest).toHaveBeenCalledWith(ORG_ID, REQUEST_ID);
+    });
+
+    it('throws 404 for another employee\'s exit', async () => {
+      requestRepository.findById.mockResolvedValue(buildRequest({ employeeId: 'other-employee' }));
+
+      await expect(
+        service.retrieveYourRequest(ORG_ID, employeeUser, { requestId: REQUEST_ID }),
+      ).rejects.toMatchObject({ status: 404 });
+      expect(requestService.getRequest).not.toHaveBeenCalled();
+    });
+
+    it('throws 400 when the user has no employee record', async () => {
+      await expect(
+        service.retrieveYourRequest(ORG_ID, { userId: 'usr1', email: 'a@b.c' } as any, { requestId: REQUEST_ID }),
+      ).rejects.toMatchObject({ status: 400 });
+    });
+  });
+
   describe('initiateRequest', () => {
     const dto = {
       employeeId: EMPLOYEE_ID,
@@ -656,6 +711,49 @@ describe('OffboardingService', () => {
       settingsService.getOffboardingDocumentsSettings.mockResolvedValue(documents);
 
       await expect(service.updateRequest(ORG_ID, { requestId: REQUEST_ID, offboardingTypeId: 'unknown' })).rejects.toBeInstanceOf(AppException);
+    });
+  });
+
+  describe('cancelRequest', () => {
+    const stages: [string, Record<string, any>, Record<string, any>][] = [
+      ['awaiting approval', { status: EmployeeRequestStatus.PENDING }, {}],
+      ['approved, mid-workflow and mid-checklist', { status: EmployeeRequestStatus.APPROVED, steps: [] }, {
+        exitChecklist: [{ id: 'exit_interview', label: 'Exit interview', completed: true }, { id: 'handover', label: 'Handover', completed: false }],
+        workflowSteps: [{ stepId: 'return-laptop', stepName: 'Return laptop', isCompleted: false, completionRequirements: [] }],
+      }],
+    ];
+
+    it.each(stages)('cancels an exit that is %s', async (_label, requestOverrides, trackingOverrides) => {
+      const request = buildRequest(requestOverrides);
+      requestRepository.findById.mockResolvedValue(request);
+      exitTrackingRepository.findByRequestId.mockResolvedValue(buildTracking(trackingOverrides));
+      requestService.cancelRequest.mockResolvedValue({});
+      requestService.getRequest.mockResolvedValue({ ...request, status: EmployeeRequestStatus.CANCELLED });
+
+      const result = await service.cancelRequest(ORG_ID, { requestId: REQUEST_ID, reason: 'Changed mind' });
+
+      expect(requestService.cancelRequest).toHaveBeenCalledWith(
+        ORG_ID,
+        REQUEST_ID,
+        { reason: 'Changed mind' },
+        { allowApproved: true },
+      );
+      expect(result!.status).toBe(ExitRequestStatus.CANCELLED);
+      expect(result!.canCancel).toBe(false);
+    });
+
+    it.each([
+      ['already cancelled', { status: EmployeeRequestStatus.CANCELLED }, {}],
+      ['rejected', { status: EmployeeRequestStatus.REJECTED }, {}],
+      ['completed', { status: EmployeeRequestStatus.APPROVED }, { completedAt: new Date() }],
+    ])('throws 400 for an exit that is %s', async (_label, requestOverrides, trackingOverrides) => {
+      requestRepository.findById.mockResolvedValue(buildRequest(requestOverrides));
+      exitTrackingRepository.findByRequestId.mockResolvedValue(buildTracking(trackingOverrides));
+
+      await expect(
+        service.cancelRequest(ORG_ID, { requestId: REQUEST_ID }),
+      ).rejects.toMatchObject({ status: 400 });
+      expect(requestService.cancelRequest).not.toHaveBeenCalled();
     });
   });
 
