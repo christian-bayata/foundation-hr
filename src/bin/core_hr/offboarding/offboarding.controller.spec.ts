@@ -33,7 +33,7 @@ describe('OffboardingController (integration)', () => {
     },
     exitType: { id: 'resignation', label: 'Resignation' },
     exitReason: { id: 'better_offer', label: 'Better offer' },
-    lastWorkingDay: '2026-11-30',
+    lastWorkingDay: '2026-11-30T09:00:00.000Z',
   };
 
   beforeEach(async () => {
@@ -162,7 +162,7 @@ describe('OffboardingController (integration)', () => {
         employeeId: EMPLOYEE_ID,
         offboardingTypeId: 'resignation',
         exitReasonId: 'better_offer',
-        lastWorkingDay: '2026-11-30',
+        lastWorkingDay: '2026-11-30T09:00:00.000Z',
       };
 
       const response = await request(app.getHttpServer())
@@ -191,6 +191,23 @@ describe('OffboardingController (integration)', () => {
       expect(response.status).toBe(400);
       expect(offboardingService.initiateRequest).not.toHaveBeenCalled();
     });
+
+    it.each(['2026-11-30', '2026-11-30T09:00:00'])(
+      'rejects a last working day without a time and timezone (%s)',
+      async (lastWorkingDay) => {
+        const response = await request(app.getHttpServer())
+          .post('/offboarding/requests/initiate')
+          .send({
+            employeeId: EMPLOYEE_ID,
+            offboardingTypeId: 'resignation',
+            exitReasonId: 'better_offer',
+            lastWorkingDay,
+          });
+
+        expect(response.status).toBe(400);
+        expect(offboardingService.initiateRequest).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe('PATCH /offboarding/requests/update', () => {
@@ -199,12 +216,12 @@ describe('OffboardingController (integration)', () => {
 
       const response = await request(app.getHttpServer())
         .patch('/offboarding/requests/update')
-        .send({ requestId: REQUEST_ID, lastWorkingDay: '2026-12-15' });
+        .send({ requestId: REQUEST_ID, lastWorkingDay: '2026-12-15T09:00:00+01:00' });
 
       expect(response.status).toBe(200);
       expect(offboardingService.updateRequest).toHaveBeenCalledWith(ORG_ID, {
         requestId: REQUEST_ID,
-        lastWorkingDay: '2026-12-15',
+        lastWorkingDay: '2026-12-15T09:00:00+01:00',
       });
     });
   });

@@ -86,10 +86,16 @@ export class RequestService {
     private readonly notificationService: NotificationService,
   ) {}
 
+  /**
+   * @param options.approvalOptional - When the request type has no approval
+   * workflow set up, create the request already approved instead of failing.
+   * Used by off-boarding, where the exit's own workflow does the tracking.
+   */
   async addRequest(
     organizationId: string,
     user: ICurrentUser,
     dto: AddEmployeeRequestDto,
+    options: { approvalOptional?: boolean } = {},
   ) {
     try {
       const details = this.extractRequestDetails(dto);
@@ -145,9 +151,15 @@ export class RequestService {
       const workflows =
         (workflowResponse as { requestTypes: RequestTypeWorkflowsView[] })
           .requestTypes[0]?.workflows ?? [];
-      const workflow = this.selectWorkflow(workflows, dto.workflowId);
       const now = new Date();
-      const steps = this.buildRequestSteps(workflow.steps, now);
+      const skipApproval =
+        options.approvalOptional === true &&
+        !dto.workflowId &&
+        workflows.length === 0;
+      const workflow = skipApproval
+        ? null
+        : this.selectWorkflow(workflows, dto.workflowId);
+      const steps = workflow ? this.buildRequestSteps(workflow.steps, now) : [];
       const jobTitle = employee!.jobTitleCode
         ? jobTitles.find((title) => title.code === employee!.jobTitleCode)
         : null;
@@ -161,8 +173,8 @@ export class RequestService {
       const request = await this.requestRepository.create({
         organizationId,
         requestType: dto.requestType,
-        workflowId: workflow.id,
-        workflowName: workflow.name,
+        workflowId: workflow?.id ?? null,
+        workflowName: workflow?.name ?? null,
         employeeId: resolvedEmployeeId,
         employee: {
           employeeId: resolvedEmployeeId,
@@ -188,11 +200,13 @@ export class RequestService {
         endDate: this.parseDate(dto.endDate),
         details,
         attachmentUrls: dto.attachmentUrls ?? [],
-        status: EmployeeRequestStatus.PENDING,
-        currentStepOrder: steps[0].order,
+        status: skipApproval
+          ? EmployeeRequestStatus.APPROVED
+          : EmployeeRequestStatus.PENDING,
+        currentStepOrder: steps[0]?.order ?? 0,
         steps,
         submittedAt: now,
-        completedAt: null,
+        completedAt: skipApproval ? now : null,
         cancelledAt: null,
         cancellationReason: null,
       });
@@ -217,10 +231,15 @@ export class RequestService {
           type: NotificationEntityType.REQUEST,
           id: String(request._id),
         },
-        action: {
-          type: NotificationActionType.APPROVE,
-          resolution: NotificationResolution.PENDING,
-        },
+        action: skipApproval
+          ? {
+              type: NotificationActionType.VIEW,
+              resolution: NotificationResolution.RESOLVED,
+            }
+          : {
+              type: NotificationActionType.APPROVE,
+              resolution: NotificationResolution.PENDING,
+            },
         metadata: {
           requestType: request.requestType,
           status: request.status,
@@ -351,15 +370,27 @@ export class RequestService {
     return definition!;
   }
 
+  /**
+   * @param options.allowWithoutApproval - Also allow updating a request that
+   * was approved on creation because it had no approval workflow.
+   */
   async updateRequest(
     organizationId: string,
     requestId: string,
     dto: UpdateEmployeeRequestDto,
+    options: { allowWithoutApproval?: boolean } = {},
   ) {
     try {
       const request = await this.findRequestOrFail(organizationId, requestId);
+      const approvedWithoutWorkflow =
+        options.allowWithoutApproval === true &&
+        request.status === EmployeeRequestStatus.APPROVED &&
+        (request.steps ?? []).length === 0;
 
-      if (request.status !== EmployeeRequestStatus.PENDING) {
+      if (
+        request.status !== EmployeeRequestStatus.PENDING &&
+        !approvedWithoutWorkflow
+      ) {
         AppResponse.error({
           message: 'Only pending requests can be updated',
           status: HttpStatus.BAD_REQUEST,
@@ -1042,6 +1073,12 @@ export class RequestService {
   private parseDate(value?: string, endOfDay = false): Date | null {
     if (!value) {
       return null;
+    }
+
+    // A full ISO date-time is an exact moment; keep it as sent.
+    if (value.includes('T')) {
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? null : date;
     }
 
     const [year, month, day] = value.split('-').map(Number);

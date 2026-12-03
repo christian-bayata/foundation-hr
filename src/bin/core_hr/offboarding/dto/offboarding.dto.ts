@@ -7,6 +7,7 @@ import {
   IsDateString,
   IsEnum,
   IsInt,
+  IsISO8601,
   IsMongoId,
   IsNotEmpty,
   IsOptional,
@@ -24,6 +25,13 @@ import {
   ExitChecklistKind,
   ExitRequestStatus,
 } from '../enum/offboarding.enum';
+
+/**
+ * A full date-time with a timezone (Z or ±hh:mm), so the moment is the same
+ * whatever timezone the client or server is in.
+ */
+const ISO_DATE_TIME =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 
 export class ListExitRequestQueryDto {
   @IsOptional()
@@ -124,9 +132,13 @@ export class InitiateExitRequestDto {
   @IsNotEmpty({ message: 'Exit reason id is required.' })
   exitReasonId: string;
 
-  @IsDateString({}, { message: 'Last working day must be a valid date.' })
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
-    message: 'Last working day must be in YYYY-MM-DD format.',
+  @IsISO8601(
+    { strict: true, strictSeparator: true },
+    { message: 'Last working day must be a valid ISO 8601 date-time.' },
+  )
+  @Matches(ISO_DATE_TIME, {
+    message:
+      'Last working day must be an ISO 8601 date-time with a timezone, e.g. 2026-12-31T00:00:00.000Z.',
   })
   @IsNotEmpty({ message: 'Last working day is required.' })
   lastWorkingDay: string;
@@ -143,9 +155,13 @@ export class InitiateExitRequestDto {
   reasonForTermination?: string;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Exit interview date must be a valid date.' })
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
-    message: 'Exit interview date must be in YYYY-MM-DD format.',
+  @IsISO8601(
+    { strict: true, strictSeparator: true },
+    { message: 'Exit interview date must be a valid ISO 8601 date-time.' },
+  )
+  @Matches(ISO_DATE_TIME, {
+    message:
+      'Exit interview date must be an ISO 8601 date-time with a timezone, e.g. 2026-12-31T00:00:00.000Z.',
   })
   exitInterviewDate?: string;
 
@@ -196,9 +212,13 @@ export class ResignExitRequestDto {
   @IsNotEmpty({ message: 'Exit reason id is required.' })
   exitReasonId: string;
 
-  @IsDateString({}, { message: 'Last working day must be a valid date.' })
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
-    message: 'Last working day must be in YYYY-MM-DD format.',
+  @IsISO8601(
+    { strict: true, strictSeparator: true },
+    { message: 'Last working day must be a valid ISO 8601 date-time.' },
+  )
+  @Matches(ISO_DATE_TIME, {
+    message:
+      'Last working day must be an ISO 8601 date-time with a timezone, e.g. 2026-12-31T00:00:00.000Z.',
   })
   @IsNotEmpty({ message: 'Last working day is required.' })
   lastWorkingDay: string;
@@ -257,9 +277,13 @@ export class UpdateExitRequestDto extends RetrieveExitRequestDto {
   exitReasonId?: string;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Last working day must be a valid date.' })
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
-    message: 'Last working day must be in YYYY-MM-DD format.',
+  @IsISO8601(
+    { strict: true, strictSeparator: true },
+    { message: 'Last working day must be a valid ISO 8601 date-time.' },
+  )
+  @Matches(ISO_DATE_TIME, {
+    message:
+      'Last working day must be an ISO 8601 date-time with a timezone, e.g. 2026-12-31T00:00:00.000Z.',
   })
   lastWorkingDay?: string;
 
@@ -275,9 +299,13 @@ export class UpdateExitRequestDto extends RetrieveExitRequestDto {
   reasonForTermination?: string;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Exit interview date must be a valid date.' })
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
-    message: 'Exit interview date must be in YYYY-MM-DD format.',
+  @IsISO8601(
+    { strict: true, strictSeparator: true },
+    { message: 'Exit interview date must be a valid ISO 8601 date-time.' },
+  )
+  @Matches(ISO_DATE_TIME, {
+    message:
+      'Exit interview date must be an ISO 8601 date-time with a timezone, e.g. 2026-12-31T00:00:00.000Z.',
   })
   exitInterviewDate?: string;
 

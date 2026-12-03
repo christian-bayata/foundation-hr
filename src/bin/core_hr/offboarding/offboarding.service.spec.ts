@@ -125,7 +125,7 @@ const buildRequest = (overrides: Record<string, any> = {}) => ({
   details: {
     terminationType: TerminationType.RESIGNATION,
     reasonForTermination: 'Better offer',
-    terminationDate: '2026-11-30',
+    terminationDate: '2026-11-30T09:00:00.000Z',
   },
   steps: [{ order: 1, stepId: 'step-1', status: EmployeeRequestStepStatus.PENDING, responsibleParty: 'hr' }],
   workflowId: 'wf1',
@@ -331,7 +331,7 @@ describe('OffboardingService', () => {
       employeeId: EMPLOYEE_ID,
       offboardingTypeId: 'resignation',
       exitReasonId: 'better_offer',
-      lastWorkingDay: '2026-11-30',
+      lastWorkingDay: '2026-11-30T09:00:00.000Z',
     };
 
     it('initiates an exit request and creates tracking', async () => {
@@ -353,10 +353,11 @@ describe('OffboardingService', () => {
           employeeId: EMPLOYEE_ID,
           terminationType: TerminationType.RESIGNATION,
           reasonForTermination: 'Better offer',
-          terminationDate: '2026-11-30',
-          endDate: '2026-11-30',
-          effectiveDate: '2026-11-30',
+          terminationDate: '2026-11-30T09:00:00.000Z',
+          endDate: '2026-11-30T09:00:00.000Z',
+          effectiveDate: '2026-11-30T09:00:00.000Z',
         }),
+        { approvalOptional: true },
       );
       expect(exitTrackingRepository.create).toHaveBeenCalledWith(expect.objectContaining({
         requestId: String(createdRequest._id),
@@ -388,7 +389,7 @@ describe('OffboardingService', () => {
       employeeId: EMPLOYEE_ID,
       offboardingTypeId: 'resignation',
       exitReasonId: 'better_offer',
-      lastWorkingDay: '2026-11-30',
+      lastWorkingDay: '2026-11-30T09:00:00.000Z',
     };
 
     const arrangeStart = () => {
@@ -427,14 +428,14 @@ describe('OffboardingService', () => {
       expect(result.workflow.steps[1]).toMatchObject({
         id: 'return-laptop',
         dueDate: '3_days_before_last_day',
-        resolvedDueDate: '2026-11-27',
+        resolvedDueDate: '2026-11-27T09:00:00.000Z',
         isLocked: false,
       });
       expect(result.workflow.steps[2].isLocked).toBe(true);
-      const started: Date = created.initiatedAt;
-      const startedDay = `${started.getFullYear()}-${String(started.getMonth() + 1).padStart(2, '0')}-${String(started.getDate()).padStart(2, '0')}`;
       expect(result.workflow.steps[2].dueDate).toBe('on_exit_initiation');
-      expect(result.workflow.steps[2].resolvedDueDate).toBe(startedDay);
+      expect(result.workflow.steps[2].resolvedDueDate).toBe(
+        (created.initiatedAt as Date).toISOString(),
+      );
     });
 
     it('lets an employee start their own exit by resigning', async () => {
@@ -444,13 +445,14 @@ describe('OffboardingService', () => {
       const result = await service.resign(ORG_ID, employeeUser, {
         offboardingTypeId: 'resignation',
         exitReasonId: 'better_offer',
-        lastWorkingDay: '2026-11-30',
+        lastWorkingDay: '2026-11-30T09:00:00.000Z',
       });
 
       expect(requestService.addRequest).toHaveBeenCalledWith(
         ORG_ID,
         employeeUser,
-        expect.objectContaining({ employeeId: EMPLOYEE_ID, terminationDate: '2026-11-30' }),
+        expect.objectContaining({ employeeId: EMPLOYEE_ID, terminationDate: '2026-11-30T09:00:00.000Z' }),
+        { approvalOptional: true },
       );
       const created = exitTrackingRepository.create.mock.calls[0][0] as any;
       expect(created.initiatedBy).toBe('employee');
@@ -464,7 +466,7 @@ describe('OffboardingService', () => {
         service.resign(ORG_ID, user, {
           offboardingTypeId: 'resignation',
           exitReasonId: 'better_offer',
-          lastWorkingDay: '2026-11-30',
+          lastWorkingDay: '2026-11-30T09:00:00.000Z',
         }),
       ).rejects.toMatchObject({ status: 400 });
       expect(requestService.addRequest).not.toHaveBeenCalled();
@@ -601,14 +603,50 @@ describe('OffboardingService', () => {
       exitTrackingRepository.findByRequestId.mockResolvedValue(buildTracking());
       requestService.getRequest.mockResolvedValue(request);
 
-      const result = await service.updateRequest(ORG_ID, { requestId: REQUEST_ID, lastWorkingDay: '2026-12-15' });
+      const result = await service.updateRequest(ORG_ID, { requestId: REQUEST_ID, lastWorkingDay: '2026-12-15T10:30:00+01:00' });
 
-      expect(requestService.updateRequest).toHaveBeenCalledWith(ORG_ID, REQUEST_ID, {
-        details: { terminationDate: '2026-12-15' },
-        effectiveDate: '2026-12-15',
-        endDate: '2026-12-15',
-      });
+      expect(requestService.updateRequest).toHaveBeenCalledWith(
+        ORG_ID,
+        REQUEST_ID,
+        {
+          details: { terminationDate: '2026-12-15T09:30:00.000Z' },
+          effectiveDate: '2026-12-15T09:30:00.000Z',
+          endDate: '2026-12-15T09:30:00.000Z',
+        },
+        { allowWithoutApproval: true },
+      );
       expect(result.status).toBe(ExitRequestStatus.PENDING);
+    });
+
+    it('updates an exit that was approved on creation because it had no approval workflow', async () => {
+      const request = buildRequest({ status: EmployeeRequestStatus.APPROVED, steps: [] });
+      requestRepository.findById.mockResolvedValue(request);
+      settingsService.getOffboardingSettings.mockResolvedValue(settings);
+      settingsService.getOffboardingDocumentsSettings.mockResolvedValue(documents);
+      requestService.updateRequest.mockResolvedValue(request);
+      exitTrackingRepository.findByRequestId.mockResolvedValue(buildTracking());
+      requestService.getRequest.mockResolvedValue(request);
+
+      await service.updateRequest(ORG_ID, { requestId: REQUEST_ID, lastWorkingDay: '2026-12-15T09:30:00.000Z' });
+
+      expect(requestService.updateRequest).toHaveBeenCalled();
+    });
+
+    it('does not update a completed exit', async () => {
+      requestRepository.findById.mockResolvedValue(buildRequest({ status: EmployeeRequestStatus.APPROVED, steps: [] }));
+      exitTrackingRepository.findByRequestId.mockResolvedValue(buildTracking({ completedAt: new Date() }));
+
+      await expect(
+        service.updateRequest(ORG_ID, { requestId: REQUEST_ID, lastWorkingDay: '2026-12-15T09:30:00.000Z' }),
+      ).rejects.toMatchObject({ status: 400 });
+    });
+
+    it('still blocks updates to an exit approved through an approval workflow', async () => {
+      requestRepository.findById.mockResolvedValue(buildRequest({ status: EmployeeRequestStatus.APPROVED }));
+
+      await expect(
+        service.updateRequest(ORG_ID, { requestId: REQUEST_ID, lastWorkingDay: '2026-12-15T09:30:00.000Z' }),
+      ).rejects.toMatchObject({ status: 400 });
     });
 
     it('throws 404 for unknown offboarding type', async () => {

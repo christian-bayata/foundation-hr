@@ -575,7 +575,12 @@ export class OffboardingService {
     const reasonForTermination =
       this.normaliseOptionalString(form.reasonForTermination) ??
       exitReason.label;
+    const lastWorkingDay = this.toIsoDateTime(form.lastWorkingDay)!;
+    const exitInterviewDate = this.toIsoDateTime(form.exitInterviewDate);
 
+    // Approval is optional: with no approval workflow set up for employee
+    // termination, the exit is approved straight away and its off-boarding
+    // workflow does the tracking.
     const request = (await this.requestService.addRequest(
       organizationId,
       user,
@@ -583,15 +588,16 @@ export class OffboardingService {
         requestType: RequestType.EMPLOYEE_TERMINATION,
         employeeId,
         workflowId: form.workflowId,
-        effectiveDate: form.lastWorkingDay,
-        endDate: form.lastWorkingDay,
+        effectiveDate: lastWorkingDay,
+        endDate: lastWorkingDay,
         reason: reasonForTermination,
-        terminationDate: form.lastWorkingDay,
+        terminationDate: lastWorkingDay,
         terminationType,
         reasonForTermination,
-        exitInterviewDate: form.exitInterviewDate,
+        exitInterviewDate: exitInterviewDate ?? undefined,
         attachmentUrls: form.attachmentUrls ?? [],
       } as AddEmployeeRequestDto,
+      { approvalOptional: true },
     )) as Record<string, any>;
 
     const requestId = String(request.id);
@@ -745,11 +751,33 @@ export class OffboardingService {
         dto.requestId,
       );
 
-      if (request.status !== EmployeeRequestStatus.PENDING) {
+      // Exits approved on creation (no approval workflow) stay editable until
+      // they are completed.
+      const approvedWithoutWorkflow =
+        request.status === EmployeeRequestStatus.APPROVED &&
+        (request.steps ?? []).length === 0;
+
+      if (
+        request.status !== EmployeeRequestStatus.PENDING &&
+        !approvedWithoutWorkflow
+      ) {
         AppResponse.error({
           message: 'Only pending exit requests can be updated',
           status: HttpStatus.BAD_REQUEST,
         });
+      }
+
+      if (approvedWithoutWorkflow) {
+        const existing = await this.exitTrackingRepository.findByRequestId(
+          organizationId,
+          dto.requestId,
+        );
+        if (existing?.completedAt) {
+          AppResponse.error({
+            message: 'A completed exit cannot be updated',
+            status: HttpStatus.BAD_REQUEST,
+          });
+        }
       }
 
       const changes: UpdateEmployeeRequestDto = {};
@@ -784,9 +812,10 @@ export class OffboardingService {
       }
 
       if (dto.lastWorkingDay !== undefined) {
-        details.terminationDate = dto.lastWorkingDay;
-        changes.effectiveDate = dto.lastWorkingDay;
-        changes.endDate = dto.lastWorkingDay;
+        const lastWorkingDay = this.toIsoDateTime(dto.lastWorkingDay)!;
+        details.terminationDate = lastWorkingDay;
+        changes.effectiveDate = lastWorkingDay;
+        changes.endDate = lastWorkingDay;
       }
       if (dto.reasonForTermination !== undefined) {
         const reason = this.normaliseOptionalString(dto.reasonForTermination);
@@ -800,7 +829,7 @@ export class OffboardingService {
         changes.reason = reason!;
       }
       if (dto.exitInterviewDate !== undefined) {
-        details.exitInterviewDate = dto.exitInterviewDate;
+        details.exitInterviewDate = this.toIsoDateTime(dto.exitInterviewDate);
       }
       if (Object.keys(details).length > 0) {
         changes.details = details;
@@ -817,6 +846,7 @@ export class OffboardingService {
           organizationId,
           dto.requestId,
           changes,
+          { allowWithoutApproval: true },
         );
       }
 
@@ -1451,7 +1481,9 @@ export class OffboardingService {
       lastWorkingDay.$gte = query.lastWorkingDayFrom;
     }
     if (query.lastWorkingDayTo) {
-      lastWorkingDay.$lte = query.lastWorkingDayTo;
+      // Stored values are ISO date-times (older ones YYYY-MM-DD), so include
+      // the whole of the "to" day.
+      lastWorkingDay.$lte = `${query.lastWorkingDayTo}T23:59:59.999Z`;
     }
     if (Object.keys(lastWorkingDay).length > 0) {
       conditions.push({ 'details.terminationDate': lastWorkingDay });
@@ -1515,7 +1547,7 @@ export class OffboardingService {
       exitReason: this.resolveExitReason(request, tracking),
       lastWorkingDay:
         this.detailString(details, 'terminationDate') ??
-        this.formatDate(request.effectiveDate),
+        this.formatDateTime(request.effectiveDate),
       terminationType: this.detailString(details, 'terminationType'),
       exitInterviewDate: this.detailString(details, 'exitInterviewDate'),
       status: this.toExitStatus(request.status, tracking),
@@ -1606,7 +1638,7 @@ export class OffboardingService {
       workflow: this.toExitWorkflowView(
         tracking,
         this.detailString(details, 'terminationDate') ??
-          this.formatDate(request.effectiveDate),
+          this.formatDateTime(request.effectiveDate),
       ),
       exitChecklist,
       complianceChecklist,
@@ -1801,7 +1833,7 @@ export class OffboardingService {
       ? new Date(tracking.initiatedAt)
       : null;
     const lastDay = this.parseDate(lastWorkingDay ?? undefined);
-    const today = this.startOfDay(new Date());
+    const now = new Date();
     const firstOpenIndex = steps.findIndex((step) => !step.isCompleted);
     const completedSteps = steps.filter((step) => step.isCompleted).length;
 
@@ -1828,11 +1860,9 @@ export class OffboardingService {
           responsibleParty: step.responsibleParty,
           taskType: step.taskType,
           dueDate: step.dueDate,
-          resolvedDueDate: resolvedDueDate
-            ? this.formatDate(resolvedDueDate)
-            : null,
+          resolvedDueDate: this.formatDateTime(resolvedDueDate),
           isOverdue: Boolean(
-            resolvedDueDate && !step.isCompleted && resolvedDueDate < today,
+            resolvedDueDate && !step.isCompleted && resolvedDueDate < now,
           ),
           instructions: step.instructions,
           attachmentUrls: step.attachmentUrls,
@@ -1857,8 +1887,9 @@ export class OffboardingService {
   }
 
   /**
-   * @Responsibility: Turn an off-boarding due date into a calendar date. Due
-   * dates count from the last working day, except `on_exit_initiation`.
+   * @Responsibility: Turn an off-boarding due date into an exact moment. Due
+   * dates count whole days from the last working day (same time of day), except
+   * `on_exit_initiation`, which is when the exit was started.
    */
   private resolveWorkflowDueDate(
     dueDate: string | null,
@@ -1870,7 +1901,7 @@ export class OffboardingService {
     }
 
     if (dueDate === DueDate.ON_EXIT_INITIATION) {
-      return initiatedAt ? this.startOfDay(initiatedAt) : null;
+      return initiatedAt;
     }
 
     const offset = OFFBOARDING_DUE_DATE_OFFSETS[dueDate as DueDate];
@@ -2079,7 +2110,7 @@ export class OffboardingService {
       this.detailString(
         (request.details ?? {}) as Record<string, unknown>,
         'terminationDate',
-      ) ?? this.formatDate(request.effectiveDate)
+      ) ?? this.formatDateTime(request.effectiveDate)
     );
   }
 
@@ -2272,9 +2303,28 @@ export class OffboardingService {
     return trimmed ? trimmed : null;
   }
 
+  /**
+   * @Responsibility: Store dates as full ISO strings (UTC) so the moment is
+   * the same in every timezone.
+   */
+  private toIsoDateTime(value?: string | null): string | null {
+    if (!value) {
+      return null;
+    }
+
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date.toISOString();
+  }
+
   private parseDate(value?: string, endOfDay = false): Date | null {
     if (!value) {
       return null;
+    }
+
+    // A full ISO date-time is an exact moment; older values are YYYY-MM-DD.
+    if (value.includes('T')) {
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? null : date;
     }
 
     const [year, month, day] = value.split('-').map(Number);

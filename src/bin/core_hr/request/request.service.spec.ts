@@ -245,6 +245,62 @@ describe('RequestService', () => {
       ).toHaveBeenCalledWith(ORG_ID, RequestType.EMPLOYEE_TERMINATION);
     });
 
+    describe('with no approval workflow set up', () => {
+      const noWorkflows = {
+        requestTypes: [
+          {
+            type: RequestType.EMPLOYEE_TERMINATION,
+            label: 'Employee termination',
+            workflows: [],
+          },
+        ],
+      };
+      const dto = {
+        requestType: RequestType.EMPLOYEE_TERMINATION,
+        employeeId: EMPLOYEE_ID,
+        terminationDate: '2026-02-01T09:00:00.000Z',
+        terminationType: TerminationType.RESIGNATION,
+        reasonForTermination: 'Resignation',
+        effectiveDate: '2026-02-01T09:00:00.000Z',
+      };
+
+      beforeEach(() => {
+        employeeRepository.findById.mockResolvedValue(buildEmployee());
+        jobTitleRepository.findByOrganization.mockResolvedValue([]);
+        settingsDomainOrganisationService.getRequestWorkflows.mockResolvedValue(
+          noWorkflows,
+        );
+        requestRepository.create.mockImplementation(async (data: any) => ({
+          ...data,
+          _id: REQUEST_ID,
+          createdAt: new Date(2026, 0, 1),
+          updatedAt: new Date(2026, 0, 1),
+        }));
+      });
+
+      it('creates an approved request with no steps when approval is optional', async () => {
+        await service.addRequest(ORG_ID, user, dto as any, {
+          approvalOptional: true,
+        });
+
+        const created = requestRepository.create.mock.calls[0][0] as any;
+        expect(created.workflowId).toBeNull();
+        expect(created.steps).toEqual([]);
+        expect(created.status).toBe(EmployeeRequestStatus.APPROVED);
+        expect(created.completedAt).toBeInstanceOf(Date);
+        expect(created.effectiveDate).toEqual(
+          new Date('2026-02-01T09:00:00.000Z'),
+        );
+      });
+
+      it('still fails for other callers', async () => {
+        await expect(
+          service.addRequest(ORG_ID, user, dto as any),
+        ).rejects.toThrow('No request workflow configured for this request type');
+        expect(requestRepository.create).not.toHaveBeenCalled();
+      });
+    });
+
     it('uses the selected workflow when a workflow ID is provided', async () => {
       employeeRepository.findById.mockResolvedValue(buildEmployee());
       jobTitleRepository.findByOrganization.mockResolvedValue([]);
