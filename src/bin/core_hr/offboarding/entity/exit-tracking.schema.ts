@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
+import { ExitInitiatedBy } from '../../../generic/setting/employee-profiles/enum/employee-profile.enum';
 
 export type ExitTrackingDocument = ExitTracking & Document;
 
@@ -66,6 +67,73 @@ export class ExitDocumentProgress {
   completedAt: Date | null;
 }
 
+@Schema({ _id: false })
+export class ExitInitiator {
+  @Prop({ type: String, required: true })
+  id: string;
+
+  @Prop({ type: String, default: null })
+  name: string | null;
+}
+
+@Schema({ _id: false })
+export class ExitWorkflowRequirement {
+  @Prop({ type: String, required: true })
+  step: string;
+
+  @Prop({ type: Boolean, default: false })
+  isCompleted: boolean;
+
+  @Prop({ type: Date, default: null })
+  completedAt: Date | null;
+}
+
+/**
+ * One step of the org's off-boarding workflow, copied onto this exit when it
+ * was started (same shape as an employee's onboarding step).
+ */
+@Schema({ _id: false })
+export class ExitWorkflowStep {
+  @Prop({ type: String, required: true })
+  stepId: string;
+
+  @Prop({ type: String, required: true })
+  stepName: string;
+
+  @Prop({ type: String, default: null })
+  responsibleParty: string | null;
+
+  @Prop({ type: String, default: null })
+  taskType: string | null;
+
+  @Prop({ type: String, default: null })
+  dueDate: string | null;
+
+  @Prop({ type: String, default: null })
+  instructions: string | null;
+
+  @Prop({ type: [String], default: [] })
+  attachmentUrls: string[];
+
+  @Prop({ type: Boolean, default: false })
+  isSystem: boolean;
+
+  @Prop({ type: Boolean, default: false })
+  isCompleted: boolean;
+
+  @Prop({ type: Date, default: null })
+  startedAt: Date | null;
+
+  @Prop({ type: Date, default: null })
+  completedAt: Date | null;
+
+  @Prop({ type: String, default: null })
+  completedByUserId: string | null;
+
+  @Prop({ type: [ExitWorkflowRequirement], default: [] })
+  completionRequirements: ExitWorkflowRequirement[];
+}
+
 @Schema({ timestamps: true })
 export class ExitTracking {
   @Prop({ type: String, required: true, index: true })
@@ -82,6 +150,18 @@ export class ExitTracking {
 
   @Prop({ type: ExitTypeSnapshot, default: null })
   exitReason: ExitTypeSnapshot | null;
+
+  @Prop({ type: String, enum: Object.values(ExitInitiatedBy), default: null })
+  initiatedBy: ExitInitiatedBy | null;
+
+  @Prop({ type: ExitInitiator, default: null })
+  initiator: ExitInitiator | null;
+
+  @Prop({ type: Date, default: null })
+  initiatedAt: Date | null;
+
+  @Prop({ type: [ExitWorkflowStep], default: [] })
+  workflowSteps: ExitWorkflowStep[];
 
   @Prop({ type: [ExitChecklistProgress], default: [] })
   exitChecklist: ExitChecklistProgress[];

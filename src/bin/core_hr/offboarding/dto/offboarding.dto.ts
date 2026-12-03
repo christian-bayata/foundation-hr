@@ -16,6 +16,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 import { EmployeeRequestStepAction } from '../../request/enum/request.enum';
 import { TerminationType } from '../../request/dto/forms/form-option.enums';
@@ -179,6 +180,71 @@ export class InitiateExitRequestDto {
   @ArrayMaxSize(20, { message: 'At most 20 attachments are allowed.' })
   @IsUrl({}, { each: true, message: 'One or more attachment URLs are invalid.' })
   attachmentUrls?: string[];
+}
+
+/**
+ * The resignation form an employee submits for themselves. Same fields as the
+ * admin's exit form (last working day, exit type and reason), without
+ * choosing the employee.
+ */
+export class ResignExitRequestDto {
+  @IsString({ message: 'Off-boarding type id must be a string.' })
+  @IsNotEmpty({ message: 'Off-boarding type id is required.' })
+  offboardingTypeId: string;
+
+  @IsString({ message: 'Exit reason id must be a string.' })
+  @IsNotEmpty({ message: 'Exit reason id is required.' })
+  exitReasonId: string;
+
+  @IsDateString({}, { message: 'Last working day must be a valid date.' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
+    message: 'Last working day must be in YYYY-MM-DD format.',
+  })
+  @IsNotEmpty({ message: 'Last working day is required.' })
+  lastWorkingDay: string;
+
+  @IsOptional()
+  @IsEnum(TerminationType, { message: 'Termination type is not valid.' })
+  terminationType?: TerminationType;
+
+  @IsOptional()
+  @IsString({ message: 'Reason for termination must be a string.' })
+  @MaxLength(2000, {
+    message: 'Reason for termination must be at most 2000 characters.',
+  })
+  reasonForTermination?: string;
+
+  @IsOptional()
+  @IsArray({ message: 'Attachment URLs must be an array.' })
+  @ArrayUnique({ message: 'Attachment URLs must not contain duplicates.' })
+  @ArrayMaxSize(20, { message: 'At most 20 attachments are allowed.' })
+  @IsUrl({}, { each: true, message: 'One or more attachment URLs are invalid.' })
+  attachmentUrls?: string[];
+}
+
+export class ExitWorkflowRequirementDto {
+  @IsString({ message: 'Task step must be a string.' })
+  @IsNotEmpty({ message: 'Task step is required.' })
+  step: string;
+
+  @IsBoolean({ message: 'isCompleted must be a boolean.' })
+  isCompleted: boolean;
+}
+
+export class UpdateExitWorkflowStepDto extends RetrieveExitRequestDto {
+  @IsString({ message: 'Workflow step id must be a string.' })
+  @IsNotEmpty({ message: 'Workflow step id is required.' })
+  workflowStepId: string;
+
+  @IsOptional()
+  @IsArray({ message: 'Completion requirements must be an array.' })
+  @ValidateNested({ each: true })
+  @Type(() => ExitWorkflowRequirementDto)
+  completionRequirements?: ExitWorkflowRequirementDto[];
+
+  @IsOptional()
+  @IsBoolean({ message: 'isCompleted must be a boolean.' })
+  isCompleted?: boolean;
 }
 
 export class UpdateExitRequestDto extends RetrieveExitRequestDto {

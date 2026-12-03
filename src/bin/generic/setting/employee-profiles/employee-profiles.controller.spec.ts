@@ -253,13 +253,27 @@ describe('EmployeeProfilesController (integration)', () => {
       expect(organisationService.addWorkflowStep).not.toHaveBeenCalled();
     });
 
-    it('rejects a step with an invalid task type', async () => {
+    it('accepts a free-text task type', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/setting/employee-profiles/workflow/add')
+        .send({
+          type: 'offboarding',
+          stepName: 'Return laptop',
+          taskType: 'Return equipment',
+          dueDate: '3_days_before_last_day',
+        });
+
+      expect(response.status).toBe(201);
+      expect(organisationService.addWorkflowStep).toHaveBeenCalled();
+    });
+
+    it('rejects a non-string task type', async () => {
       const response = await request(app.getHttpServer())
         .post('/setting/employee-profiles/workflow/add')
         .send({
           type: 'onboarding',
           stepName: 'Sign employee agreement',
-          taskType: 'not_a_task_type',
+          taskType: 42,
         });
 
       expect(response.status).toBe(400);

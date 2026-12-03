@@ -1,6 +1,7 @@
 import {
   ArrayUnique,
   IsArray,
+  IsBoolean,
   IsEnum,
   IsOptional,
   IsString,
@@ -9,15 +10,14 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import {
-  DueDate,
-  TaskType,
-} from '../enum/employee-profile.enum';
+import { DueDate } from '../enum/employee-profile.enum';
 
 export class CompletionRequirementTaskDto {
   @IsString({ message: 'Task step must be a string.' })
   step: string;
 
+  @IsBoolean({ message: 'isCompleted must be a boolean.' })
+  @IsOptional()
   isCompleted: boolean;
 }
 
@@ -34,9 +34,10 @@ export class UpdateWorkflowStepDto {
   @IsOptional()
   responsibleParty?: string;
 
-  @IsEnum(TaskType, { message: 'Task type is not valid.' })
+  @IsString({ message: 'Task type must be a string.' })
+  @MaxLength(120, { message: 'Task type must be at most 120 characters.' })
   @IsOptional()
-  taskType?: TaskType;
+  taskType?: string;
 
   @IsEnum(DueDate, { message: 'Due date is not valid.' })
   @IsOptional()

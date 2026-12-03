@@ -6,7 +6,6 @@ import {
   DocumentFormat,
   DueDate,
   EmploymentType,
-  TaskType,
 } from '../../../generic/setting/employee-profiles/enum/employee-profile.enum';
 import { RequestType } from '../../../generic/setting/request-management/enum/request-management.enum';
 import { RequestStepActionKind } from '../../request/enum/request-flow.enum';
@@ -149,8 +148,8 @@ export class WorkflowStep {
   @Prop({ type: String, trim: true, default: null })
   responsibleParty: string | null;
 
-  @Prop({ type: String, enum: Object.values(TaskType), default: null })
-  taskType: TaskType | null;
+  @Prop({ type: String, trim: true, default: null })
+  taskType: string | null;
 
   @Prop({ type: String, enum: Object.values(DueDate), default: null })
   dueDate: DueDate | null;

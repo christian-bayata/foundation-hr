@@ -59,7 +59,10 @@ import { AddResponsiblePartyDto } from '../employee-profiles/dto/add-responsible
 import { AddPensionFundAdministratorDto } from '../employee-profiles/dto/add-pension-fund-administrator.dto';
 import {
   DocumentFormat,
+  DueDate,
   EmploymentType,
+  OFFBOARDING_DUE_DATES,
+  ONBOARDING_DUE_DATES,
   WorkflowType,
 } from '../employee-profiles/enum/employee-profile.enum';
 import { UpdateOnboardingSettingsDto } from '../onboarding/dto/update-onboarding-settings.dto';
@@ -197,7 +200,26 @@ export const DEFAULT_EMPLOYEE_WORKFLOW_SETTINGS: EmployeeWorkflowSettings = {
     },
   ],
   leave: [],
-  offboarding: [],
+  offboarding: [
+    {
+      _id: new Types.ObjectId(),
+      stepName: 'Exit initiation',
+      responsibleParty: 'Admin or employee',
+      taskType: null,
+      dueDate: null,
+      instructions: null,
+      attachmentUrls: [],
+      completionRequirements: [
+        { step: 'Admin or employee initiates the exit', isCompleted: false },
+        {
+          step: 'Last working day, exit type and reason are set',
+          isCompleted: false,
+        },
+      ],
+      isSystem: true,
+      isCompleted: false,
+    },
+  ],
 };
 
 export const DEFAULT_ONBOARDING_SETTINGS: OnboardingSettings = {
@@ -1132,29 +1154,137 @@ export class SettingsDomainOrganisationService {
   }
 
   /**
+   * @Responsibility: Copy a default workflow step with a fresh sub-document id
+   * so the shared default constant is never stored or mutated.
+   */
+  private cloneDefaultWorkflowStep(step: WorkflowStep): WorkflowStep {
+    return {
+      _id: new Types.ObjectId(),
+      stepName: step.stepName,
+      responsibleParty: step.responsibleParty ?? null,
+      taskType: step.taskType ?? null,
+      dueDate: step.dueDate ?? null,
+      instructions: step.instructions ?? null,
+      attachmentUrls: [...(step.attachmentUrls ?? [])],
+      completionRequirements: (step.completionRequirements ?? []).map(
+        (requirement) => ({
+          step: requirement.step,
+          isCompleted: requirement.isCompleted,
+        }),
+      ),
+      isSystem: step.isSystem ?? false,
+      isCompleted: step.isCompleted ?? false,
+    };
+  }
+
+  /**
+   * @Responsibility: Make sure the off-boarding workflow carries its built-in
+   * "Exit initiation" step, and that built-in steps always come first. Orgs
+   * created before the step existed get it added here.
+   *
+   * @param settings - Mutable workflow settings (from cloneWorkflowSettings)
+   * @returns true when the settings were changed and should be persisted
+   */
+  private ensureOffboardingSystemSteps(
+    settings: EmployeeWorkflowSettings,
+  ): boolean {
+    const steps = settings.offboarding ?? [];
+    const hasSystemStep = steps.some((step) => step.isSystem);
+
+    if (!hasSystemStep) {
+      settings.offboarding = [
+        ...DEFAULT_EMPLOYEE_WORKFLOW_SETTINGS.offboarding.map((step) =>
+          this.cloneDefaultWorkflowStep(step),
+        ),
+        ...steps,
+      ];
+      return true;
+    }
+
+    const ordered = this.withSystemStepsFirst(steps);
+    const changed = ordered.some((step, index) => step !== steps[index]);
+    settings.offboarding = ordered;
+    return changed;
+  }
+
+  /**
+   * @Responsibility: Return the steps with built-in steps at the front, keeping
+   * the relative order within each group.
+   */
+  private withSystemStepsFirst(steps: WorkflowStep[]): WorkflowStep[] {
+    return [
+      ...steps.filter((step) => step.isSystem),
+      ...steps.filter((step) => !step.isSystem),
+    ];
+  }
+
+  /**
+   * @Responsibility: Load an organization's workflow settings as mutable plain
+   * objects, with the off-boarding built-in step guaranteed to be present.
+   */
+  private loadWorkflowSettings(
+    settings: EmployeeWorkflowSettings | null | undefined,
+  ): EmployeeWorkflowSettings {
+    const current = this.cloneWorkflowSettings(
+      settings ?? { onboarding: [], leave: [], offboarding: [] },
+    );
+    this.ensureOffboardingSystemSteps(current);
+    return current;
+  }
+
+  /**
+   * @Responsibility: Find which workflow a step belongs to.
+   */
+  private findWorkflowStepType(
+    settings: EmployeeWorkflowSettings,
+    stepId: string,
+  ): WorkflowType | undefined {
+    const types: WorkflowType[] = [
+      WorkflowType.ONBOARDING,
+      WorkflowType.LEAVE,
+      WorkflowType.OFFBOARDING,
+    ];
+    return types.find((type) =>
+      (settings[type] ?? []).some((step) => String(step._id) === stepId),
+    );
+  }
+
+  /**
+   * @Responsibility: Reject a due date that does not belong to the workflow.
+   * Onboarding due dates count from the joining date; off-boarding ones from
+   * the exit initiation or the last working day.
+   *
+   * @throws {400} Due date is not valid for this workflow type
+   */
+  private assertDueDateForWorkflow(
+    type: WorkflowType | undefined,
+    dueDate: DueDate | null | undefined,
+  ) {
+    if (!dueDate || !type) return;
+
+    const allowed =
+      type === WorkflowType.OFFBOARDING
+        ? OFFBOARDING_DUE_DATES
+        : type === WorkflowType.ONBOARDING
+          ? ONBOARDING_DUE_DATES
+          : null;
+
+    if (allowed && !allowed.includes(dueDate)) {
+      AppResponse.error({
+        message: `Due date is not valid for the ${type} workflow. Allowed values: ${allowed.join(', ')}`,
+        status: HttpStatus.BAD_REQUEST,
+      });
+    }
+  }
+
+  /**
    * @Responsibility: Build a fresh copy of the default employee workflow,
    * assigning each step its own sub-document id so every organization owns
    * distinct steps. The shared default constant is never mutated.
    */
   buildDefaultEmployeeWorkflow(): EmployeeWorkflowSettings {
     const withFreshIds = (steps: WorkflowStep[]): WorkflowStep[] =>
-      (steps ?? []).map((step) => ({
-        _id: new Types.ObjectId(),
-        stepName: step.stepName,
-        responsibleParty: step.responsibleParty ?? null,
-        taskType: step.taskType ?? null,
-        dueDate: step.dueDate ?? null,
-        instructions: step.instructions ?? null,
-        attachmentUrls: [...(step.attachmentUrls ?? [])],
-        completionRequirements: (step.completionRequirements ?? []).map(
-          (requirement) => ({
-            step: requirement.step,
-            isCompleted: requirement.isCompleted,
-          }),
-        ),
-        isSystem: step.isSystem ?? false,
-        isCompleted: step.isCompleted ?? false,
-      }));
+      (steps ?? []).map((step) => this.cloneDefaultWorkflowStep(step));
 
     return {
       onboarding: withFreshIds(DEFAULT_EMPLOYEE_WORKFLOW_SETTINGS.onboarding),
@@ -1181,11 +1311,28 @@ export class SettingsDomainOrganisationService {
           status: HttpStatus.NOT_FOUND,
         });
 
-      const settings = organization!.employeeWorkflow;
+      const settings = this.cloneWorkflowSettings(
+        organization!.employeeWorkflow ?? {
+          onboarding: [],
+          leave: [],
+          offboarding: [],
+        },
+      );
 
-      const storedOnboarding = settings?.onboarding ?? [];
-      const storedLeave = settings?.leave ?? [];
-      const storedOffboarding = settings?.offboarding ?? [];
+      // Orgs created before off-boarding had a built-in step get it here, and
+      // it is saved so its id stays the same between requests.
+      if (this.ensureOffboardingSystemSteps(settings)) {
+        await this.organizationRepository.updateById(organizationId, {
+          employeeWorkflow: settings,
+        });
+        this.logger.log(
+          `Added built-in off-boarding workflow step for org ${organizationId}`,
+        );
+      }
+
+      const storedOnboarding = settings.onboarding ?? [];
+      const storedLeave = settings.leave ?? [];
+      const storedOffboarding = settings.offboarding ?? [];
 
       const storedSystemSteps = storedOnboarding.filter(
         (step: WorkflowStep) => step.isSystem,
@@ -1237,13 +1384,9 @@ export class SettingsDomainOrganisationService {
         });
       }
 
-      const current = this.cloneWorkflowSettings(
-        found!.employeeWorkflow ?? {
-          onboarding: [],
-          leave: [],
-          offboarding: [],
-        },
-      );
+      const current = this.loadWorkflowSettings(found!.employeeWorkflow);
+
+      this.assertDueDateForWorkflow(dto.type, dto.dueDate);
 
       const step: WorkflowStep = {
         _id: new Types.ObjectId(),
@@ -1309,13 +1452,7 @@ export class SettingsDomainOrganisationService {
         });
       }
 
-      const current = this.cloneWorkflowSettings(
-        found!.employeeWorkflow ?? {
-          onboarding: [],
-          leave: [],
-          offboarding: [],
-        },
-      );
+      const current = this.loadWorkflowSettings(found!.employeeWorkflow);
 
       const steps = current[type];
 
@@ -1334,16 +1471,48 @@ export class SettingsDomainOrganisationService {
         });
       }
 
-      const ordered = uniqueStepIds.map((id) => {
-        const target = steps.find((step) => String(step._id) === id);
-        return this.toWorkflowStepPlain(target!);
-      });
+      // Built-in steps are fixed at the front. They may be left out of the
+      // request, but if they are sent they must stay where they are.
+      const systemStepIds = steps
+        .filter((step) => step.isSystem)
+        .map((step) => String(step._id));
+      const requestedSystemIds = uniqueStepIds.filter((id) =>
+        systemStepIds.includes(id),
+      );
+      const systemStepsMoved =
+        requestedSystemIds.length > 0 &&
+        (requestedSystemIds.some(
+          (id, index) => uniqueStepIds[index] !== id,
+        ) ||
+          requestedSystemIds.some(
+            (id, index) => systemStepIds[index] !== id,
+          ));
+
+      if (systemStepsMoved) {
+        AppResponse.error({
+          message:
+            'System workflow steps cannot be moved; they always come first',
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+
+      const ordered = uniqueStepIds
+        .filter((id) => !systemStepIds.includes(id))
+        .map((id) => {
+          const target = steps.find((step) => String(step._id) === id);
+          return this.toWorkflowStepPlain(target!);
+        });
 
       const remaining = steps.filter(
-        (step) => !uniqueStepIds.includes(String(step._id)),
+        (step) =>
+          !step.isSystem && !uniqueStepIds.includes(String(step._id)),
       );
 
-      current[type] = [...ordered, ...remaining];
+      current[type] = [
+        ...steps.filter((step) => step.isSystem),
+        ...ordered,
+        ...remaining,
+      ];
 
       const updated = await this.organizationRepository.updateById(
         organizationId,
@@ -1396,13 +1565,7 @@ export class SettingsDomainOrganisationService {
         });
       }
 
-      const current = this.cloneWorkflowSettings(
-        found!.employeeWorkflow ?? {
-          onboarding: [],
-          leave: [],
-          offboarding: [],
-        },
-      );
+      const current = this.loadWorkflowSettings(found!.employeeWorkflow);
 
       const target = this.findWorkflowStep(current, stepId);
       if (!target) {
@@ -1418,6 +1581,11 @@ export class SettingsDomainOrganisationService {
           status: HttpStatus.FORBIDDEN,
         });
       }
+
+      this.assertDueDateForWorkflow(
+        this.findWorkflowStepType(current, stepId),
+        dto.dueDate,
+      );
 
       if (dto.stepName !== undefined) target!.stepName = dto.stepName;
       if (dto.responsibleParty !== undefined)
@@ -1472,9 +1640,7 @@ export class SettingsDomainOrganisationService {
         });
       }
 
-      const current = this.cloneWorkflowSettings(
-        found!.employeeWorkflow ?? DEFAULT_EMPLOYEE_WORKFLOW_SETTINGS,
-      );
+      const current = this.loadWorkflowSettings(found!.employeeWorkflow);
 
       const types: WorkflowType[] = [
         WorkflowType.ONBOARDING,
@@ -1554,13 +1720,7 @@ export class SettingsDomainOrganisationService {
         });
       }
 
-      const current = this.cloneWorkflowSettings(
-        found!.employeeWorkflow ?? {
-          onboarding: [],
-          leave: [],
-          offboarding: [],
-        },
-      );
+      const current = this.loadWorkflowSettings(found!.employeeWorkflow);
 
       const target = this.findWorkflowStep(current, stepId);
       if (!target) {

@@ -26,12 +26,19 @@ import {
   InitiateExitRequestDto,
   ListExitRequestQueryDto,
   NudgeExitRequestDto,
+  ResignExitRequestDto,
   RetrieveExitRequestDto,
   UpdateExitChecklistDto,
   UpdateExitDocumentDto,
   UpdateExitRequestDto,
   UpdateExitRequestStepDto,
+  UpdateExitWorkflowStepDto,
 } from './dto/offboarding.dto';
+import {
+  DueDate,
+  ExitInitiatedBy,
+  OFFBOARDING_DUE_DATE_OFFSETS,
+} from '../../generic/setting/employee-profiles/enum/employee-profile.enum';
 import {
   ExitChecklistKind,
   ExitRequestStatus,
@@ -100,6 +107,39 @@ interface RequestWorkflowView {
   name: string;
   isDefault: boolean;
   steps: RequestWorkflowStepView[];
+}
+
+interface ExitFormInput {
+  offboardingTypeId: string;
+  exitReasonId: string;
+  lastWorkingDay: string;
+  terminationType?: TerminationType;
+  reasonForTermination?: string;
+  exitInterviewDate?: string;
+  workflowId?: string;
+  checklistItemIds?: string[];
+  complianceChecklistItemIds?: string[];
+  attachmentUrls?: string[];
+}
+
+interface ExitWorkflowStepData {
+  stepId: string;
+  stepName: string;
+  responsibleParty: string | null;
+  taskType: string | null;
+  dueDate: string | null;
+  instructions: string | null;
+  attachmentUrls: string[];
+  isSystem: boolean;
+  isCompleted: boolean;
+  startedAt: Date | null;
+  completedAt: Date | null;
+  completedByUserId: string | null;
+  completionRequirements: {
+    step: string;
+    isCompleted: boolean;
+    completedAt: Date | null;
+  }[];
 }
 
 interface RequestTypeWorkflowsView {
@@ -254,88 +294,448 @@ export class OffboardingService {
     }
   }
 
+  /**
+   * @Responsibility: An admin starts an exit for an employee.
+   */
   async initiateRequest(
     organizationId: string,
     user: ICurrentUser,
     dto: InitiateExitRequestDto,
   ) {
     try {
-      const employee =
-        (await this.employeeRepository.findById(dto.employeeId)) ??
+      return await this.startExit(
+        organizationId,
+        user,
+        dto.employeeId,
+        dto,
+        ExitInitiatedBy.ADMIN,
+      );
+    } catch (error: unknown) {
+      this.handleError(error, this.initiateRequest.name);
+    }
+  }
+
+  /**
+   * @Responsibility: An employee starts their own exit by resigning. They fill
+   * in the same form as an admin: last working day, exit type and reason.
+   *
+   * @throws {400} The signed-in user has no employee record
+   */
+  async resign(
+    organizationId: string,
+    user: ICurrentUser,
+    dto: ResignExitRequestDto,
+  ) {
+    try {
+      if (!user.employeeId) {
         AppResponse.error({
-          message: 'Employee not found',
+          message: 'Only employees can resign',
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+
+      return await this.startExit(
+        organizationId,
+        user,
+        user.employeeId!,
+        dto,
+        ExitInitiatedBy.EMPLOYEE,
+      );
+    } catch (error: unknown) {
+      this.handleError(error, this.resign.name);
+    }
+  }
+
+  /**
+   * @Responsibility: Mark one step of an exit's off-boarding workflow (and its
+   * tasks) as done or not done. Exit initiation is completed when the exit is
+   * started, so it cannot be changed here, and custom steps cannot be worked
+   * on before it is complete.
+   *
+   * @throws {404} Exit request, workflow step or task not found
+   * @throws {400} Exit is closed, or Exit initiation is not complete
+   * @throws {403} The step is a built-in step
+   */
+  async updateWorkflowStep(
+    organizationId: string,
+    user: ICurrentUser,
+    dto: UpdateExitWorkflowStepDto,
+  ) {
+    try {
+      const request = await this.findRequestOrFail(
+        organizationId,
+        dto.requestId,
+      );
+
+      if (
+        request.status === EmployeeRequestStatus.CANCELLED ||
+        request.status === EmployeeRequestStatus.REJECTED
+      ) {
+        AppResponse.error({
+          message: 'The workflow of a cancelled or rejected exit cannot be updated',
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+
+      const tracking = await this.exitTrackingRepository.findByRequestId(
+        organizationId,
+        dto.requestId,
+      );
+
+      if (tracking?.completedAt) {
+        AppResponse.error({
+          message: 'The workflow of a completed exit cannot be updated',
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+
+      const steps = this.toWorkflowStepData(tracking?.workflowSteps ?? []);
+      const stepIndex = steps.findIndex(
+        (step) => step.stepId === dto.workflowStepId,
+      );
+
+      if (stepIndex === -1) {
+        AppResponse.error({
+          message: 'Exit workflow step not found',
           status: HttpStatus.NOT_FOUND,
         });
+      }
 
-      if (employee!.organizationId !== organizationId) {
+      const currentStep = steps[stepIndex];
+
+      if (currentStep.isSystem) {
         AppResponse.error({
-          message: 'Employee does not belong to this organization',
+          message:
+            'Exit initiation is completed when the exit is started and cannot be changed',
           status: HttpStatus.FORBIDDEN,
         });
       }
 
-      const [settings, documents] = await Promise.all([
-        this.getOffboardingSettings(organizationId),
-        this.getOffboardingDocumentsSettings(organizationId),
-      ]);
+      const pendingSystemStep = steps.find(
+        (step) => step.isSystem && !step.isCompleted,
+      );
+      if (pendingSystemStep) {
+        AppResponse.error({
+          message: `Custom steps start once ${pendingSystemStep.stepName} is complete`,
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
 
-      const offboardingType = this.findOffboardingType(
-        settings.offboardingTypes,
-        dto.offboardingTypeId,
+      const now = new Date();
+      const existingRequirements = new Map(
+        currentStep.completionRequirements.map((requirement) => [
+          requirement.step,
+          requirement,
+        ]),
       );
-      const exitReason = this.findExitReason(
-        settings.exitReasons,
-        dto.exitReasonId,
-      );
-      const terminationType = this.deriveTerminationType(
-        offboardingType.label,
-        dto.terminationType,
-      );
-      const reasonForTermination =
-        this.normaliseOptionalString(dto.reasonForTermination) ??
-        exitReason.label;
 
-      const request = (await this.requestService.addRequest(
+      let completionRequirements = currentStep.completionRequirements;
+      if (dto.completionRequirements !== undefined) {
+        completionRequirements = dto.completionRequirements.map(
+          (requirement) => {
+            const existing = existingRequirements.get(requirement.step);
+            if (!existing) {
+              AppResponse.error({
+                message: `Task "${requirement.step}" is not part of this step`,
+                status: HttpStatus.NOT_FOUND,
+              });
+            }
+
+            return {
+              step: requirement.step,
+              isCompleted: requirement.isCompleted,
+              completedAt: requirement.isCompleted
+                ? existing!.isCompleted
+                  ? (existing!.completedAt ?? now)
+                  : now
+                : null,
+            };
+          },
+        );
+
+        // Tasks left out of the request keep their current state.
+        const sent = new Set(dto.completionRequirements.map((r) => r.step));
+        completionRequirements = [
+          ...completionRequirements,
+          ...currentStep.completionRequirements.filter(
+            (requirement) => !sent.has(requirement.step),
+          ),
+        ];
+        const order = currentStep.completionRequirements.map((r) => r.step);
+        completionRequirements.sort(
+          (a, b) => order.indexOf(a.step) - order.indexOf(b.step),
+        );
+      }
+
+      const allRequirementsCompleted =
+        completionRequirements.length > 0 &&
+        completionRequirements.every((requirement) => requirement.isCompleted);
+      const isCompleted =
+        dto.isCompleted !== undefined
+          ? dto.isCompleted
+          : allRequirementsCompleted;
+
+      // Marking a step complete completes all of its tasks.
+      if (isCompleted && dto.isCompleted === true) {
+        completionRequirements = completionRequirements.map((requirement) => ({
+          ...requirement,
+          isCompleted: true,
+          completedAt: requirement.completedAt ?? now,
+        }));
+      }
+
+      steps[stepIndex] = {
+        ...currentStep,
+        isCompleted,
+        startedAt: currentStep.startedAt ?? now,
+        completedAt: isCompleted ? (currentStep.completedAt ?? now) : null,
+        completedByUserId: isCompleted
+          ? (currentStep.completedByUserId ?? user.userId)
+          : null,
+        completionRequirements,
+      };
+
+      if (isCompleted && !currentStep.isCompleted) {
+        const nextStep = steps[stepIndex + 1];
+        if (nextStep && !nextStep.startedAt) {
+          nextStep.startedAt = now;
+        }
+      }
+
+      await this.exitTrackingRepository.upsertByRequestId(
         organizationId,
-        user,
-        {
-          requestType: RequestType.EMPLOYEE_TERMINATION,
-          employeeId: dto.employeeId,
-          workflowId: dto.workflowId,
-          effectiveDate: dto.lastWorkingDay,
-          endDate: dto.lastWorkingDay,
-          reason: reasonForTermination,
-          terminationDate: dto.lastWorkingDay,
-          terminationType,
-          reasonForTermination,
-          exitInterviewDate: dto.exitInterviewDate,
-          attachmentUrls: dto.attachmentUrls ?? [],
-        } as AddEmployeeRequestDto,
-      )) as Record<string, any>;
+        dto.requestId,
+        { workflowSteps: steps },
+      );
 
-      const requestId = String(request.id);
-      const trackingData = this.buildTrackingSnapshot({
+      this.logger.log(
+        `Updated exit workflow step ${dto.workflowStepId} on exit ${dto.requestId} in org ${organizationId}`,
+      );
+
+      return this.retrieveRequest(organizationId, {
+        requestId: dto.requestId,
+      });
+    } catch (error: unknown) {
+      this.handleError(error, this.updateWorkflowStep.name);
+    }
+  }
+
+  /**
+   * @Responsibility: Start an exit, whether an admin or the employee started
+   * it. Creates the exit request, copies the org's off-boarding workflow onto
+   * it with Exit initiation already complete, and records who started it.
+   *
+   * @throws {404} Employee, exit type or exit reason not found
+   * @throws {403} Employee is not in this organization
+   * @throws {409} The employee already has an exit in progress
+   */
+  private async startExit(
+    organizationId: string,
+    user: ICurrentUser,
+    employeeId: string,
+    form: ExitFormInput,
+    initiatedBy: ExitInitiatedBy,
+  ) {
+    const employee =
+      (await this.employeeRepository.findById(employeeId)) ??
+      AppResponse.error({
+        message: 'Employee not found',
+        status: HttpStatus.NOT_FOUND,
+      });
+
+    if (employee!.organizationId !== organizationId) {
+      AppResponse.error({
+        message: 'Employee does not belong to this organization',
+        status: HttpStatus.FORBIDDEN,
+      });
+    }
+
+    await this.assertNoExitInProgress(organizationId, employeeId);
+
+    const [settings, documents, workflow] = await Promise.all([
+      this.getOffboardingSettings(organizationId),
+      this.getOffboardingDocumentsSettings(organizationId),
+      this.settingsDomainOrganisationService.getEmployeeWorkflow(
+        organizationId,
+      ),
+    ]);
+
+    const offboardingType = this.findOffboardingType(
+      settings.offboardingTypes,
+      form.offboardingTypeId,
+    );
+    const exitReason = this.findExitReason(
+      settings.exitReasons,
+      form.exitReasonId,
+    );
+    const terminationType = this.deriveTerminationType(
+      offboardingType.label,
+      form.terminationType,
+    );
+    const reasonForTermination =
+      this.normaliseOptionalString(form.reasonForTermination) ??
+      exitReason.label;
+
+    const request = (await this.requestService.addRequest(
+      organizationId,
+      user,
+      {
+        requestType: RequestType.EMPLOYEE_TERMINATION,
+        employeeId,
+        workflowId: form.workflowId,
+        effectiveDate: form.lastWorkingDay,
+        endDate: form.lastWorkingDay,
+        reason: reasonForTermination,
+        terminationDate: form.lastWorkingDay,
+        terminationType,
+        reasonForTermination,
+        exitInterviewDate: form.exitInterviewDate,
+        attachmentUrls: form.attachmentUrls ?? [],
+      } as AddEmployeeRequestDto,
+    )) as Record<string, any>;
+
+    const requestId = String(request.id);
+    const initiatedAt = new Date();
+    const initiator =
+      initiatedBy === ExitInitiatedBy.EMPLOYEE
+        ? {
+            id: employeeId,
+            name: this.getEmployeeName(employee!),
+          }
+        : {
+            id: user.adminUserId ?? user.userId,
+            name: request.createdBy?.name ?? user.email ?? null,
+          };
+
+    const trackingData = {
+      ...this.buildTrackingSnapshot({
         organizationId,
         requestId,
-        employeeId: dto.employeeId,
+        employeeId,
         settings,
         documents,
         exitType: offboardingType,
         exitReason,
-        checklistItemIds: dto.checklistItemIds,
-        complianceChecklistItemIds: dto.complianceChecklistItemIds,
-      });
+        checklistItemIds: form.checklistItemIds,
+        complianceChecklistItemIds: form.complianceChecklistItemIds,
+      }),
+      initiatedBy,
+      initiator,
+      initiatedAt,
+      workflowSteps: this.buildWorkflowSnapshot(
+        workflow.offboarding ?? [],
+        initiatedAt,
+        user.userId,
+      ),
+    };
 
-      const tracking = await this.exitTrackingRepository.create(trackingData);
+    const tracking = await this.exitTrackingRepository.create(trackingData);
 
-      this.logger.log(
-        `Initiated exit request ${requestId} for employee ${dto.employeeId} in org ${organizationId}`,
-      );
+    this.logger.log(
+      `Exit request ${requestId} for employee ${employeeId} started by ${initiatedBy} in org ${organizationId}`,
+    );
 
-      return this.toExitDetailView(request, tracking);
-    } catch (error: unknown) {
-      this.handleError(error, this.initiateRequest.name);
+    return this.toExitDetailView(request, tracking);
+  }
+
+  /**
+   * @Responsibility: Stop a second exit being started for an employee whose
+   * exit is still pending or approved but not yet completed.
+   *
+   * @throws {409} The employee already has an exit in progress
+   */
+  private async assertNoExitInProgress(
+    organizationId: string,
+    employeeId: string,
+  ) {
+    const openRequests =
+      (await this.requestRepository.findAll(
+        {
+          organizationId,
+          requestType: RequestType.EMPLOYEE_TERMINATION,
+          employeeId,
+          status: {
+            $in: [EmployeeRequestStatus.PENDING, EmployeeRequestStatus.APPROVED],
+          },
+        },
+        { createdAt: -1 },
+      )) ?? [];
+
+    if (openRequests.length === 0) {
+      return;
     }
+
+    const completedIds = new Set(
+      (
+        (await this.exitTrackingRepository.findByRequestIds(
+          organizationId,
+          openRequests.map((request) => String(request._id)),
+        )) ?? []
+      )
+        .filter((tracking) => tracking.completedAt)
+        .map((tracking) => tracking.requestId),
+    );
+
+    if (openRequests.some((request) => !completedIds.has(String(request._id)))) {
+      AppResponse.error({
+        message: 'This employee already has an exit in progress',
+        status: HttpStatus.CONFLICT,
+      });
+    }
+  }
+
+  /**
+   * @Responsibility: Copy the org's off-boarding workflow onto a new exit, the
+   * same way onboarding is copied onto a new hire. Built-in steps (Exit
+   * initiation) are complete as soon as the exit form is submitted; the first
+   * custom step starts at that moment.
+   */
+  private buildWorkflowSnapshot(
+    workflowSteps: {
+      id: string;
+      stepName: string;
+      responsibleParty: string | null;
+      taskType: string | null;
+      dueDate: string | null;
+      instructions: string | null;
+      attachmentUrls: string[];
+      completionRequirements: { step: string }[];
+      isSystem: boolean;
+    }[],
+    initiatedAt: Date,
+    initiatedByUserId: string,
+  ): ExitWorkflowStepData[] {
+    const steps: ExitWorkflowStepData[] = workflowSteps.map((step) => {
+      const done = step.isSystem ?? false;
+      return {
+        stepId: step.id,
+        stepName: step.stepName,
+        responsibleParty: step.responsibleParty ?? null,
+        taskType: step.taskType ?? null,
+        dueDate: step.dueDate ?? null,
+        instructions: step.instructions ?? null,
+        attachmentUrls: [...(step.attachmentUrls ?? [])],
+        isSystem: done,
+        isCompleted: done,
+        startedAt: done ? initiatedAt : null,
+        completedAt: done ? initiatedAt : null,
+        completedByUserId: done ? initiatedByUserId : null,
+        completionRequirements: (step.completionRequirements ?? []).map(
+          (requirement) => ({
+            step: requirement.step,
+            isCompleted: done,
+            completedAt: done ? initiatedAt : null,
+          }),
+        ),
+      };
+    });
+
+    const firstOpenStep = steps.find((step) => !step.isCompleted);
+    if (firstOpenStep) {
+      firstOpenStep.startedAt = initiatedAt;
+    }
+
+    return steps;
   }
 
   async updateRequest(organizationId: string, dto: UpdateExitRequestDto) {
@@ -1138,6 +1538,11 @@ export class OffboardingService {
         steps.length === 0
           ? 0
           : Math.round((approvedSteps / steps.length) * 100),
+      initiatedBy: tracking?.initiatedBy ?? null,
+      initiatedAt: this.formatDateTime(tracking?.initiatedAt),
+      workflowProgress: tracking
+        ? this.workflowProgressPercent(tracking.workflowSteps ?? [])
+        : null,
       checklistProgress: tracking
         ? this.progressPercent(tracking.exitChecklist)
         : null,
@@ -1190,6 +1595,19 @@ export class OffboardingService {
         request.reason ??
         null,
       exitInterviewDate: this.detailString(details, 'exitInterviewDate'),
+      initiatedBy: tracking?.initiatedBy ?? null,
+      initiator: tracking?.initiator
+        ? {
+            id: tracking.initiator.id,
+            name: tracking.initiator.name ?? null,
+          }
+        : null,
+      initiatedAt: this.formatDateTime(tracking?.initiatedAt),
+      workflow: this.toExitWorkflowView(
+        tracking,
+        this.detailString(details, 'terminationDate') ??
+          this.formatDate(request.effectiveDate),
+      ),
       exitChecklist,
       complianceChecklist,
       employerDocuments,
@@ -1314,6 +1732,12 @@ export class OffboardingService {
 
   private toTrackingUpdateData(tracking: Record<string, any>) {
     return {
+      initiatedBy: tracking.initiatedBy ?? null,
+      initiator: tracking.initiator
+        ? { id: tracking.initiator.id, name: tracking.initiator.name ?? null }
+        : null,
+      initiatedAt: tracking.initiatedAt ?? null,
+      workflowSteps: this.toWorkflowStepData(tracking.workflowSteps ?? []),
       exitType: tracking.exitType ?? null,
       exitReason: tracking.exitReason ?? null,
       exitChecklist: this.toChecklistProgress(tracking.exitChecklist ?? []),
@@ -1327,6 +1751,146 @@ export class OffboardingService {
       completedByUserId: tracking.completedByUserId ?? null,
       completedByName: tracking.completedByName ?? null,
     };
+  }
+
+  private toWorkflowStepData(items: any[]): ExitWorkflowStepData[] {
+    return (items ?? []).map((item) => ({
+      stepId: item.stepId,
+      stepName: item.stepName,
+      responsibleParty: item.responsibleParty ?? null,
+      taskType: item.taskType ?? null,
+      dueDate: item.dueDate ?? null,
+      instructions: item.instructions ?? null,
+      attachmentUrls: [...(item.attachmentUrls ?? [])],
+      isSystem: item.isSystem ?? false,
+      isCompleted: item.isCompleted ?? false,
+      startedAt: item.startedAt ?? null,
+      completedAt: item.completedAt ?? null,
+      completedByUserId: item.completedByUserId ?? null,
+      completionRequirements: (item.completionRequirements ?? []).map(
+        (requirement: any) => ({
+          step: requirement.step,
+          isCompleted: requirement.isCompleted ?? false,
+          completedAt: requirement.completedAt ?? null,
+        }),
+      ),
+    }));
+  }
+
+  private workflowProgressPercent(items: any[]): number {
+    if (!items || items.length === 0) {
+      return 0;
+    }
+
+    const completed = items.filter((item) => item.isCompleted).length;
+    return Math.round((completed / items.length) * 100);
+  }
+
+  /**
+   * @Responsibility: Present an exit's copy of the off-boarding workflow,
+   * with each step's due date worked out from the last working day (or from
+   * when the exit was started, for `on_exit_initiation`). Like onboarding, a
+   * step is locked while an earlier step is still open.
+   */
+  private toExitWorkflowView(
+    tracking: ExitTrackingDocument | Record<string, any> | undefined,
+    lastWorkingDay: string | null,
+  ) {
+    const steps = this.toWorkflowStepData(tracking?.workflowSteps ?? []);
+    const initiatedAt: Date | null = tracking?.initiatedAt
+      ? new Date(tracking.initiatedAt)
+      : null;
+    const lastDay = this.parseDate(lastWorkingDay ?? undefined);
+    const today = this.startOfDay(new Date());
+    const firstOpenIndex = steps.findIndex((step) => !step.isCompleted);
+    const completedSteps = steps.filter((step) => step.isCompleted).length;
+
+    return {
+      progress: this.workflowProgressPercent(steps),
+      completedSteps,
+      totalSteps: steps.length,
+      currentStepId: firstOpenIndex === -1 ? null : steps[firstOpenIndex].stepId,
+      steps: steps.map((step, index) => {
+        const blockingStep = steps
+          .slice(0, index)
+          .reverse()
+          .find((previous) => !previous.isCompleted);
+        const isLocked = !step.isCompleted && Boolean(blockingStep);
+        const resolvedDueDate = this.resolveWorkflowDueDate(
+          step.dueDate,
+          initiatedAt,
+          lastDay,
+        );
+
+        return {
+          id: step.stepId,
+          stepName: step.stepName,
+          responsibleParty: step.responsibleParty,
+          taskType: step.taskType,
+          dueDate: step.dueDate,
+          resolvedDueDate: resolvedDueDate
+            ? this.formatDate(resolvedDueDate)
+            : null,
+          isOverdue: Boolean(
+            resolvedDueDate && !step.isCompleted && resolvedDueDate < today,
+          ),
+          instructions: step.instructions,
+          attachmentUrls: step.attachmentUrls,
+          completionRequirements: step.completionRequirements.map(
+            (requirement) => ({
+              step: requirement.step,
+              isCompleted: requirement.isCompleted,
+              completedAt: this.formatDateTime(requirement.completedAt),
+            }),
+          ),
+          isSystem: step.isSystem,
+          isCompleted: step.isCompleted,
+          isLocked,
+          lockReason: isLocked
+            ? `Locked until ${blockingStep!.stepName} is complete`
+            : null,
+          startedAt: this.formatDateTime(step.startedAt),
+          completedAt: this.formatDateTime(step.completedAt),
+        };
+      }),
+    };
+  }
+
+  /**
+   * @Responsibility: Turn an off-boarding due date into a calendar date. Due
+   * dates count from the last working day, except `on_exit_initiation`.
+   */
+  private resolveWorkflowDueDate(
+    dueDate: string | null,
+    initiatedAt: Date | null,
+    lastWorkingDay: Date | null,
+  ): Date | null {
+    if (!dueDate) {
+      return null;
+    }
+
+    if (dueDate === DueDate.ON_EXIT_INITIATION) {
+      return initiatedAt ? this.startOfDay(initiatedAt) : null;
+    }
+
+    const offset = OFFBOARDING_DUE_DATE_OFFSETS[dueDate as DueDate];
+    if (offset === undefined || !lastWorkingDay) {
+      return null;
+    }
+
+    return this.addDays(lastWorkingDay, offset);
+  }
+
+  private getEmployeeName(employee: {
+    firstName?: string | null;
+    lastName?: string | null;
+    email?: string | null;
+  }): string | null {
+    const name = [employee.firstName, employee.lastName]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+    return name || employee.email || null;
   }
 
   private toChecklistProgress(items: any[]) {

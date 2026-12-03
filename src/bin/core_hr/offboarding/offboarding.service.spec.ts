@@ -51,6 +51,55 @@ const workflowResponse = {
   ],
 };
 
+const offboardingWorkflow = {
+  onboarding: [],
+  leave: [],
+  offboarding: [
+    {
+      id: 'sys-exit',
+      stepName: 'Exit initiation',
+      responsibleParty: 'Admin or employee',
+      taskType: null,
+      dueDate: null,
+      instructions: null,
+      attachmentUrls: [],
+      completionRequirements: [
+        { step: 'Admin or employee initiates the exit', isCompleted: false },
+        { step: 'Last working day, exit type and reason are set', isCompleted: false },
+      ],
+      isSystem: true,
+      isCompleted: false,
+    },
+    {
+      id: 'return-laptop',
+      stepName: 'Return laptop',
+      responsibleParty: 'IT',
+      taskType: 'Return equipment',
+      dueDate: '3_days_before_last_day',
+      instructions: null,
+      attachmentUrls: [],
+      completionRequirements: [
+        { step: 'Laptop returned', isCompleted: false },
+        { step: 'Access revoked', isCompleted: false },
+      ],
+      isSystem: false,
+      isCompleted: false,
+    },
+    {
+      id: 'exit-interview',
+      stepName: 'Exit interview',
+      responsibleParty: 'HR',
+      taskType: null,
+      dueDate: 'on_exit_initiation',
+      instructions: null,
+      attachmentUrls: [],
+      completionRequirements: [],
+      isSystem: false,
+      isCompleted: false,
+    },
+  ],
+};
+
 const buildEmployee = (overrides: Record<string, any> = {}) => ({
   _id: EMPLOYEE_ID,
   organizationId: ORG_ID,
@@ -67,6 +116,7 @@ const buildEmployee = (overrides: Record<string, any> = {}) => ({
 
 const buildRequest = (overrides: Record<string, any> = {}) => ({
   _id: REQUEST_ID,
+  id: REQUEST_ID,
   organizationId: ORG_ID,
   requestType: RequestType.EMPLOYEE_TERMINATION,
   employeeId: EMPLOYEE_ID,
@@ -143,6 +193,7 @@ describe('OffboardingService', () => {
     getOffboardingSettings: jest.fn<AnyPromiseFn>(),
     getOffboardingDocumentsSettings: jest.fn<AnyPromiseFn>(),
     getRequestWorkflows: jest.fn<AnyPromiseFn>(),
+    getEmployeeWorkflow: jest.fn<AnyPromiseFn>(),
   });
 
   beforeEach(() => {
@@ -151,6 +202,8 @@ describe('OffboardingService', () => {
     exitTrackingRepository = mockRepository();
     employeeRepository = mockRepository();
     settingsService = mockSettingsService();
+    settingsService.getEmployeeWorkflow.mockResolvedValue(offboardingWorkflow);
+    requestRepository.findAll.mockResolvedValue([]);
     notificationService = { dispatch: jest.fn() };
     emailService = { emailDispatcher: jest.fn() };
 
@@ -327,6 +380,214 @@ describe('OffboardingService', () => {
       settingsService.getOffboardingDocumentsSettings.mockResolvedValue(documents);
 
       await expect(service.initiateRequest(ORG_ID, user, { ...dto, exitReasonId: 'unknown' })).rejects.toBeInstanceOf(AppException);
+    });
+  });
+
+  describe('exit workflow', () => {
+    const adminDto = {
+      employeeId: EMPLOYEE_ID,
+      offboardingTypeId: 'resignation',
+      exitReasonId: 'better_offer',
+      lastWorkingDay: '2026-11-30',
+    };
+
+    const arrangeStart = () => {
+      employeeRepository.findById.mockResolvedValue(
+        buildEmployee({ firstName: 'John', lastName: 'Doe' }),
+      );
+      settingsService.getOffboardingSettings.mockResolvedValue(settings);
+      settingsService.getOffboardingDocumentsSettings.mockResolvedValue(documents);
+      requestService.addRequest.mockResolvedValue(
+        buildRequest({ createdBy: { name: 'Ada Admin' } }),
+      );
+      exitTrackingRepository.create.mockImplementation(async (data: any) => data);
+    };
+
+    it('copies the off-boarding workflow onto the exit with Exit initiation complete', async () => {
+      arrangeStart();
+
+      const result = await service.initiateRequest(ORG_ID, user, adminDto);
+
+      const created = exitTrackingRepository.create.mock.calls[0][0] as any;
+      expect(created.initiatedBy).toBe('admin');
+      expect(created.initiator).toEqual({ id: 'usr123', name: 'Ada Admin' });
+      expect(created.initiatedAt).toBeInstanceOf(Date);
+
+      const [exitInitiation, returnLaptop, exitInterview] = created.workflowSteps;
+      expect(exitInitiation).toMatchObject({ stepId: 'sys-exit', isSystem: true, isCompleted: true });
+      expect(exitInitiation.completionRequirements.every((r: any) => r.isCompleted)).toBe(true);
+      expect(returnLaptop).toMatchObject({ stepId: 'return-laptop', isCompleted: false, taskType: 'Return equipment' });
+      expect(returnLaptop.startedAt).toEqual(created.initiatedAt);
+      expect(returnLaptop.completionRequirements.every((r: any) => !r.isCompleted)).toBe(true);
+      expect(exitInterview.startedAt).toBeNull();
+
+      expect(result.initiatedBy).toBe('admin');
+      expect(result.workflow.progress).toBe(33);
+      expect(result.workflow.currentStepId).toBe('return-laptop');
+      expect(result.workflow.steps[1]).toMatchObject({
+        id: 'return-laptop',
+        dueDate: '3_days_before_last_day',
+        resolvedDueDate: '2026-11-27',
+        isLocked: false,
+      });
+      expect(result.workflow.steps[2].isLocked).toBe(true);
+      const started: Date = created.initiatedAt;
+      const startedDay = `${started.getFullYear()}-${String(started.getMonth() + 1).padStart(2, '0')}-${String(started.getDate()).padStart(2, '0')}`;
+      expect(result.workflow.steps[2].dueDate).toBe('on_exit_initiation');
+      expect(result.workflow.steps[2].resolvedDueDate).toBe(startedDay);
+    });
+
+    it('lets an employee start their own exit by resigning', async () => {
+      arrangeStart();
+      const employeeUser = { userId: 'usr-emp', email: 'john.doe@example.com', employeeId: EMPLOYEE_ID };
+
+      const result = await service.resign(ORG_ID, employeeUser, {
+        offboardingTypeId: 'resignation',
+        exitReasonId: 'better_offer',
+        lastWorkingDay: '2026-11-30',
+      });
+
+      expect(requestService.addRequest).toHaveBeenCalledWith(
+        ORG_ID,
+        employeeUser,
+        expect.objectContaining({ employeeId: EMPLOYEE_ID, terminationDate: '2026-11-30' }),
+      );
+      const created = exitTrackingRepository.create.mock.calls[0][0] as any;
+      expect(created.initiatedBy).toBe('employee');
+      expect(created.initiator).toEqual({ id: EMPLOYEE_ID, name: 'John Doe' });
+      expect(created.workflowSteps[0].isCompleted).toBe(true);
+      expect(result.initiator).toEqual({ id: EMPLOYEE_ID, name: 'John Doe' });
+    });
+
+    it('rejects a resignation from a user with no employee record', async () => {
+      await expect(
+        service.resign(ORG_ID, user, {
+          offboardingTypeId: 'resignation',
+          exitReasonId: 'better_offer',
+          lastWorkingDay: '2026-11-30',
+        }),
+      ).rejects.toMatchObject({ status: 400 });
+      expect(requestService.addRequest).not.toHaveBeenCalled();
+    });
+
+    it('rejects a second exit while one is in progress', async () => {
+      arrangeStart();
+      requestRepository.findAll.mockResolvedValue([buildRequest()]);
+      exitTrackingRepository.findByRequestIds.mockResolvedValue([buildTracking()]);
+
+      await expect(service.initiateRequest(ORG_ID, user, adminDto)).rejects.toMatchObject({ status: 409 });
+      expect(requestService.addRequest).not.toHaveBeenCalled();
+    });
+
+    const trackingWithWorkflow = () =>
+      buildTracking({
+        initiatedBy: 'admin',
+        initiator: { id: 'usr123', name: 'Ada Admin' },
+        initiatedAt: new Date('2026-11-01T09:00:00Z'),
+        workflowSteps: [
+          {
+            stepId: 'sys-exit', stepName: 'Exit initiation', isSystem: true, isCompleted: true,
+            startedAt: new Date(), completedAt: new Date(),
+            completionRequirements: [{ step: 'Admin or employee initiates the exit', isCompleted: true, completedAt: new Date() }],
+          },
+          {
+            stepId: 'return-laptop', stepName: 'Return laptop', isSystem: false, isCompleted: false,
+            dueDate: '3_days_before_last_day', startedAt: new Date(), completedAt: null,
+            completionRequirements: [
+              { step: 'Laptop returned', isCompleted: false, completedAt: null },
+              { step: 'Access revoked', isCompleted: false, completedAt: null },
+            ],
+          },
+          {
+            stepId: 'exit-interview', stepName: 'Exit interview', isSystem: false, isCompleted: false,
+            startedAt: null, completedAt: null, completionRequirements: [],
+          },
+        ],
+      });
+
+    it('completes a custom step once all of its tasks are done and starts the next', async () => {
+      requestRepository.findById.mockResolvedValue(buildRequest());
+      exitTrackingRepository.findByRequestId.mockResolvedValue(trackingWithWorkflow());
+      requestService.getRequest.mockResolvedValue(buildRequest());
+
+      await service.updateWorkflowStep(ORG_ID, user, {
+        requestId: REQUEST_ID,
+        workflowStepId: 'return-laptop',
+        completionRequirements: [
+          { step: 'Laptop returned', isCompleted: true },
+          { step: 'Access revoked', isCompleted: true },
+        ],
+      });
+
+      const saved = exitTrackingRepository.upsertByRequestId.mock.calls[0][2] as any;
+      expect(saved.workflowSteps[1]).toMatchObject({ isCompleted: true, completedByUserId: 'usr123' });
+      expect(saved.workflowSteps[1].completedAt).toBeInstanceOf(Date);
+      expect(saved.workflowSteps[2].startedAt).toBeInstanceOf(Date);
+    });
+
+    it('keeps tasks that were not sent as they were', async () => {
+      requestRepository.findById.mockResolvedValue(buildRequest());
+      exitTrackingRepository.findByRequestId.mockResolvedValue(trackingWithWorkflow());
+      requestService.getRequest.mockResolvedValue(buildRequest());
+
+      await service.updateWorkflowStep(ORG_ID, user, {
+        requestId: REQUEST_ID,
+        workflowStepId: 'return-laptop',
+        completionRequirements: [{ step: 'Access revoked', isCompleted: true }],
+      });
+
+      const saved = exitTrackingRepository.upsertByRequestId.mock.calls[0][2] as any;
+      expect(saved.workflowSteps[1].isCompleted).toBe(false);
+      expect(saved.workflowSteps[1].completionRequirements.map((r: any) => [r.step, r.isCompleted])).toEqual([
+        ['Laptop returned', false],
+        ['Access revoked', true],
+      ]);
+    });
+
+    it('does not allow Exit initiation to be changed', async () => {
+      requestRepository.findById.mockResolvedValue(buildRequest());
+      exitTrackingRepository.findByRequestId.mockResolvedValue(trackingWithWorkflow());
+
+      await expect(
+        service.updateWorkflowStep(ORG_ID, user, { requestId: REQUEST_ID, workflowStepId: 'sys-exit', isCompleted: false }),
+      ).rejects.toMatchObject({ status: 403 });
+      expect(exitTrackingRepository.upsertByRequestId).not.toHaveBeenCalled();
+    });
+
+    it('does not start custom steps before Exit initiation is complete', async () => {
+      const tracking = trackingWithWorkflow();
+      tracking.workflowSteps[0].isCompleted = false;
+      requestRepository.findById.mockResolvedValue(buildRequest());
+      exitTrackingRepository.findByRequestId.mockResolvedValue(tracking);
+
+      await expect(
+        service.updateWorkflowStep(ORG_ID, user, { requestId: REQUEST_ID, workflowStepId: 'return-laptop', isCompleted: true }),
+      ).rejects.toMatchObject({ status: 400 });
+    });
+
+    it('returns 404 for an unknown workflow step or task', async () => {
+      requestRepository.findById.mockResolvedValue(buildRequest());
+      exitTrackingRepository.findByRequestId.mockResolvedValue(trackingWithWorkflow());
+
+      await expect(
+        service.updateWorkflowStep(ORG_ID, user, { requestId: REQUEST_ID, workflowStepId: 'nope', isCompleted: true }),
+      ).rejects.toMatchObject({ status: 404 });
+      await expect(
+        service.updateWorkflowStep(ORG_ID, user, {
+          requestId: REQUEST_ID,
+          workflowStepId: 'return-laptop',
+          completionRequirements: [{ step: 'Not a task', isCompleted: true }],
+        }),
+      ).rejects.toMatchObject({ status: 404 });
+    });
+
+    it('rejects workflow updates on a completed exit', async () => {
+      requestRepository.findById.mockResolvedValue(buildRequest({ status: EmployeeRequestStatus.APPROVED }));
+      exitTrackingRepository.findByRequestId.mockResolvedValue({ ...trackingWithWorkflow(), completedAt: new Date() });
+
+      await expect(
+        service.updateWorkflowStep(ORG_ID, user, { requestId: REQUEST_ID, workflowStepId: 'return-laptop', isCompleted: true }),
+      ).rejects.toMatchObject({ status: 400 });
     });
   });
 

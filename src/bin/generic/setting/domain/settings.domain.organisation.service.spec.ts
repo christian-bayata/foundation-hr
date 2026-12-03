@@ -1734,7 +1734,15 @@ describe('SettingsDomainOrganisationService', () => {
         expect(String(step._id)).not.toBe(String(second.onboarding[index]._id));
       });
       expect(first.leave).toEqual([]);
-      expect(first.offboarding).toEqual([]);
+      expect(first.offboarding).toHaveLength(1);
+      expect(first.offboarding[0]).toMatchObject({
+        stepName: 'Exit initiation',
+        responsibleParty: 'Admin or employee',
+        isSystem: true,
+      });
+      expect(String(first.offboarding[0]._id)).not.toBe(
+        String(DEFAULT_EMPLOYEE_WORKFLOW_SETTINGS.offboarding[0]._id),
+      );
     });
 
     it('does not mutate the shared default constant', () => {
@@ -1841,6 +1849,221 @@ describe('SettingsDomainOrganisationService', () => {
       await expect(service.getEmployeeWorkflow(ORG_ID)).rejects.toThrow(
         AppException,
       );
+    });
+  });
+
+  describe('off-boarding workflow', () => {
+    const exitInitiation = (overrides: Record<string, any> = {}) =>
+      buildStoredStep({
+        stepName: 'Exit initiation',
+        responsibleParty: 'Admin or employee',
+        completionRequirements: [
+          { step: 'Admin or employee initiates the exit', isCompleted: false },
+          {
+            step: 'Last working day, exit type and reason are set',
+            isCompleted: false,
+          },
+        ],
+        isSystem: true,
+        ...overrides,
+      });
+
+    it('adds and saves Exit initiation for an org that does not have it', async () => {
+      const custom = buildStoredStep({ stepName: 'Return laptop' });
+      organizationRepository.findOrg.mockResolvedValue({
+        _id: ORG_ID,
+        employeeWorkflow: { onboarding: [], leave: [], offboarding: [custom] },
+      });
+      organizationRepository.updateById.mockResolvedValue({ _id: ORG_ID });
+
+      const result = await service.getEmployeeWorkflow(ORG_ID);
+
+      expect(result.offboarding.map((step) => step.stepName)).toEqual([
+        'Exit initiation',
+        'Return laptop',
+      ]);
+      expect(result.offboarding[0]).toEqual({
+        id: expect.any(String),
+        stepName: 'Exit initiation',
+        responsibleParty: 'Admin or employee',
+        taskType: null,
+        dueDate: null,
+        instructions: null,
+        attachmentUrls: [],
+        completionRequirements: [
+          { step: 'Admin or employee initiates the exit', isCompleted: false },
+          {
+            step: 'Last working day, exit type and reason are set',
+            isCompleted: false,
+          },
+        ],
+        isSystem: true,
+        isCompleted: false,
+      });
+      const saved =
+        organizationRepository.updateById.mock.calls[0][1].employeeWorkflow;
+      expect(String(saved.offboarding[0]._id)).toBe(result.offboarding[0].id);
+    });
+
+    it('does not save again when Exit initiation is already stored first', async () => {
+      organizationRepository.findOrg.mockResolvedValue({
+        _id: ORG_ID,
+        employeeWorkflow: {
+          onboarding: [],
+          leave: [],
+          offboarding: [exitInitiation(), buildStoredStep()],
+        },
+      });
+
+      await service.getEmployeeWorkflow(ORG_ID);
+
+      expect(organizationRepository.updateById).not.toHaveBeenCalled();
+    });
+
+    it('adds a custom off-boarding step after Exit initiation', async () => {
+      organizationRepository.findOrg.mockResolvedValue({
+        _id: ORG_ID,
+        employeeWorkflow: null,
+      });
+      organizationRepository.updateById.mockResolvedValue({ _id: ORG_ID });
+
+      await service.addWorkflowStep(ORG_ID, {
+        type: 'offboarding',
+        stepName: 'Return laptop',
+        responsibleParty: 'IT',
+        taskType: 'Return equipment',
+        dueDate: '3_days_before_last_day',
+        completionRequirements: [{ step: 'Laptop returned', isCompleted: false }],
+      } as any);
+
+      const saved =
+        organizationRepository.updateById.mock.calls[0][1].employeeWorkflow;
+      expect(saved.offboarding.map((step: any) => step.stepName)).toEqual([
+        'Exit initiation',
+        'Return laptop',
+      ]);
+      expect(saved.offboarding[1].taskType).toBe('Return equipment');
+    });
+
+    it('rejects an onboarding due date on an off-boarding step', async () => {
+      organizationRepository.findOrg.mockResolvedValue({
+        _id: ORG_ID,
+        employeeWorkflow: null,
+      });
+
+      await expect(
+        service.addWorkflowStep(ORG_ID, {
+          type: 'offboarding',
+          stepName: 'Return laptop',
+          dueDate: '1_day_after_joining',
+        } as any),
+      ).rejects.toMatchObject({ status: 400 });
+      expect(organizationRepository.updateById).not.toHaveBeenCalled();
+    });
+
+    it('rejects an off-boarding due date on an onboarding step', async () => {
+      organizationRepository.findOrg.mockResolvedValue({
+        _id: ORG_ID,
+        employeeWorkflow: null,
+      });
+
+      await expect(
+        service.addWorkflowStep(ORG_ID, {
+          type: 'onboarding',
+          stepName: 'Sign contract',
+          dueDate: 'on_last_day',
+        } as any),
+      ).rejects.toMatchObject({ status: 400 });
+    });
+
+    it('rejects an onboarding due date when updating an off-boarding step', async () => {
+      const custom = buildStoredStep({ stepName: 'Return laptop' });
+      organizationRepository.findOrg.mockResolvedValue({
+        _id: ORG_ID,
+        employeeWorkflow: {
+          onboarding: [],
+          leave: [],
+          offboarding: [exitInitiation(), custom],
+        },
+      });
+
+      await expect(
+        service.updateWorkflowStep(ORG_ID, String(custom._id), {
+          dueDate: '2_days_after_joining',
+        } as any),
+      ).rejects.toMatchObject({ status: 400 });
+    });
+
+    it('rejects editing or deleting Exit initiation', async () => {
+      const system = exitInitiation();
+      organizationRepository.findOrg.mockResolvedValue({
+        _id: ORG_ID,
+        employeeWorkflow: { onboarding: [], leave: [], offboarding: [system] },
+      });
+
+      await expect(
+        service.updateWorkflowStep(ORG_ID, String(system._id), {
+          stepName: 'Renamed',
+        } as any),
+      ).rejects.toMatchObject({ status: 403 });
+      await expect(
+        service.deleteWorkflowStep(ORG_ID, String(system._id)),
+      ).rejects.toMatchObject({ status: 403 });
+      expect(organizationRepository.updateById).not.toHaveBeenCalled();
+    });
+
+    it('reorders custom steps and keeps Exit initiation first', async () => {
+      const system = exitInitiation();
+      const first = buildStoredStep({ stepName: 'Return laptop' });
+      const second = buildStoredStep({ stepName: 'Exit interview' });
+      organizationRepository.findOrg.mockResolvedValue({
+        _id: ORG_ID,
+        employeeWorkflow: {
+          onboarding: [],
+          leave: [],
+          offboarding: [system, first, second],
+        },
+      });
+      organizationRepository.updateById.mockResolvedValue({ _id: ORG_ID });
+
+      const withoutSystem = await service.reorderWorkflowSteps(
+        ORG_ID,
+        'offboarding' as any,
+        [String(second._id), String(first._id)],
+      );
+      expect(withoutSystem.map((step) => step.stepName)).toEqual([
+        'Exit initiation',
+        'Exit interview',
+        'Return laptop',
+      ]);
+
+      const withSystem = await service.reorderWorkflowSteps(
+        ORG_ID,
+        'offboarding' as any,
+        [String(system._id), String(second._id), String(first._id)],
+      );
+      expect(withSystem[0].stepName).toBe('Exit initiation');
+    });
+
+    it('rejects a reorder that moves Exit initiation', async () => {
+      const system = exitInitiation();
+      const custom = buildStoredStep({ stepName: 'Return laptop' });
+      organizationRepository.findOrg.mockResolvedValue({
+        _id: ORG_ID,
+        employeeWorkflow: {
+          onboarding: [],
+          leave: [],
+          offboarding: [system, custom],
+        },
+      });
+
+      await expect(
+        service.reorderWorkflowSteps(ORG_ID, 'offboarding' as any, [
+          String(custom._id),
+          String(system._id),
+        ]),
+      ).rejects.toMatchObject({ status: 400 });
+      expect(organizationRepository.updateById).not.toHaveBeenCalled();
     });
   });
 

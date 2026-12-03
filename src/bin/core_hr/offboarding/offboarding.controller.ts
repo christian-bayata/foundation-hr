@@ -28,6 +28,7 @@ import {
   UpdateExitDocumentDto,
   UpdateExitRequestDto,
   UpdateExitRequestStepDto,
+  UpdateExitWorkflowStepDto,
 } from './dto/offboarding.dto';
 import { OffboardingService } from './offboarding.service';
 
@@ -127,6 +128,25 @@ export class OffboardingController {
     );
     return AppResponse.success(
       'Exit request step updated successfully',
+      200,
+      data,
+    );
+  }
+
+  @Patch('requests/workflow/step/update')
+  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
+  @HttpCode(HttpStatus.OK)
+  async updateWorkflowStep(
+    @CurrentUser() user: ICurrentUser,
+    @Body() dto: UpdateExitWorkflowStepDto,
+  ) {
+    const data = await this.offboardingService.updateWorkflowStep(
+      user.organizationId!,
+      user,
+      dto,
+    );
+    return AppResponse.success(
+      'Exit workflow step updated successfully',
       200,
       data,
     );

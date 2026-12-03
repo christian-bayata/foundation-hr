@@ -17,7 +17,6 @@ import {
 } from '../enum/employee.enum';
 import {
   DueDate,
-  TaskType,
 } from '../../../generic/setting/employee-profiles/enum/employee-profile.enum';
 
 export type EmployeeDocument = Employee & Document;
@@ -209,8 +208,8 @@ export class EmployeeOnboardingStep {
   @Prop({ type: String, trim: true, default: null })
   responsibleParty: string | null;
 
-  @Prop({ type: String, enum: Object.values(TaskType), default: null })
-  taskType: TaskType | null;
+  @Prop({ type: String, trim: true, default: null })
+  taskType: string | null;
 
   @Prop({ type: String, enum: Object.values(DueDate), default: null })
   dueDate: DueDate | null;
