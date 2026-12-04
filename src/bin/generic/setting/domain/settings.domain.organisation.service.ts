@@ -5314,18 +5314,42 @@ export class SettingsDomainOrganisationService {
         });
       }
 
-      // if (dto.name !== undefined) document!.name = dto.name.trim();
-      // if (dto.fileType !== undefined)
-      //   document!.fileType = dto.fileType?.trim() || null;
-      // if (dto.requiresSignature !== undefined)
-      //   document!.requiresSignature = dto.requiresSignature;
+      if (dto.name !== undefined) {
+        const name = dto.name.trim();
+        const duplicate = current.employerExitDocuments.some(
+          (entry) =>
+            entry.id !== id && entry.name.toLowerCase() === name.toLowerCase(),
+        );
+        if (duplicate) {
+          AppResponse.error({
+            message: 'An employer exit document with this name already exists',
+            status: HttpStatus.CONFLICT,
+          });
+        }
+        document!.name = name;
+      }
+      if (dto.url !== undefined) document!.url = dto.url?.trim() || null;
+      if (dto.fileType !== undefined)
+        document!.fileType = dto.fileType?.trim() || null;
+      if (dto.requiresSignature !== undefined)
+        document!.requiresSignature = dto.requiresSignature;
 
-      await this.organizationRepository.updateOrg(
-        { organizationId },
-        { offboardingDocuments: dto },
+      const updated = await this.organizationRepository.updateById(
+        organizationId,
+        { offboardingDocuments: current },
       );
 
-      return 'Updated employer exit document';
+      if (!updated) {
+        AppResponse.error({
+          message: 'Failed to update organization employer exit document',
+          status: HttpStatus.INTERNAL_SERVER_ERROR,
+        });
+      }
+
+      this.logger.log(
+        `Updated employer exit document ${id} for org ${organizationId}`,
+      );
+      return this.toOffboardingDocumentsSettingsView(current);
     } catch (error: any) {
       error.location = `SettingsDomainOrganisationService.${this.updateEmployerExitDocument.name}`;
       AppResponse.error(error);

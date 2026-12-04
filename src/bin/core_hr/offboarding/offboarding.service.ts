@@ -58,6 +58,16 @@ import {
 
 type MongoFilter = QueryFilter<EmployeeRequestDocument>;
 
+/** Where each kind of checklist is kept on the exit's tracking record. */
+const CHECKLIST_KEYS: Record<
+  ExitChecklistKind,
+  'exitChecklist' | 'complianceChecklist' | 'internalVerifications'
+> = {
+  [ExitChecklistKind.EXIT]: 'exitChecklist',
+  [ExitChecklistKind.COMPLIANCE]: 'complianceChecklist',
+  [ExitChecklistKind.INTERNAL_VERIFICATION]: 'internalVerifications',
+};
+
 /** Filters shared by the admin exit list and the employee's own list. */
 type ExitRequestFilters = ListExitRequestQueryDto & {
   offboardingTypeId?: string;
@@ -97,6 +107,7 @@ interface OffboardingSettingsView {
 interface OffboardingDocumentsSettingsView {
   employerExitDocuments: EmployerExitDocumentView[];
   complianceChecklist: ExitChecklistView[];
+  internalVerifications: ExitChecklistView[];
   dataRetentionPeriod: string | null;
   dataRetentionPeriodLabel: string | null;
 }
@@ -286,16 +297,11 @@ export class OffboardingService {
         dto.requestId,
       )) as Record<string, any>;
 
-      const tracking =
-        (await this.exitTrackingRepository.findByRequestId(
-          organizationId,
-          dto.requestId,
-        )) ??
-        (await this.buildDefaultTracking(
-          organizationId,
-          dto.requestId,
-          request.employee?.employeeId ?? request.employeeId,
-        ));
+      const tracking = await this.loadTracking(
+        organizationId,
+        dto.requestId,
+        request.employee?.employeeId ?? request.employeeId,
+      );
 
       return this.toExitDetailView(request, tracking);
     } catch (error: unknown) {
@@ -1190,10 +1196,7 @@ export class OffboardingService {
         });
       }
 
-      const key =
-        dto.kind === ExitChecklistKind.COMPLIANCE
-          ? 'complianceChecklist'
-          : 'exitChecklist';
+      const key = CHECKLIST_KEYS[dto.kind];
       const checklist = this.toChecklistProgress(tracking[key] ?? []);
       const index = checklist.findIndex((item) => item.id === dto.itemId);
       if (index === -1) {
@@ -1719,6 +1722,9 @@ export class OffboardingService {
       complianceProgress: tracking
         ? this.progressPercent(tracking.complianceChecklist)
         : null,
+      internalVerificationProgress: tracking
+        ? this.progressPercent(tracking.internalVerifications ?? [])
+        : null,
       documentsProgress: tracking
         ? this.progressPercent(tracking.employerDocuments)
         : null,
@@ -1744,6 +1750,9 @@ export class OffboardingService {
     );
     const complianceChecklist = this.toChecklistProgress(
       tracking?.complianceChecklist ?? [],
+    );
+    const internalVerifications = this.toChecklistProgress(
+      tracking?.internalVerifications ?? [],
     );
     const employerDocuments = this.toDocumentProgress(
       tracking?.employerDocuments ?? [],
@@ -1781,9 +1790,11 @@ export class OffboardingService {
       ),
       exitChecklist,
       complianceChecklist,
+      internalVerifications,
       employerDocuments,
       checklistProgress: this.progressPercent(exitChecklist),
       complianceProgress: this.progressPercent(complianceChecklist),
+      internalVerificationProgress: this.progressPercent(internalVerifications),
       documentsProgress: this.progressPercent(employerDocuments),
       completedAt: this.formatDateTime(tracking?.completedAt),
       completedByUserId: tracking?.completedByUserId ?? null,
@@ -1837,6 +1848,9 @@ export class OffboardingService {
       input.complianceChecklistItemIds,
       'Compliance checklist item',
     );
+    const internalVerifications = (
+      input.documents.internalVerifications ?? []
+    ).filter((item) => item.selected !== false);
 
     return {
       organizationId: input.organizationId,
@@ -1866,6 +1880,9 @@ export class OffboardingService {
         completedByUserId: null,
         completedByName: null,
       })),
+      internalVerifications: internalVerifications.map((item) =>
+        this.toNewChecklistProgress(item),
+      ),
       employerDocuments: input.documents.employerExitDocuments.map(
         (document) => ({
           id: document.id,
@@ -1889,17 +1906,78 @@ export class OffboardingService {
     organizationId: string,
     request: EmployeeRequestDocument,
   ) {
-    return (
-      (await this.exitTrackingRepository.findByRequestId(
-        organizationId,
-        String(request._id),
-      )) ??
-      (await this.buildDefaultTracking(
-        organizationId,
-        String(request._id),
-        request.employeeId,
-      ))
+    return this.loadTracking(
+      organizationId,
+      String(request._id),
+      request.employeeId,
     );
+  }
+
+  /**
+   * @Responsibility: An exit's tracking record, built from settings when it
+   * has none, and filled in from the current document settings:
+   * - an employer document with no file takes the file the admin uploaded in
+   *   settings, which may have been uploaded after the exit started;
+   * - an open exit that predates internal verifications gets them.
+   */
+  private async loadTracking(
+    organizationId: string,
+    requestId: string,
+    employeeId: string,
+  ): Promise<Record<string, any>> {
+    const stored = await this.exitTrackingRepository.findByRequestId(
+      organizationId,
+      requestId,
+    );
+    const tracking: Record<string, any> = stored
+      ? typeof (stored as any).toObject === 'function'
+        ? (stored as any).toObject()
+        : { ...stored }
+      : await this.buildDefaultTracking(organizationId, requestId, employeeId);
+
+    const documents = await this.getOffboardingDocumentsSettings(
+      organizationId,
+    );
+    const settingsDocuments = new Map(
+      (documents.employerExitDocuments ?? []).map((document) => [
+        document.id,
+        document,
+      ]),
+    );
+
+    tracking.employerDocuments = (tracking.employerDocuments ?? []).map(
+      (document: any) => {
+        const fromSettings = settingsDocuments.get(document.id);
+        return {
+          ...document,
+          url: document.url ?? fromSettings?.url ?? null,
+          fileType: document.fileType ?? fromSettings?.fileType ?? null,
+        };
+      },
+    );
+
+    if (
+      !tracking.completedAt &&
+      (tracking.internalVerifications ?? []).length === 0
+    ) {
+      tracking.internalVerifications = (documents.internalVerifications ?? [])
+        .filter((item) => item.selected !== false)
+        .map((item) => this.toNewChecklistProgress(item));
+    }
+
+    return tracking;
+  }
+
+  private toNewChecklistProgress(item: ExitChecklistView) {
+    return {
+      id: item.id,
+      label: item.label,
+      description: item.description ?? null,
+      completed: false,
+      completedAt: null,
+      completedByUserId: null,
+      completedByName: null,
+    };
   }
 
   private toTrackingUpdateData(tracking: Record<string, any>) {
@@ -1915,6 +1993,9 @@ export class OffboardingService {
       exitChecklist: this.toChecklistProgress(tracking.exitChecklist ?? []),
       complianceChecklist: this.toChecklistProgress(
         tracking.complianceChecklist ?? [],
+      ),
+      internalVerifications: this.toChecklistProgress(
+        tracking.internalVerifications ?? [],
       ),
       employerDocuments: this.toDocumentProgress(
         tracking.employerDocuments ?? [],
@@ -2137,6 +2218,7 @@ export class OffboardingService {
     const checklistItems = [
       ...(tracking.exitChecklist ?? []),
       ...(tracking.complianceChecklist ?? []),
+      ...(tracking.internalVerifications ?? []),
     ];
     const incompleteChecklist = checklistItems.some((item) => !item.completed);
     const incompleteDocuments = (tracking.employerDocuments ?? []).some(
@@ -2147,7 +2229,7 @@ export class OffboardingService {
     if (incompleteChecklist || incompleteDocuments) {
       AppResponse.error({
         message:
-          'Complete all exit checklist items and required documents before completing this exit',
+          'Complete all exit checklist items, compliance checks, internal verifications and required documents before completing this exit',
         status: HttpStatus.BAD_REQUEST,
       });
     }

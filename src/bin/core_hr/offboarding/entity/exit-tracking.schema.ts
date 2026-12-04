@@ -169,6 +169,9 @@ export class ExitTracking {
   @Prop({ type: [ExitChecklistProgress], default: [] })
   complianceChecklist: ExitChecklistProgress[];
 
+  @Prop({ type: [ExitChecklistProgress], default: [] })
+  internalVerifications: ExitChecklistProgress[];
+
   @Prop({ type: [ExitDocumentProgress], default: [] })
   employerDocuments: ExitDocumentProgress[];
 

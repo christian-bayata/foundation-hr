@@ -35,6 +35,10 @@ const documents = {
     { id: 'relieving_letter', name: 'Relieving letter', url: null, fileType: 'pdf', requiresSignature: true },
   ],
   complianceChecklist: [{ id: 'it_clearance', label: 'IT clearance', description: null, selected: true }],
+  internalVerifications: [
+    { id: 'payroll_cleared', label: 'Payroll cleared', description: null, selected: true },
+    { id: 'unused', label: 'Not used', description: null, selected: false },
+  ],
   dataRetentionPeriod: 90,
   dataRetentionPeriodLabel: '90 days',
 };
@@ -204,6 +208,7 @@ describe('OffboardingService', () => {
     employeeRepository = mockRepository();
     settingsService = mockSettingsService();
     settingsService.getEmployeeWorkflow.mockResolvedValue(offboardingWorkflow);
+    settingsService.getOffboardingDocumentsSettings.mockResolvedValue(documents);
     requestRepository.findAll.mockResolvedValue([]);
     notificationService = { dispatch: jest.fn() };
     emailService = { emailDispatcher: jest.fn() };
@@ -324,6 +329,100 @@ describe('OffboardingService', () => {
       requestService.getRequest.mockRejectedValue(new AppException('Exit request not found', 404));
 
       await expect(service.retrieveRequest(ORG_ID, { requestId: REQUEST_ID })).rejects.toBeInstanceOf(AppException);
+    });
+  });
+
+  describe('internal verifications and employer documents', () => {
+    it('copies the selected internal verifications onto a new exit', async () => {
+      employeeRepository.findById.mockResolvedValue(buildEmployee());
+      settingsService.getOffboardingSettings.mockResolvedValue(settings);
+      requestService.addRequest.mockResolvedValue(buildRequest({ createdBy: { name: 'Ada Admin' } }));
+      exitTrackingRepository.create.mockImplementation(async (data: any) => data);
+
+      const result = await service.initiateRequest(ORG_ID, user, {
+        employeeId: EMPLOYEE_ID,
+        offboardingTypeId: 'resignation',
+        exitReasonId: 'better_offer',
+        lastWorkingDay: '2026-11-30T09:00:00.000Z',
+      });
+
+      const created = exitTrackingRepository.create.mock.calls[0][0] as any;
+      expect(created.internalVerifications.map((item: any) => item.id)).toEqual(['payroll_cleared']);
+      expect(result!.internalVerifications).toEqual([
+        expect.objectContaining({ id: 'payroll_cleared', label: 'Payroll cleared', completed: false }),
+      ]);
+      expect(result!.internalVerificationProgress).toBe(0);
+    });
+
+    it('shows internal verifications on an open exit that predates them', async () => {
+      requestService.getRequest.mockResolvedValue(buildRequest());
+      exitTrackingRepository.findByRequestId.mockResolvedValue(buildTracking());
+
+      const result = await service.retrieveRequest(ORG_ID, { requestId: REQUEST_ID });
+
+      expect(result!.internalVerifications).toEqual([
+        expect.objectContaining({ id: 'payroll_cleared', completed: false }),
+      ]);
+    });
+
+    it('does not add internal verifications to a completed exit', async () => {
+      requestService.getRequest.mockResolvedValue(buildRequest({ status: EmployeeRequestStatus.APPROVED }));
+      exitTrackingRepository.findByRequestId.mockResolvedValue(buildTracking({ completedAt: new Date() }));
+
+      const result = await service.retrieveRequest(ORG_ID, { requestId: REQUEST_ID });
+
+      expect(result!.internalVerifications).toEqual([]);
+    });
+
+    it('fills an employer document URL from settings when the exit has none', async () => {
+      settingsService.getOffboardingDocumentsSettings.mockResolvedValue({
+        ...documents,
+        employerExitDocuments: [
+          { id: 'relieving_letter', name: 'Relieving letter', url: 'https://files.example.com/relieving.pdf', fileType: 'pdf', requiresSignature: true },
+        ],
+      });
+      requestService.getRequest.mockResolvedValue(buildRequest());
+      exitTrackingRepository.findByRequestId.mockResolvedValue(buildTracking());
+
+      const result = await service.retrieveRequest(ORG_ID, { requestId: REQUEST_ID });
+
+      expect(result!.employerDocuments[0].url).toBe('https://files.example.com/relieving.pdf');
+    });
+
+    it('lets an admin tick an internal verification', async () => {
+      requestRepository.findById.mockResolvedValue(buildRequest());
+      exitTrackingRepository.findByRequestId.mockResolvedValue(buildTracking());
+      exitTrackingRepository.upsertByRequestId.mockImplementation(
+        async (_org: string, _id: string, data: any) => buildTracking(data),
+      );
+      requestService.getRequest.mockResolvedValue(buildRequest());
+
+      const result = await service.updateChecklist(ORG_ID, user as any, {
+        requestId: REQUEST_ID,
+        kind: ExitChecklistKind.INTERNAL_VERIFICATION,
+        itemId: 'payroll_cleared',
+        completed: true,
+      });
+
+      const saved = exitTrackingRepository.upsertByRequestId.mock.calls[0][2] as any;
+      expect(saved.internalVerifications[0]).toMatchObject({ id: 'payroll_cleared', completed: true });
+      expect(result!.internalVerificationProgress).toBe(100);
+    });
+
+    it('will not complete an exit with an open internal verification', async () => {
+      requestRepository.findById.mockResolvedValue(buildRequest({ status: EmployeeRequestStatus.APPROVED }));
+      exitTrackingRepository.findByRequestId.mockResolvedValue(
+        buildTracking({
+          exitChecklist: [],
+          complianceChecklist: [],
+          employerDocuments: [],
+          internalVerifications: [{ id: 'payroll_cleared', label: 'Payroll cleared', completed: false }],
+        }),
+      );
+
+      await expect(
+        service.completeRequest(ORG_ID, user as any, { requestId: REQUEST_ID }),
+      ).rejects.toMatchObject({ status: 400 });
     });
   });
 
@@ -852,10 +951,13 @@ describe('OffboardingService', () => {
       const readyTracking = buildTracking({
         exitChecklist: [{ id: 'exit_interview', label: 'Exit interview', completed: true }],
         complianceChecklist: [{ id: 'it_clearance', label: 'IT clearance', completed: true }],
+        internalVerifications: [{ id: 'payroll_cleared', label: 'Payroll cleared', completed: true }],
         employerDocuments: [{ id: 'relieving_letter', name: 'Relieving letter', requiresSignature: true, completed: true, signed: true }],
       });
       requestRepository.findById.mockResolvedValue(request);
-      exitTrackingRepository.findByRequestId.mockResolvedValue(readyTracking);
+      exitTrackingRepository.findByRequestId
+        .mockResolvedValueOnce(readyTracking)
+        .mockResolvedValue({ ...readyTracking, completedAt: new Date() });
       exitTrackingRepository.upsertByRequestId.mockResolvedValue(buildTracking({ completedAt: new Date() }));
       employeeRepository.findById.mockResolvedValue(buildEmployee({ organizationId: ORG_ID }));
       employeeRepository.updateById.mockResolvedValue(buildEmployee({ organizationId: ORG_ID }));

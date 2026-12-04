@@ -142,6 +142,7 @@ describe('RequestService', () => {
     >;
   };
   let notificationService: { dispatch: jest.Mock<AnyPromiseFn> };
+  let userRepository: { findUser: jest.Mock<AnyPromiseFn> };
   let service: RequestService;
 
   beforeEach(() => {
@@ -166,6 +167,7 @@ describe('RequestService', () => {
       ),
     };
     notificationService = { dispatch: jest.fn() };
+    userRepository = { findUser: jest.fn() };
 
     service = new RequestService(
       requestRepository as any,
@@ -175,7 +177,77 @@ describe('RequestService', () => {
       settingsDomainOrganisationService as any,
       requestFormValidator as any,
       notificationService as any,
+      userRepository as any,
     );
+  });
+
+  describe('addRequest creator', () => {
+    const arrange = () => {
+      employeeRepository.findById.mockImplementation(async (id: string) =>
+        id === EMPLOYEE_ID
+          ? buildEmployee()
+          : buildEmployee({ _id: id, firstName: 'Mary', lastName: 'Manager' }),
+      );
+      jobTitleRepository.findByOrganization.mockResolvedValue([]);
+      settingsDomainOrganisationService.getRequestWorkflows.mockResolvedValue(
+        buildWorkflowResponse(),
+      );
+      requestRepository.create.mockImplementation(async (data: any) => ({
+        ...data,
+        _id: REQUEST_ID,
+      }));
+    };
+    const dto = {
+      requestType: RequestType.EMPLOYEE_TERMINATION,
+      employeeId: EMPLOYEE_ID,
+    } as any;
+
+    it('names an admin with no employee record from their user account, not the employee', async () => {
+      arrange();
+      userRepository.findUser.mockResolvedValue({ firstName: 'Ada', lastName: 'Admin' });
+      const adminId = '64f1b2c3d4e5f678901234cc';
+
+      await service.addRequest(ORG_ID, { userId: adminId, adminUserId: adminId, email: 'ada@example.com' }, dto);
+
+      const created = requestRepository.create.mock.calls[0][0] as any;
+      expect(created.createdBy).toEqual({
+        userId: adminId,
+        email: 'ada@example.com',
+        employeeId: null,
+        name: 'Ada Admin',
+      });
+      expect(userRepository.findUser).toHaveBeenCalledWith({ _id: adminId }, 'firstName lastName');
+    });
+
+    it('falls back to the admin email when the user account has no name', async () => {
+      arrange();
+      userRepository.findUser.mockResolvedValue(null);
+
+      await service.addRequest(ORG_ID, { userId: '64f1b2c3d4e5f678901234cc', email: 'ada@example.com' }, dto);
+
+      const created = requestRepository.create.mock.calls[0][0] as any;
+      expect(created.createdBy.name).toBe('ada@example.com');
+    });
+
+    it('names an admin who is also an employee from their employee record', async () => {
+      arrange();
+      const managerId = '64f1b2c3d4e5f678901234dd';
+
+      await service.addRequest(ORG_ID, { userId: 'usr9', email: 'mary@example.com', employeeId: managerId }, dto);
+
+      const created = requestRepository.create.mock.calls[0][0] as any;
+      expect(created.createdBy).toMatchObject({ employeeId: managerId, name: 'Mary Manager' });
+      expect(userRepository.findUser).not.toHaveBeenCalled();
+    });
+
+    it('names an employee making their own request after themselves', async () => {
+      arrange();
+
+      await service.addRequest(ORG_ID, { userId: 'usr1', email: 'john@example.com', employeeId: EMPLOYEE_ID }, dto);
+
+      const created = requestRepository.create.mock.calls[0][0] as any;
+      expect(created.createdBy).toMatchObject({ employeeId: EMPLOYEE_ID, name: 'John Doe' });
+    });
   });
 
   describe('addRequest', () => {

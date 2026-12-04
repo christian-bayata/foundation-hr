@@ -43,6 +43,8 @@ import {
   RequestViewLogRepository,
 } from './repository/request-flow.repository';
 import { RequestFormValidatorService } from './form/request-form-validator.service';
+import { UserRepository } from '../../generic/auth/repository/user.repository';
+import { User, UserSchema } from '../../generic/auth/entity/user.schema';
 import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
 import {
   UserRole,
@@ -62,6 +64,7 @@ import {
       { name: RequestSettings.name, schema: RequestSettingsSchema },
       { name: RequestCounter.name, schema: RequestCounterSchema },
       { name: UserRole.name, schema: UserRoleSchema },
+      { name: User.name, schema: UserSchema },
     ]),
     EmployeeModule,
     OrganizationModule,
@@ -86,6 +89,7 @@ import {
     RequestSettingsRepository,
     RequestCounterRepository,
     UserRoleRepository,
+    UserRepository,
     RequestFormValidatorService,
   ],
   exports: [RequestService, RequestFlowService, RequestRepository],

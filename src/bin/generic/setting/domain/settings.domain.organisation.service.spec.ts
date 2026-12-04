@@ -4528,9 +4528,56 @@ describe('SettingsDomainOrganisationService', () => {
           id: 'relieving_letter',
           name: 'Experience/Relieving Letter',
           fileType: 'PPT',
+          url: null,
           requiresSignature: true,
         },
       ]);
+    });
+
+    it('saves the uploaded file URL without touching other settings', async () => {
+      organizationRepository.findOrg.mockResolvedValue({
+        _id: ORG_ID,
+        offboardingDocuments: {
+          employerExitDocuments: [
+            { id: 'relieving_letter', name: 'Relieving Letter', fileType: 'PDF', url: null, requiresSignature: false },
+            { id: 'final_payslip', name: 'Final Payslip', fileType: null, url: 'https://files.example.com/payslip.pdf', requiresSignature: false },
+          ],
+          complianceChecklist: [{ id: 'it_clearance', label: 'IT clearance', description: null, selected: true }],
+          internalVerifications: [{ id: 'asset_return', label: 'Asset return', description: null, selected: true }],
+          dataRetentionPeriod: null,
+        },
+      });
+      organizationRepository.updateById.mockResolvedValue({ _id: ORG_ID });
+
+      await service.updateEmployerExitDocument(ORG_ID, 'relieving_letter', {
+        url: 'https://files.example.com/relieving.pdf',
+      });
+
+      const saved = (organizationRepository.updateById.mock.calls[0] as any[])[1].offboardingDocuments;
+      expect(organizationRepository.updateById).toHaveBeenCalledWith(ORG_ID, expect.anything());
+      expect(saved.employerExitDocuments[0].url).toBe('https://files.example.com/relieving.pdf');
+      expect(saved.employerExitDocuments[1].url).toBe('https://files.example.com/payslip.pdf');
+      expect(saved.complianceChecklist).toHaveLength(1);
+      expect(saved.internalVerifications).toHaveLength(1);
+    });
+
+    it('throws 409 when renaming to another document\'s name', async () => {
+      organizationRepository.findOrg.mockResolvedValue({
+        _id: ORG_ID,
+        offboardingDocuments: {
+          employerExitDocuments: [
+            { id: 'relieving_letter', name: 'Relieving Letter', fileType: null, url: null, requiresSignature: false },
+            { id: 'final_payslip', name: 'Final Payslip', fileType: null, url: null, requiresSignature: false },
+          ],
+          complianceChecklist: [],
+          dataRetentionPeriod: null,
+        },
+      });
+
+      await expect(
+        service.updateEmployerExitDocument(ORG_ID, 'relieving_letter', { name: 'final payslip' }),
+      ).rejects.toMatchObject({ status: 409 });
+      expect(organizationRepository.updateById).not.toHaveBeenCalled();
     });
 
     it('throws a 404 when the document is missing', async () => {

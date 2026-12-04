@@ -1,5 +1,5 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
-import { QueryFilter } from 'mongoose';
+import { QueryFilter, Types } from 'mongoose';
 import type { CurrentUser as ICurrentUser } from '../../../common';
 import {
   AddEmployeeRequestDto,
@@ -33,6 +33,7 @@ import { JobTitleRepository } from '../organization/repository/job-title.reposit
 import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
 import { SettingsDomainOrganisationService } from '../../generic/setting/domain/settings.domain.organisation.service';
 import { NotificationService } from '../../generic/notification/notification.service';
+import { UserRepository } from '../../generic/auth/repository/user.repository';
 import { AppResponse } from '../../../common/response/app-response';
 import {
   NotificationActionType,
@@ -84,6 +85,8 @@ export class RequestService {
     private readonly requestFormValidator: RequestFormValidatorService,
     @Inject(NotificationService)
     private readonly notificationService: NotificationService,
+    @Inject(UserRepository)
+    private readonly userRepository: UserRepository,
   ) {}
 
   /**
@@ -134,9 +137,13 @@ export class RequestService {
           organizationId,
           dto.requestType,
         ),
-        user.employeeId && user.employeeId !== employeeId
-          ? this.employeeRepository.findById(user.employeeId)
-          : Promise.resolve(employee),
+        // The creator is the signed-in user, not the employee the request is
+        // about: an admin with no employee record has no creator employee.
+        !user.employeeId
+          ? Promise.resolve(null)
+          : user.employeeId === employeeId
+            ? Promise.resolve(employee)
+            : this.employeeRepository.findById(user.employeeId),
         employee!.departmentCode
           ? this.organizationDepartmentRepository.findByCode(
               organizationId,
@@ -166,7 +173,7 @@ export class RequestService {
       const employeeName = this.getEmployeeName(employee!);
       const creatorName = creatorEmployee
         ? this.getEmployeeName(creatorEmployee)
-        : user.email;
+        : ((await this.getAdminUserName(user)) ?? user.email);
       const lineManager =
         manager && manager.organizationId === organizationId ? manager : null;
 
@@ -1054,6 +1061,27 @@ export class RequestService {
       cancelledAt: this.formatDateTime(request.cancelledAt),
       updatedAt: this.formatDateTime(request.updatedAt),
     };
+  }
+
+  /**
+   * @Responsibility: Full name of the signed-in admin user, for a request
+   * created by an admin who has no employee record.
+   */
+  private async getAdminUserName(user: ICurrentUser): Promise<string | null> {
+    const adminUserId = user.adminUserId ?? user.userId;
+    if (!adminUserId || !Types.ObjectId.isValid(adminUserId)) {
+      return null;
+    }
+
+    const adminUser = await this.userRepository.findUser(
+      { _id: adminUserId },
+      'firstName lastName',
+    );
+    const name = [adminUser?.firstName, adminUser?.lastName]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+    return name || null;
   }
 
   private getEmployeeName(employee: {

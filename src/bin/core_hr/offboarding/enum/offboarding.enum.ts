@@ -9,6 +9,7 @@ export enum ExitRequestStatus {
 export enum ExitChecklistKind {
   EXIT = 'exit',
   COMPLIANCE = 'compliance',
+  INTERNAL_VERIFICATION = 'internal_verification',
 }
 
 export const EXIT_REQUEST_STATUSES: ExitRequestStatus[] = Object.values(

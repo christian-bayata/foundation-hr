@@ -8,6 +8,7 @@ export class UpdateEmployerExitDocumentDto {
   @IsOptional()
   name?: string;
 
+  @IsString({ message: 'Document URL must be a string.' })
   @IsOptional()
   url?: string;
 

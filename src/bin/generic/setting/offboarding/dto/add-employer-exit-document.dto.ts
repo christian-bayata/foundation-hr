@@ -13,5 +13,7 @@ export class AddEmployerExitDocumentDto {
   @IsOptional()
   fileType?: string;
 
+  @IsString({ message: 'Document URL must be a string.' })
+  @IsOptional()
   url?: string;
 }
