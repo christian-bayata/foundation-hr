@@ -271,17 +271,31 @@ export class OffboardingService {
       );
 
       const requestIds = items.map((request) => String(request._id));
-      const trackings = await this.exitTrackingRepository.findByRequestIds(
-        organizationId,
-        requestIds,
-      );
+      const [trackings, documents] = await Promise.all([
+        this.exitTrackingRepository.findByRequestIds(
+          organizationId,
+          requestIds,
+        ),
+        this.getOffboardingDocumentsSettings(organizationId),
+      ]);
+      // Open exits that predate internal verifications show the ones from
+      // settings, as the exit details do.
+      const defaultInternalVerifications = (
+        documents?.internalVerifications ?? []
+      )
+        .filter((item) => item.selected !== false)
+        .map((item) => this.toNewChecklistProgress(item));
       const trackingMap = new Map(
         trackings.map((tracking) => [tracking.requestId, tracking]),
       );
 
       return {
         data: items.map((request) =>
-          this.toExitListItem(request, trackingMap.get(String(request._id))),
+          this.toExitListItem(
+            request,
+            trackingMap.get(String(request._id)),
+            defaultInternalVerifications,
+          ),
         ),
         count: total,
       };
@@ -1714,7 +1728,14 @@ export class OffboardingService {
   private toExitListItem(
     request: EmployeeRequestDocument,
     tracking?: ExitTrackingDocument,
+    defaultInternalVerifications: { completed: boolean }[] = [],
   ) {
+    const internalVerifications =
+      tracking &&
+      !tracking.completedAt &&
+      (tracking.internalVerifications ?? []).length === 0
+        ? defaultInternalVerifications
+        : (tracking?.internalVerifications ?? []);
     const details = (request.details ?? {}) as Record<string, unknown>;
     const steps = [...(request.steps ?? [])].sort((a, b) => a.order - b.order);
     const approvedSteps = steps.filter(
@@ -1775,10 +1796,45 @@ export class OffboardingService {
         ? this.progressPercent(tracking.employerDocuments)
         : null,
       canCancel: this.canCancelExit(request.status, tracking),
+      checklistSummary: this.toChecklistSummary(
+        tracking?.exitChecklist ?? [],
+        tracking?.complianceChecklist ?? [],
+        internalVerifications,
+      ),
+      documentsSummary: this.countCompleted(tracking?.employerDocuments ?? []),
       requestedAt: this.formatDateTime(request.createdAt),
       submittedAt: this.formatDateTime(request.submittedAt),
       completedAt: this.formatDateTime(tracking?.completedAt),
       updatedAt: this.formatDateTime(request.updatedAt),
+    };
+  }
+
+  /**
+   * @Responsibility: Completed and total counts for each checklist of an exit,
+   * and for the three combined. An item counts as completed when its
+   * completed flag is true.
+   */
+  private toChecklistSummary(
+    exitChecklist: { completed?: boolean }[],
+    complianceChecklist: { completed?: boolean }[],
+    internalVerifications: { completed?: boolean }[],
+  ) {
+    return {
+      ...this.countCompleted([
+        ...exitChecklist,
+        ...complianceChecklist,
+        ...internalVerifications,
+      ]),
+      exitChecklist: this.countCompleted(exitChecklist),
+      complianceChecklist: this.countCompleted(complianceChecklist),
+      internalVerifications: this.countCompleted(internalVerifications),
+    };
+  }
+
+  private countCompleted(items: { completed?: boolean }[]) {
+    return {
+      completed: items.filter((item) => item.completed === true).length,
+      total: items.length,
     };
   }
 

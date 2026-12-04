@@ -282,6 +282,60 @@ describe('OffboardingService', () => {
       expect(exitTrackingRepository.findByRequestIds).toHaveBeenCalledWith(ORG_ID, [REQUEST_ID]);
     });
 
+    it('adds checklist and document summaries with completed and total counts', async () => {
+      const tracking = buildTracking({
+        exitChecklist: [{ id: 'exit_interview', label: 'Exit interview', completed: true }],
+        complianceChecklist: [{ id: 'it_clearance', label: 'IT clearance', completed: false }],
+        internalVerifications: [{ id: 'payroll_cleared', label: 'Payroll cleared', completed: false }],
+        employerDocuments: [
+          { id: 'a', name: 'A', completed: true },
+          { id: 'b', name: 'B', completed: true },
+          { id: 'c', name: 'C', completed: false },
+        ],
+      });
+      requestRepository.paginatedQuery.mockResolvedValue({ items: [buildRequest()], total: 1 });
+      exitTrackingRepository.findByRequestIds.mockResolvedValue([tracking]);
+
+      const result = await service.listRequests(ORG_ID, { batch: 1, limit: 10 });
+
+      expect(result!.data[0].checklistSummary).toEqual({
+        completed: 1,
+        total: 3,
+        exitChecklist: { completed: 1, total: 1 },
+        complianceChecklist: { completed: 0, total: 1 },
+        internalVerifications: { completed: 0, total: 1 },
+      });
+      expect(result!.data[0].documentsSummary).toEqual({ completed: 2, total: 3 });
+      expect(result!.data[0].checklistProgress).toBe(100);
+      expect(result!.data[0].documentsProgress).toBe(67);
+    });
+
+    it('returns zero counts, not null, for an exit with no tracking', async () => {
+      settingsService.getOffboardingDocumentsSettings.mockResolvedValue({ ...documents, internalVerifications: [] });
+      requestRepository.paginatedQuery.mockResolvedValue({ items: [buildRequest()], total: 1 });
+      exitTrackingRepository.findByRequestIds.mockResolvedValue([]);
+
+      const result = await service.listRequests(ORG_ID, { batch: 1, limit: 10 });
+
+      expect(result!.data[0].checklistSummary).toEqual({
+        completed: 0,
+        total: 0,
+        exitChecklist: { completed: 0, total: 0 },
+        complianceChecklist: { completed: 0, total: 0 },
+        internalVerifications: { completed: 0, total: 0 },
+      });
+      expect(result!.data[0].documentsSummary).toEqual({ completed: 0, total: 0 });
+    });
+
+    it('counts internal verifications from settings for an open exit that predates them', async () => {
+      requestRepository.paginatedQuery.mockResolvedValue({ items: [buildRequest()], total: 1 });
+      exitTrackingRepository.findByRequestIds.mockResolvedValue([buildTracking()]);
+
+      const result = await service.listRequests(ORG_ID, { batch: 1, limit: 10 });
+
+      expect(result!.data[0].checklistSummary.internalVerifications).toEqual({ completed: 0, total: 1 });
+    });
+
     it('filters completed exits by completed request ids', async () => {
       const request = buildRequest({ status: EmployeeRequestStatus.APPROVED });
       const completedTracking = buildTracking({ completedAt: new Date() });
