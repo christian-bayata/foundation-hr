@@ -58,6 +58,11 @@ import {
 
 type MongoFilter = QueryFilter<EmployeeRequestDocument>;
 
+/** Filters shared by the admin exit list and the employee's own list. */
+type ExitRequestFilters = ListExitRequestQueryDto & {
+  offboardingTypeId?: string;
+};
+
 interface OffboardingTypeView {
   id: string;
   label: string;
@@ -238,7 +243,10 @@ export class OffboardingService {
     }
   }
 
-  async listRequests(organizationId: string, query: ListExitRequestQueryDto) {
+  async listRequests(
+    organizationId: string,
+    query: ExitRequestFilters,
+  ) {
     try {
       const batch = query.batch ?? 1;
       const limit = query.limit ?? 10;
@@ -308,12 +316,25 @@ export class OffboardingService {
     try {
       const employeeId = this.requireEmployeeId(user);
 
+      const requestedFrom = this.parseDate(query.requestedFrom);
+      const requestedTo = this.parseDate(query.requestedTo);
+      if (requestedFrom && requestedTo && requestedFrom > requestedTo) {
+        AppResponse.error({
+          message: 'Requested from must be on or before requested to',
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+
       // Pick the allowed filters only: the query is not whitelisted, so an
       // employeeId sent by the caller must never reach the filter.
       return await this.listRequests(organizationId, {
         batch: query.batch,
         limit: query.limit,
         status: query.status,
+        search: query.search,
+        offboardingTypeId: query.offboardingTypeId,
+        requestedFrom: query.requestedFrom,
+        requestedTo: query.requestedTo,
         employeeId,
       });
     } catch (error: unknown) {
@@ -1512,7 +1533,7 @@ export class OffboardingService {
 
   private async buildRequestWhere(
     organizationId: string,
-    query: ListExitRequestQueryDto,
+    query: ExitRequestFilters,
   ): Promise<MongoFilter> {
     const conditions: Record<string, unknown>[] = [
       { organizationId },
@@ -1523,14 +1544,36 @@ export class OffboardingService {
       conditions.push({ employeeId: query.employeeId });
     }
 
+    if (query.offboardingTypeId?.trim()) {
+      // The off-boarding type is kept on the exit's tracking record.
+      const requestIds = await this.exitTrackingRepository.findRequestIds(
+        organizationId,
+        { 'exitType.id': query.offboardingTypeId.trim() },
+      );
+      conditions.push({ _id: { $in: requestIds } });
+    }
+
     if (query.search?.trim()) {
       const search = this.escapeRegex(query.search.trim());
+      const regex = { $regex: search, $options: 'i' };
+      // Exit type and reason labels are kept on the tracking record.
+      const trackingMatches = await this.exitTrackingRepository.findRequestIds(
+        organizationId,
+        {
+          $or: [{ 'exitType.label': regex }, { 'exitReason.label': regex }],
+        },
+      );
       conditions.push({
         $or: [
-          { 'employee.employeeName': { $regex: search, $options: 'i' } },
-          { 'employee.email': { $regex: search, $options: 'i' } },
-          { 'employee.employeeUniqueId': { $regex: search, $options: 'i' } },
-          { workflowName: { $regex: search, $options: 'i' } },
+          { 'employee.employeeName': regex },
+          { 'employee.email': regex },
+          { 'employee.employeeUniqueId': regex },
+          { workflowName: regex },
+          { reason: regex },
+          { 'details.reasonForTermination': regex },
+          ...(trackingMatches.length > 0
+            ? [{ _id: { $in: trackingMatches } }]
+            : []),
         ],
       });
     }

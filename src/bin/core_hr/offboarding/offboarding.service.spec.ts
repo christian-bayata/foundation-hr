@@ -173,6 +173,7 @@ describe('OffboardingService', () => {
     findByRequestId: jest.fn<AnyPromiseFn>(),
     findByRequestIds: jest.fn<AnyPromiseFn>(),
     findCompletedRequestIds: jest.fn<AnyPromiseFn>(),
+    findRequestIds: jest.fn<AnyPromiseFn>(),
     upsertByRequestId: jest.fn<AnyPromiseFn>(),
     paginatedQuery: jest.fn<AnyPromiseFn>(),
     findAll: jest.fn<AnyPromiseFn>(),
@@ -341,6 +342,47 @@ describe('OffboardingService', () => {
       expect((where as any).$and).not.toContainEqual({ employeeId: 'someone-else' });
       expect(batch).toBe(2);
       expect(limit).toBe(5);
+    });
+
+    it('applies search, off-boarding type, status and requested-date filters', async () => {
+      requestRepository.paginatedQuery.mockResolvedValue({ items: [], total: 0 });
+      exitTrackingRepository.findByRequestIds.mockResolvedValue([]);
+      exitTrackingRepository.findRequestIds
+        .mockResolvedValueOnce(['type-match'])
+        .mockResolvedValueOnce(['label-match']);
+
+      await service.listYourRequests(ORG_ID, employeeUser, {
+        search: 'offer',
+        offboardingTypeId: 'resignation',
+        status: ExitRequestStatus.PENDING,
+        requestedFrom: '2026-12-01T00:00:00.000+01:00',
+        requestedTo: '2026-12-31T23:59:59.999+01:00',
+      });
+
+      expect(exitTrackingRepository.findRequestIds).toHaveBeenNthCalledWith(1, ORG_ID, { 'exitType.id': 'resignation' });
+      const conditions = (requestRepository.paginatedQuery.mock.calls[0][0] as any).$and;
+      expect(conditions).toContainEqual({ employeeId: EMPLOYEE_ID });
+      expect(conditions).toContainEqual({ _id: { $in: ['type-match'] } });
+      expect(conditions).toContainEqual({ status: EmployeeRequestStatus.PENDING });
+      expect(conditions).toContainEqual({
+        createdAt: {
+          $gte: new Date('2026-11-30T23:00:00.000Z'),
+          $lte: new Date('2026-12-31T22:59:59.999Z'),
+        },
+      });
+      const search = conditions.find((c: any) => c.$or);
+      expect(search.$or).toContainEqual({ 'details.reasonForTermination': { $regex: 'offer', $options: 'i' } });
+      expect(search.$or).toContainEqual({ _id: { $in: ['label-match'] } });
+    });
+
+    it('throws 400 when requestedFrom is after requestedTo', async () => {
+      await expect(
+        service.listYourRequests(ORG_ID, employeeUser, {
+          requestedFrom: '2026-12-31T00:00:00.000Z',
+          requestedTo: '2026-12-01T00:00:00.000Z',
+        }),
+      ).rejects.toMatchObject({ status: 400 });
+      expect(requestRepository.paginatedQuery).not.toHaveBeenCalled();
     });
 
     it('throws 400 when the user has no employee record', async () => {

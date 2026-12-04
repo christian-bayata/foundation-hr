@@ -17,6 +17,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { EmployeeRequestStepAction } from '../../request/enum/request.enum';
@@ -130,6 +131,52 @@ export class ListYourExitRequestQueryDto {
   @IsOptional()
   @IsEnum(ExitRequestStatus, { message: 'Status is not valid.' })
   status?: ExitRequestStatus;
+
+  @IsOptional()
+  @IsString({ message: 'Search must be a string.' })
+  @MaxLength(120, { message: 'Search must be at most 120 characters.' })
+  search?: string;
+
+  @IsOptional()
+  @IsString({ message: 'Off-boarding type id must be a string.' })
+  @MaxLength(120, {
+    message: 'Off-boarding type id must be at most 120 characters.',
+  })
+  offboardingTypeId?: string;
+
+  /** Start of the requested-date range; sent together with requestedTo. */
+  @ValidateIf((dto: ListYourExitRequestQueryDto) =>
+    Boolean(dto.requestedFrom || dto.requestedTo),
+  )
+  @IsNotEmpty({
+    message: 'Requested from is required when requested to is set.',
+  })
+  @IsISO8601(
+    { strict: true, strictSeparator: true },
+    { message: 'Requested from must be a valid ISO 8601 date-time.' },
+  )
+  @Matches(ISO_DATE_TIME, {
+    message:
+      'Requested from must be an ISO 8601 date-time with a timezone, e.g. 2026-12-01T00:00:00.000Z.',
+  })
+  requestedFrom?: string;
+
+  /** End of the requested-date range; sent together with requestedFrom. */
+  @ValidateIf((dto: ListYourExitRequestQueryDto) =>
+    Boolean(dto.requestedFrom || dto.requestedTo),
+  )
+  @IsNotEmpty({
+    message: 'Requested to is required when requested from is set.',
+  })
+  @IsISO8601(
+    { strict: true, strictSeparator: true },
+    { message: 'Requested to must be a valid ISO 8601 date-time.' },
+  )
+  @Matches(ISO_DATE_TIME, {
+    message:
+      'Requested to must be an ISO 8601 date-time with a timezone, e.g. 2026-12-31T23:59:59.999Z.',
+  })
+  requestedTo?: string;
 }
 
 export class RetrieveExitRequestDto {

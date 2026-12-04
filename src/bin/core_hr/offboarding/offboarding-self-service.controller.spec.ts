@@ -98,6 +98,41 @@ describe('OffboardingSelfServiceController (integration)', () => {
     expect(offboardingService.listYourRequests).not.toHaveBeenCalled();
   });
 
+  it('GET /offboarding/requests/your/retrieve/all passes search, type and requested-date filters', async () => {
+    offboardingService.listYourRequests.mockResolvedValue({ data: [], count: 0 });
+    const from = encodeURIComponent('2026-12-01T00:00:00.000+01:00');
+    const to = encodeURIComponent('2026-12-31T23:59:59.999+01:00');
+
+    const response = await request(app.getHttpServer()).get(
+      `/offboarding/requests/your/retrieve/all?search=offer&offboardingTypeId=resignation&requestedFrom=${from}&requestedTo=${to}`,
+    );
+
+    expect(response.status).toBe(200);
+    expect(offboardingService.listYourRequests).toHaveBeenCalledWith(
+      ORG_ID,
+      expect.anything(),
+      expect.objectContaining({
+        search: 'offer',
+        offboardingTypeId: 'resignation',
+        requestedFrom: '2026-12-01T00:00:00.000+01:00',
+        requestedTo: '2026-12-31T23:59:59.999+01:00',
+      }),
+    );
+  });
+
+  it.each([
+    ['only requestedFrom is sent', 'requestedFrom=2026-12-01T00:00:00.000Z'],
+    ['only requestedTo is sent', 'requestedTo=2026-12-31T23:59:59.999Z'],
+    ['dates have no time and timezone', 'requestedFrom=2026-12-01&requestedTo=2026-12-31'],
+  ])('GET /offboarding/requests/your/retrieve/all returns 400 when %s', async (_label, qs) => {
+    const response = await request(app.getHttpServer()).get(
+      `/offboarding/requests/your/retrieve/all?${qs}`,
+    );
+
+    expect(response.status).toBe(400);
+    expect(offboardingService.listYourRequests).not.toHaveBeenCalled();
+  });
+
   it('GET /offboarding/requests/your/retrieve/single returns one exit', async () => {
     const data = { id: 'req1' };
     offboardingService.retrieveYourRequest.mockResolvedValue(data);

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, QueryFilter } from 'mongoose';
 import {
   ExitTracking,
   ExitTrackingDocument,
@@ -37,6 +37,19 @@ export class ExitTrackingRepository {
     return this.exitTrackingModel
       .find({ organizationId, requestId: { $in: requestIds } })
       .exec();
+  }
+
+  async findRequestIds(
+    organizationId: string,
+    filter: QueryFilter<ExitTrackingDocument>,
+  ): Promise<string[]> {
+    const records = await this.exitTrackingModel
+      .find({ ...filter, organizationId })
+      .select('requestId')
+      .lean()
+      .exec();
+
+    return records.map((record) => record.requestId);
   }
 
   async findCompletedRequestIds(

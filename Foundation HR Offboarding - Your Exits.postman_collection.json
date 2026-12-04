@@ -67,10 +67,34 @@
                   "value": "in_progress",
                   "disabled": true,
                   "description": "pending | in_progress | completed | cancelled | rejected"
+                },
+                {
+                  "key": "search",
+                  "value": "offer",
+                  "disabled": true,
+                  "description": "Matches exit type, exit reason, reason given or workflow name"
+                },
+                {
+                  "key": "offboardingTypeId",
+                  "value": "resignation",
+                  "disabled": true,
+                  "description": "Off-boarding type id from offboarding/settings/retrieve"
+                },
+                {
+                  "key": "requestedFrom",
+                  "value": "2026-12-01T00:00:00.000Z",
+                  "disabled": true,
+                  "description": "ISO 8601 date-time with timezone. Send with requestedTo"
+                },
+                {
+                  "key": "requestedTo",
+                  "value": "2026-12-31T23:59:59.999Z",
+                  "disabled": true,
+                  "description": "ISO 8601 date-time with timezone. Send with requestedFrom"
                 }
               ]
             },
-            "description": "Lists the signed-in employee's own exits (resignations and exits an admin started for them), newest first. Returns { data, count }. 400 if the account has no employee record."
+            "description": "Lists the signed-in employee's own exits (resignations and exits an admin started for them), newest first. Returns { data, count }. 400 if the account has no employee record. Filters: search, offboardingTypeId, status, and requestedFrom + requestedTo together (ISO date-times with timezone)."
           }
         },
         {
