@@ -1495,14 +1495,13 @@ export class EmployeeService {
       const limit = query?.limit ?? 10;
 
       const filters: ListEmployeeFilters = {
-        // q: query.q,
-        // employeeType: query.employeeType,
-        // department: query.department,
-        // jobTitle: query.jobTitle,
-        // jobType: query.jobType,
-        // status: query.status,
-        // location: query.location,
-        // supervisorId: query.supervisorId,
+        search: query.search?.trim() || undefined,
+        departmentCode: query.departmentCode?.trim() || undefined,
+        jobTitleCode: query.jobTitleCode?.trim() || undefined,
+        jobType: query.jobType,
+        status: query.status,
+        location: query.location?.trim() || undefined,
+        supervisorId: query.supervisorId?.trim() || undefined,
         organizationId: query.organizationId,
       };
 

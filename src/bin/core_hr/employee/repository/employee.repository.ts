@@ -2,11 +2,16 @@ import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, QueryFilter } from 'mongoose';
 import { Employee, EmployeeDocument } from '../entity/employee.schema';
-import { Department } from '../enum/employee.enum';
 import { ListEmployeeFilters } from '../interface/employee.interface';
 import { PropDataInput } from '../../../../common/util/util.interface';
 
-const SEARCHABLE_FIELDS = ['firstName', 'lastName', 'email', 'employeeId'];
+const SEARCHABLE_FIELDS = [
+  'firstName',
+  'lastName',
+  'email',
+  'employeeId',
+  'employeeUniqueId',
+];
 
 @Injectable()
 export class EmployeeRepository {
@@ -298,25 +303,51 @@ export class EmployeeRepository {
   private buildWhereClause(
     filters: ListEmployeeFilters,
   ): QueryFilter<EmployeeDocument> {
-    const where: QueryFilter<EmployeeDocument> = {};
+    const conditions: QueryFilter<EmployeeDocument>[] = [];
+    const escape = (value: string) =>
+      value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-    if (filters.q) {
-      const regex = new RegExp(
-        filters.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
-        'i',
-      );
-      where.$or = SEARCHABLE_FIELDS.map((field) => ({ [field]: regex }));
+    if (filters.organizationId) {
+      conditions.push({ organizationId: filters.organizationId });
     }
 
-    if (filters.employeeType) where.employeeType = filters.employeeType;
-    if (filters.department) where.department = filters.department as Department;
-    if (filters.jobTitle) where.jobTitle = filters.jobTitle;
-    if (filters.jobType) where.jobType = filters.jobType;
-    if (filters.status) where.status = filters.status;
-    if (filters.location) where.location = filters.location;
-    if (filters.supervisorId) where.supervisor = filters.supervisorId;
-    if (filters.organizationId) where.organizationId = filters.organizationId;
+    if (filters.search) {
+      const regex = new RegExp(escape(filters.search), 'i');
+      const or: QueryFilter<EmployeeDocument>[] = SEARCHABLE_FIELDS.map(
+        (field) => ({ [field]: regex }),
+      );
 
+      // "Jane Smith" matches the first and last name together.
+      const [first, ...rest] = filters.search.split(/\s+/);
+      if (rest.length > 0) {
+        or.push({
+          firstName: new RegExp(escape(first), 'i'),
+          lastName: new RegExp(escape(rest.join(' ')), 'i'),
+        });
+      }
+
+      conditions.push({ $or: or });
+    }
+
+    if (filters.departmentCode) {
+      conditions.push({ departmentCode: filters.departmentCode });
+    }
+    if (filters.jobTitleCode) {
+      conditions.push({ jobTitleCode: filters.jobTitleCode });
+    }
+    if (filters.jobType) conditions.push({ jobType: filters.jobType });
+    if (filters.status) conditions.push({ status: filters.status });
+    if (filters.location) {
+      conditions.push({
+        location: new RegExp(`^${escape(filters.location)}$`, 'i'),
+      });
+    }
+    if (filters.supervisorId) {
+      conditions.push({ supervisorId: filters.supervisorId });
+    }
+
+    const where: QueryFilter<EmployeeDocument> =
+      conditions.length > 0 ? { $and: conditions } : {};
     return where;
   }
 }

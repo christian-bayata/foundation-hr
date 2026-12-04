@@ -49,7 +49,7 @@ import {
   inviteIdParamSchema,
   listEmployeeQuerySchema,
 } from './dto/employee.schemas';
-import type { ListEmployeeQuery } from './interface/employee.interface';
+import { ListEmployeesQueryDto } from './dto/list-employees.dto';
 import { SystemRole } from '../../generic/auth/enum/role.enum';
 
 @Controller('employees')
@@ -79,10 +79,12 @@ export class EmployeeController {
   // @UsePipes(new JoiValidationPipe(listEmployeeQuerySchema))
   async listEmployees(
     @Req() req: IRequest,
-    @Query() listEmployeeQuery: ListEmployeeQuery,
+    @Query() query: ListEmployeesQueryDto,
   ) {
-    listEmployeeQuery.organizationId = req.user?.organizationId;
-    const data = await this.employeeService.listEmployees(listEmployeeQuery);
+    const data = await this.employeeService.listEmployees({
+      ...query,
+      organizationId: req.user?.organizationId,
+    });
 
     return AppResponse.success('Employees retrieved successfully', 200, data);
   }

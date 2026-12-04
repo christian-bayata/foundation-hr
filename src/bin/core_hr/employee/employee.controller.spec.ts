@@ -450,6 +450,47 @@ describe('EmployeeController (integration)', () => {
       expect(res.body.data.data[1].supervisor).toBeNull();
       expect(res.body.data.count).toBe(2);
     });
+
+    it('passes every filter to the repository', async () => {
+      employeeRepository.paginatedQuery.mockResolvedValue({ items: [], total: 0 });
+
+      const res = await request(app.getHttpServer()).get(
+        '/employees/retrieve/all?batch=2&limit=5&search=jane&departmentCode=eng&jobTitleCode=swe' +
+          '&status=on_leave&jobType=full_time&supervisorId=64f1b2c3d4e5f678901234ac&location=Lagos',
+      );
+
+      expect(res.status).toBe(200);
+      expect(employeeRepository.paginatedQuery).toHaveBeenCalledWith(
+        {
+          search: 'jane',
+          departmentCode: 'eng',
+          jobTitleCode: 'swe',
+          jobType: 'full_time',
+          status: 'on_leave',
+          location: 'Lagos',
+          supervisorId: '64f1b2c3d4e5f678901234ac',
+          organizationId: 'org123',
+        },
+        { createdAt: -1 },
+        2,
+        5,
+      );
+    });
+
+    it.each([
+      ['status=draft'],
+      ['status=retired'],
+      ['jobType=contract'],
+      ['supervisorId=not-an-id'],
+      ['limit=0'],
+    ])('rejects an invalid filter (%s)', async (filter) => {
+      const res = await request(app.getHttpServer()).get(
+        `/employees/retrieve/all?${filter}`,
+      );
+
+      expect(res.status).toBe(400);
+      expect(employeeRepository.paginatedQuery).not.toHaveBeenCalled();
+    });
   });
 
   describe('POST /employees/save-draft/:employeeId', () => {

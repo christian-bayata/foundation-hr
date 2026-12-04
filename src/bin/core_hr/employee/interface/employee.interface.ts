@@ -5,10 +5,9 @@ import {
 } from '../enum/employee.enum';
 
 export interface ListEmployeeQuery {
-  q?: string;
-  employeeType?: EmployeeType;
-  department?: string;
-  jobTitle?: string;
+  search?: string;
+  departmentCode?: string;
+  jobTitleCode?: string;
   jobType?: JobType;
   status?: EmployeeStatus;
   location?: string;
@@ -21,10 +20,9 @@ export interface ListEmployeeQuery {
 }
 
 export interface ListEmployeeFilters {
-  q?: string;
-  employeeType?: EmployeeType;
-  department?: string;
-  jobTitle?: string;
+  search?: string;
+  departmentCode?: string;
+  jobTitleCode?: string;
   jobType?: JobType;
   status?: EmployeeStatus;
   location?: string;
