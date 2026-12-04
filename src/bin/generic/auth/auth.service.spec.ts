@@ -227,6 +227,29 @@ describe('AuthService (unified principal flow)', () => {
   });
 
   describe('signIn', () => {
+    it('refuses a terminated employee with 403 once the password is right', async () => {
+      employeeRepository.findByEmailWithPassword.mockResolvedValue(
+        employee({ status: 'terminated' }),
+      );
+
+      await expect(
+        service.signIn({ email: EMAIL, password: 'secret123' }),
+      ).rejects.toMatchObject({ status: 403 });
+      expect(tokenService.generateTokenPair).not.toHaveBeenCalled();
+    });
+
+    it('signs a terminated employee who is also an admin in as admin only', async () => {
+      employeeRepository.findByEmailWithPassword.mockResolvedValue(
+        employee({ status: 'terminated' }),
+      );
+      userRepository.findUser.mockResolvedValue(adminUser());
+
+      const result: any = await service.signIn({ email: EMAIL, password: 'secret123' });
+
+      expect(result.employeeAuth).toBeUndefined();
+      expect(result.adminAuth).toMatchObject({ adminUserId: ADMIN_ID });
+    });
+
     it('returns only employeeAuth for an employee-only person', async () => {
       employeeRepository.findByEmailWithPassword.mockResolvedValue(employee());
 
@@ -389,6 +412,23 @@ describe('AuthService (unified principal flow)', () => {
 
   describe('refresh', () => {
     const dto = { refreshToken: 'old-refresh-token' };
+
+    it('refuses to refresh a terminated employee\'s session', async () => {
+      tokenService.verifyRefreshToken.mockResolvedValue({
+        sub: EMPLOYEE_ID,
+        email: EMAIL,
+        principalType: PrincipalType.EMPLOYEE,
+      });
+      employeeRepository.findByEmailWithPassword.mockResolvedValue(
+        employee({
+          status: 'terminated',
+          refreshTokens: [{ tokenHash: 'hashed-old-refresh-token' }],
+        }),
+      );
+
+      await expect(service.refresh(dto)).rejects.toMatchObject({ status: 403 });
+      expect(tokenService.generateTokenPair).not.toHaveBeenCalled();
+    });
 
     it('rotates the token hash across both records', async () => {
       tokenService.verifyRefreshToken.mockResolvedValue({

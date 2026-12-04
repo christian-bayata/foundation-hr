@@ -2352,8 +2352,10 @@ export class OffboardingService {
       });
     }
 
+    // Clearing the refresh tokens ends every session the employee has.
     await this.employeeRepository.updateById(employeeId, {
       status: EmployeeStatus.TERMINATED,
+      refreshTokens: [],
     });
   }
 

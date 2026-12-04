@@ -7,6 +7,10 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
+import { InjectConnection } from '@nestjs/mongoose';
+import { Connection, isValidObjectId } from 'mongoose';
+import { Employee } from '../../bin/core_hr/employee/entity/employee.schema';
+import { EmployeeStatus } from '../../bin/core_hr/employee/enum/employee.enum';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { PrincipalType } from '../../bin/generic/auth/enum/principal-type.enum';
 
@@ -26,6 +30,7 @@ export class JwtAuthGuard implements CanActivate {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
     private readonly reflector: Reflector,
+    @InjectConnection() private readonly connection: Connection,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -45,24 +50,56 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('Missing or invalid access token.');
     }
 
+    let payload: JwtPayload;
     try {
-      const payload = await this.jwtService.verifyAsync<JwtPayload>(token, {
+      payload = await this.jwtService.verifyAsync<JwtPayload>(token, {
         secret: this.configService.get<string>('JWT_ACCESS_SECRET'),
       });
-      request.user = {
-        userId: payload.sub,
-        email: payload.email,
-        userType: payload.userType,
-        principalType: payload.principalType,
-        employeeId: payload.employeeId,
-        adminUserId: payload.adminUserId,
-        organizationId: payload.organizationId,
-      };
     } catch {
       throw new UnauthorizedException('Invalid or expired access token.');
     }
 
+    request.user = {
+      userId: payload.sub,
+      email: payload.email,
+      userType: payload.userType,
+      principalType: payload.principalType,
+      employeeId: payload.employeeId,
+      adminUserId: payload.adminUserId,
+      organizationId: payload.organizationId,
+    };
+
+    // Access tokens outlive a termination, so check the employee each time.
+    if (
+      payload.employeeId &&
+      (await this.isTerminatedEmployee(payload.employeeId))
+    ) {
+      if (!payload.adminUserId) {
+        throw new UnauthorizedException(
+          'This account has been deactivated. Contact your HR administrator.',
+        );
+      }
+      // Someone who also has an admin account keeps admin access only.
+      request.user.employeeId = undefined;
+      request.user.principalType = PrincipalType.ADMIN;
+    }
+
     return true;
+  }
+
+  private async isTerminatedEmployee(employeeId: string): Promise<boolean> {
+    if (!isValidObjectId(employeeId)) {
+      return false;
+    }
+
+    const employee = await this.connection
+      .model(Employee.name)
+      .findById(employeeId)
+      .select('status')
+      .lean<{ status?: EmployeeStatus }>()
+      .exec();
+
+    return employee?.status === EmployeeStatus.TERMINATED;
   }
 
   private extractTokenFromHeader(request: {

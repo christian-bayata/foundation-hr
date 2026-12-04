@@ -1072,7 +1072,7 @@ describe('OffboardingService', () => {
 
       const result = await service.completeRequest(ORG_ID, user, { requestId: REQUEST_ID });
 
-      expect(employeeRepository.updateById).toHaveBeenCalledWith(EMPLOYEE_ID, { status: 'terminated' });
+      expect(employeeRepository.updateById).toHaveBeenCalledWith(EMPLOYEE_ID, { status: 'terminated', refreshTokens: [] });
       expect(result.status).toBe(ExitRequestStatus.COMPLETED);
     });
 

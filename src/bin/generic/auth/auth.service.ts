@@ -33,6 +33,7 @@ import { OrganizationDocument } from '../../core_hr/organization/entity/organiza
 import { SettingService } from '../setting/setting.service';
 import { EmployeeRepository } from '../../core_hr/employee/repository/employee.repository';
 import { PrincipalType } from './enum/principal-type.enum';
+import { EmployeeStatus } from '../../core_hr/employee/enum/employee.enum';
 import { SystemRole } from './enum/role.enum';
 import { Product } from './enum/product.enum';
 import { UserType } from './enum/user.enum';
@@ -224,7 +225,7 @@ export class AuthService {
     const { password } = signInDto;
 
     try {
-      const { employee, adminUser } = await this.resolvePrincipals(email);
+      let { employee, adminUser } = await this.resolvePrincipals(email);
 
       if (!employee && !adminUser) {
         AppResponse.error({
@@ -255,6 +256,13 @@ export class AuthService {
           status: HttpStatus.BAD_REQUEST,
         });
       }
+
+      // Checked after the password, so a deactivated account is only
+      // revealed to someone who knows its password.
+      ({ employee, adminUser } = this.withoutTerminatedEmployee({
+        employee,
+        adminUser,
+      }));
 
       const organizationId = await this.resolveOrganizationId(
         employee,
@@ -308,14 +316,17 @@ export class AuthService {
         });
       }
 
-      const { employee, adminUser } = await this.resolvePrincipals(email);
+      const principals = await this.resolvePrincipals(email);
 
-      if (!employee && !adminUser) {
+      if (!principals.employee && !principals.adminUser) {
         AppResponse.error({
           message: `User not found`,
           status: HttpStatus.NOT_FOUND,
         });
       }
+
+      const { employee, adminUser } =
+        this.withoutTerminatedEmployee(principals);
 
       const tokenHash = this.authUtility.hash(refreshToken);
       const tokenExists = this.hasRefreshToken(
@@ -715,6 +726,31 @@ export class AuthService {
    * `users` and `employees` share no id, so email is the only join key. Both
    * lookups run together and either may be absent.
    */
+  /**
+   * @Responsibility: Drop a terminated employee's identity from the principals.
+   * A person who also has an admin account keeps that; a person who only had
+   * the employee identity can no longer sign in.
+   *
+   * @throws {403} The only identity is a terminated employee
+   */
+  private withoutTerminatedEmployee(
+    principals: Required<AuthPrincipals>,
+  ): Required<AuthPrincipals> {
+    if (principals.employee?.status !== EmployeeStatus.TERMINATED) {
+      return principals;
+    }
+
+    if (!principals.adminUser) {
+      AppResponse.error({
+        message:
+          'This account has been deactivated. Contact your HR administrator.',
+        status: HttpStatus.FORBIDDEN,
+      });
+    }
+
+    return { employee: null, adminUser: principals.adminUser };
+  }
+
   private async resolvePrincipals(
     email: string,
   ): Promise<Required<AuthPrincipals>> {
