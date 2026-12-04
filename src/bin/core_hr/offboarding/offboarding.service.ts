@@ -63,10 +63,6 @@ type MongoFilter = QueryFilter<EmployeeRequestDocument>;
 /** Upcoming exits on the summary cover the next 30 days. */
 const SUMMARY_UPCOMING_DAYS = 30;
 const UNSPECIFIED_KEY = '__unspecified__';
-const MONTH_LABELS = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-];
 
 /** Where each kind of checklist is kept on the exit's tracking record. */
 const CHECKLIST_KEYS: Record<
@@ -1509,7 +1505,7 @@ export class OffboardingService {
       const exitReasonId = query.exitReasonId?.trim() || null;
       const departmentCode = query.departmentCode?.trim() || null;
 
-      const [requests, employees, departments] = await Promise.all([
+      const [requests, employees, departments, settings] = await Promise.all([
         this.requestRepository.findAll(
           {
             organizationId,
@@ -1528,6 +1524,7 @@ export class OffboardingService {
           organizationId,
           'code name',
         ),
+        this.getOffboardingSettings(organizationId),
       ]);
       const requestIds = requests.map((request) => String(request._id));
       const trackings = await this.exitTrackingRepository.findByRequestIds(
@@ -1555,11 +1552,17 @@ export class OffboardingService {
         },
         {} as Record<ExitRequestStatus, number>,
       );
-      const typeCounts = new Map<string, number>();
-      const reasonCounts = new Map<string, number>();
+
+      // Every configured exit type is listed, even with no exits.
+      const typeTotals = new Map<string, { label: string; count: number }>(
+        (settings?.offboardingTypes ?? []).map((type) => [
+          type.id,
+          { label: type.label, count: 0 },
+        ]),
+      );
+      const reasonTotals = new Map<string, { label: string; count: number }>();
       const departmentCounts = new Map<string, number>();
-      const periodTypes = new Map<string, { id: string | null; label: string }>();
-      const periodCounts = buckets.map(() => new Map<string, number>());
+      const chartCounts = buckets.map(() => new Map<string, number>());
       const upcoming: Record<string, any>[] = [];
       let total = 0;
       let exitsInPeriod = 0;
@@ -1613,19 +1616,34 @@ export class OffboardingService {
           continue;
         }
 
-        total += 1;
         counts[status] += 1;
-        this.increment(typeCounts, type?.label ?? 'Unspecified');
-        this.increment(reasonCounts, reason?.label ?? 'Unspecified');
 
-        // Cancelled and rejected requests never became exits, so the charts
-        // leave them out.
+        // Cancelled and rejected requests never became exits, so total and
+        // every breakdown leave them out; they only show in their own counts.
         if (
           status === ExitRequestStatus.CANCELLED ||
           status === ExitRequestStatus.REJECTED
         ) {
           continue;
         }
+
+        total += 1;
+
+        const typeKey = type?.id ?? UNSPECIFIED_KEY;
+        const typeEntry = typeTotals.get(typeKey) ?? {
+          label: type?.label ?? 'Unspecified',
+          count: 0,
+        };
+        typeEntry.count += 1;
+        typeTotals.set(typeKey, typeEntry);
+
+        const reasonKey = reason?.id ?? reason?.label ?? UNSPECIFIED_KEY;
+        const reasonEntry = reasonTotals.get(reasonKey) ?? {
+          label: reason?.label ?? 'Unspecified',
+          count: 0,
+        };
+        reasonEntry.count += 1;
+        reasonTotals.set(reasonKey, reasonEntry);
 
         this.increment(
           departmentCounts,
@@ -1636,14 +1654,7 @@ export class OffboardingService {
           (bucket) => createdAt >= bucket.start && createdAt <= bucket.end,
         );
         if (bucketIndex >= 0) {
-          const typeKey = type?.id ?? type?.label ?? UNSPECIFIED_KEY;
-          if (!periodTypes.has(typeKey)) {
-            periodTypes.set(typeKey, {
-              id: type?.id ?? null,
-              label: type?.label ?? 'Unspecified',
-            });
-          }
-          this.increment(periodCounts[bucketIndex], typeKey);
+          this.increment(chartCounts[bucketIndex], typeKey);
         }
       }
 
@@ -1657,28 +1668,37 @@ export class OffboardingService {
           (!departmentCode || employee.departmentCode === departmentCode),
       ).length;
 
-      const exitTypes = [...periodTypes.entries()].sort((a, b) =>
-        a[1].label.localeCompare(b[1].label),
-      );
-      const byPeriod = buckets.map((bucket, index) => {
-        const bucketCounts = periodCounts[index];
+      const toId = (key: string) => (key === UNSPECIFIED_KEY ? null : key);
+      const typeKeys = [...typeTotals.keys()];
+      const chart = buckets.map((bucket, index) => {
+        const bucketCounts = chartCounts[index];
         return {
-          key: bucket.key,
-          label: bucket.label,
-          startDate: bucket.start.toISOString(),
-          endDate: bucket.end.toISOString(),
+          date: bucket.start.toISOString(),
           total: [...bucketCounts.values()].reduce((sum, n) => sum + n, 0),
-          byExitType: exitTypes.map(([key, type]) => ({
-            ...type,
-            count: bucketCounts.get(key) ?? 0,
-          })),
+          exitTypes: Object.fromEntries(
+            typeKeys.map((key) => [key, bucketCounts.get(key) ?? 0]),
+          ),
         };
       });
 
-      const byDepartment = [...departmentCounts.entries()]
+      const exitTypeTotals = [...typeTotals.entries()].map(
+        ([key, entry]) => ({
+          exitTypeId: toId(key),
+          label: entry.label,
+          count: entry.count,
+        }),
+      );
+      const exitReasonTotals = [...reasonTotals.entries()]
+        .map(([key, entry]) => ({
+          exitReasonId: toId(key),
+          label: entry.label,
+          count: entry.count,
+        }))
+        .sort((a, b) => b.count - a.count);
+      const departmentExits = [...departmentCounts.entries()]
         .map(([code, count]) => ({
-          code: code === UNSPECIFIED_KEY ? null : code,
-          name:
+          departmentCode: toId(code),
+          department:
             code === UNSPECIFIED_KEY
               ? 'Unspecified'
               : (departmentNames.get(code) ?? code),
@@ -1706,10 +1726,10 @@ export class OffboardingService {
           ? Math.round((exitsInPeriod / headcount) * 1000) / 10
           : 0,
         upcomingExits: upcoming,
-        byExitType: this.toCountList(typeCounts),
-        byExitReason: this.toCountList(reasonCounts),
-        byPeriod,
-        byDepartment,
+        chart,
+        exitTypeTotals,
+        exitReasonTotals,
+        departmentExits,
       };
     } catch (error: unknown) {
       this.handleError(error, this.getSummary.name);
@@ -1732,9 +1752,9 @@ export class OffboardingService {
    * 30 days into weeks counted back from today, and 7 days by day.
    */
   private buildSummaryBuckets(duration: ExitSummaryDuration, today: Date) {
-    const endOfDay = (date: Date) => new Date(this.addDays(date, 1).getTime() - 1);
-    const buckets: { key: string; label: string; start: Date; end: Date }[] =
-      [];
+    const endOfDay = (date: Date) =>
+      new Date(this.addDays(date, 1).getTime() - 1);
+    const buckets: { start: Date; end: Date }[] = [];
 
     if (duration === ExitSummaryDuration.TWELVE_MONTHS) {
       for (let offset = 11; offset >= 0; offset -= 1) {
@@ -1742,12 +1762,7 @@ export class OffboardingService {
         const end = new Date(
           new Date(start.getFullYear(), start.getMonth() + 1, 1).getTime() - 1,
         );
-        buckets.push({
-          key: `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}`,
-          label: `${MONTH_LABELS[start.getMonth()]} ${start.getFullYear()}`,
-          start,
-          end,
-        });
+        buckets.push({ start, end });
       }
     } else {
       const days = duration === ExitSummaryDuration.SEVEN_DAYS ? 7 : 30;
@@ -1756,15 +1771,7 @@ export class OffboardingService {
       for (let offset = 0; offset < days; offset += step) {
         const start = this.addDays(first, offset);
         const last = this.addDays(start, Math.min(step, days - offset) - 1);
-        buckets.push({
-          key: this.toDateKey(start),
-          label:
-            step === 1
-              ? this.toShortDate(start)
-              : `${this.toShortDate(start)} - ${this.toShortDate(last)}`,
-          start,
-          end: endOfDay(last),
-        });
+        buckets.push({ start, end: endOfDay(last) });
       }
     }
 
@@ -1773,14 +1780,6 @@ export class OffboardingService {
       windowEnd: buckets[buckets.length - 1].end,
       buckets,
     };
-  }
-
-  private toDateKey(date: Date) {
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-  }
-
-  private toShortDate(date: Date) {
-    return `${MONTH_LABELS[date.getMonth()]} ${date.getDate()}`;
   }
 
   private increment(counts: Map<string, number>, key: string) {

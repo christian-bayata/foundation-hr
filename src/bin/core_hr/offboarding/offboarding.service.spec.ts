@@ -1135,31 +1135,77 @@ describe('OffboardingService', () => {
       ]);
     };
 
-    it('defaults to 12 months by month and adds attrition, period and department data', async () => {
+    it('defaults to 12 months by month and adds attrition, chart and totals', async () => {
       seed();
+      settingsService.getOffboardingSettings.mockResolvedValue({
+        offboardingTypes: [
+          { id: 'resignation', label: 'Resignation' },
+          { id: 'dismissal', label: 'Dismissal' },
+          { id: 'retirement', label: 'Retirement' },
+        ],
+        exitReasons: [],
+        exitChecklist: [],
+      });
 
       const result = await service.getSummary(ORG_ID, {});
 
       expect(result.duration).toBe('12_months');
       expect(result.period.groupBy).toBe('month');
-      expect(result.total).toBe(4);
+      // The cancelled request is counted on its own, but not in total.
+      expect(result.total).toBe(3);
       expect(result.pending).toBe(2);
       expect(result.completed).toBe(1);
       expect(result.cancelled).toBe(1);
       // 1 exit completed in the period / 4 non-draft employees.
       expect(result.attritionRate).toBe(25);
-      expect(result.byPeriod).toHaveLength(12);
-      expect(result.byPeriod.reduce((sum: number, p: any) => sum + p.total, 0)).toBe(3);
-      expect(result.byPeriod[0].byExitType).toEqual([
-        { id: 'dismissal', label: 'Dismissal', count: 0 },
-        { id: 'resignation', label: 'Resignation', count: 0 },
+
+      expect(result.chart).toHaveLength(12);
+      expect(result.chart[0]).toEqual({
+        date: expect.any(String),
+        total: 0,
+        exitTypes: { resignation: 0, dismissal: 0, retirement: 0 },
+      });
+      expect(result.chart.reduce((sum: number, p: any) => sum + p.total, 0)).toBe(result.total);
+
+      expect(result.exitTypeTotals).toEqual([
+        { exitTypeId: 'resignation', label: 'Resignation', count: 2 },
+        { exitTypeId: 'dismissal', label: 'Dismissal', count: 1 },
+        { exitTypeId: 'retirement', label: 'Retirement', count: 0 },
       ]);
-      expect(result.byDepartment).toEqual([
-        { code: 'eng', name: 'Engineering', count: 2 },
-        { code: 'ops', name: 'Operations', count: 1 },
+      expect(result.exitReasonTotals).toEqual([
+        { exitReasonId: 'better_offer', label: 'Better offer', count: 2 },
+        { exitReasonId: 'misconduct', label: 'Misconduct', count: 1 },
+      ]);
+      expect(result.departmentExits).toEqual([
+        { departmentCode: 'eng', department: 'Engineering', count: 2 },
+        { departmentCode: 'ops', department: 'Operations', count: 1 },
       ]);
       expect(result.upcomingExits).toHaveLength(1);
-      expect(result).not.toHaveProperty('upcomingDays');
+      expect(result).not.toHaveProperty('byPeriod');
+      expect(result).not.toHaveProperty('byExitType');
+      expect(result).not.toHaveProperty('byExitReason');
+      expect(result).not.toHaveProperty('byDepartment');
+    });
+
+    it('uses the same rule for cancelled and rejected requests in every count', async () => {
+      requestRepository.findAll.mockResolvedValue([
+        buildRequest({ status: EmployeeRequestStatus.PENDING, createdAt: daysAgo(2) }),
+        buildRequest({ _id: 'req2', status: EmployeeRequestStatus.CANCELLED, createdAt: daysAgo(2) }),
+        buildRequest({ _id: 'req3', status: EmployeeRequestStatus.REJECTED, createdAt: daysAgo(2) }),
+      ]);
+      exitTrackingRepository.findByRequestIds.mockResolvedValue([]);
+
+      const result = await service.getSummary(ORG_ID, {});
+      const sum = (items: { count: number }[]) =>
+        items.reduce((acc, item) => acc + item.count, 0);
+
+      expect(result.total).toBe(1);
+      expect(result.cancelled).toBe(1);
+      expect(result.rejected).toBe(1);
+      expect(result.chart.reduce((acc: number, p: any) => acc + p.total, 0)).toBe(1);
+      expect(sum(result.exitTypeTotals)).toBe(1);
+      expect(sum(result.exitReasonTotals)).toBe(1);
+      expect(sum(result.departmentExits)).toBe(1);
     });
 
     it('groups 7 days by day and 30 days by week', async () => {
@@ -1167,13 +1213,13 @@ describe('OffboardingService', () => {
 
       const week = await service.getSummary(ORG_ID, { duration: '7_days' as any });
       expect(week.period.groupBy).toBe('day');
-      expect(week.byPeriod).toHaveLength(7);
-      expect(week.total).toBe(3);
+      expect(week.chart).toHaveLength(7);
+      expect(week.total).toBe(2);
 
       const month = await service.getSummary(ORG_ID, { duration: '30_days' as any });
       expect(month.period.groupBy).toBe('week');
-      expect(month.byPeriod).toHaveLength(5);
-      expect(month.total).toBe(4);
+      expect(month.chart).toHaveLength(5);
+      expect(month.total).toBe(3);
     });
 
     it('filters by exit type, exit reason and department', async () => {
@@ -1181,10 +1227,12 @@ describe('OffboardingService', () => {
 
       const byType = await service.getSummary(ORG_ID, { exitTypeId: 'dismissal' });
       expect(byType.total).toBe(1);
-      expect(byType.byExitType).toEqual([{ label: 'Dismissal', count: 1 }]);
+      expect(byType.exitTypeTotals).toEqual([
+        { exitTypeId: 'dismissal', label: 'Dismissal', count: 1 },
+      ]);
 
       const byReason = await service.getSummary(ORG_ID, { exitReasonId: 'better_offer' });
-      expect(byReason.total).toBe(3);
+      expect(byReason.total).toBe(2);
 
       await service.getSummary(ORG_ID, { departmentCode: 'eng' });
       expect(requestRepository.findAll).toHaveBeenLastCalledWith(
