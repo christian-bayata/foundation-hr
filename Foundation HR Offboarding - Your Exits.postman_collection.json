@@ -126,6 +126,43 @@
             },
             "description": "Details of one of the signed-in employee's own exits: workflow steps and progress, checklists, documents and initiator. 404 if the exit is not theirs."
           }
+        },
+        {
+          "name": "Update your exit document",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/api/v1/offboarding/requests/your/document/update",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "offboarding",
+                "requests",
+                "your",
+                "document",
+                "update"
+              ]
+            },
+            "description": "The signed-in employee updates a document on their own exit: upload the signed copy (attachmentUrl), mark it signed or completed. All three fields are optional. 404 if the exit is not theirs; 400 if the exit is cancelled, rejected or completed.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"requestId\": \"{{REQUEST_ID}}\",\n  \"documentId\": \"relieving_letter\",\n  \"attachmentUrl\": \"https://files.example.com/signed-relieving-letter.pdf\",\n  \"signed\": true,\n  \"completed\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
         }
       ]
     },

@@ -426,6 +426,59 @@ describe('OffboardingService', () => {
     });
   });
 
+  describe('updateYourDocument', () => {
+    const employeeUser = { userId: 'usr1', email: 'john.doe@example.com', employeeId: EMPLOYEE_ID, organizationId: ORG_ID } as any;
+
+    it('lets the employee sign and upload a document on their own exit', async () => {
+      requestRepository.findById.mockResolvedValue(buildRequest({ status: EmployeeRequestStatus.APPROVED }));
+      exitTrackingRepository.findByRequestId.mockResolvedValue(buildTracking());
+      exitTrackingRepository.upsertByRequestId.mockImplementation(
+        async (_org: string, _id: string, data: any) => buildTracking(data),
+      );
+      requestService.getRequest.mockResolvedValue(buildRequest({ status: EmployeeRequestStatus.APPROVED }));
+
+      await service.updateYourDocument(ORG_ID, employeeUser, {
+        requestId: REQUEST_ID,
+        documentId: 'relieving_letter',
+        attachmentUrl: 'https://files.example.com/signed.pdf',
+        signed: true,
+        completed: true,
+      });
+
+      const saved = exitTrackingRepository.upsertByRequestId.mock.calls[0][2] as any;
+      expect(saved.employerDocuments[0]).toMatchObject({
+        id: 'relieving_letter',
+        attachmentUrl: 'https://files.example.com/signed.pdf',
+        signed: true,
+        completed: true,
+      });
+    });
+
+    it('throws 404 for another employee\'s exit', async () => {
+      requestRepository.findById.mockResolvedValue(buildRequest({ employeeId: 'other-employee' }));
+
+      await expect(
+        service.updateYourDocument(ORG_ID, employeeUser, { requestId: REQUEST_ID, documentId: 'relieving_letter', signed: true }),
+      ).rejects.toMatchObject({ status: 404 });
+      expect(exitTrackingRepository.upsertByRequestId).not.toHaveBeenCalled();
+    });
+
+    it('throws 400 for a cancelled exit', async () => {
+      requestRepository.findById.mockResolvedValue(buildRequest({ status: EmployeeRequestStatus.CANCELLED }));
+
+      await expect(
+        service.updateYourDocument(ORG_ID, employeeUser, { requestId: REQUEST_ID, documentId: 'relieving_letter', signed: true }),
+      ).rejects.toMatchObject({ status: 400 });
+      expect(exitTrackingRepository.upsertByRequestId).not.toHaveBeenCalled();
+    });
+
+    it('throws 400 when the user has no employee record', async () => {
+      await expect(
+        service.updateYourDocument(ORG_ID, { userId: 'usr1', email: 'a@b.c' } as any, { requestId: REQUEST_ID, documentId: 'relieving_letter' }),
+      ).rejects.toMatchObject({ status: 400 });
+    });
+  });
+
   describe('listYourRequests', () => {
     const employeeUser = { userId: 'usr1', email: 'john.doe@example.com', employeeId: EMPLOYEE_ID, organizationId: ORG_ID } as any;
 

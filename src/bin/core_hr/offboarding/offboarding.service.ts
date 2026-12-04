@@ -1259,6 +1259,52 @@ export class OffboardingService {
     }
   }
 
+  /**
+   * @Responsibility: The signed-in employee updates a document on their own
+   * exit: uploads the signed copy (attachmentUrl), marks it signed or done.
+   *
+   * @throws {400} No employee record, or the exit is cancelled or rejected
+   * @throws {404} Exit request or document not found, or not the employee's own
+   */
+  async updateYourDocument(
+    organizationId: string,
+    user: ICurrentUser,
+    dto: UpdateExitDocumentDto,
+  ) {
+    try {
+      const employeeId = this.requireEmployeeId(user);
+      const request = await this.findRequestOrFail(
+        organizationId,
+        dto.requestId,
+      );
+
+      if (request.employeeId !== employeeId) {
+        AppResponse.error({
+          message: 'Exit request not found',
+          status: HttpStatus.NOT_FOUND,
+        });
+      }
+
+      if (
+        request.status === EmployeeRequestStatus.CANCELLED ||
+        request.status === EmployeeRequestStatus.REJECTED
+      ) {
+        AppResponse.error({
+          message: 'Documents on a cancelled or rejected exit cannot be updated',
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+
+      await this.updateDocument(organizationId, dto);
+
+      return await this.retrieveRequest(organizationId, {
+        requestId: dto.requestId,
+      });
+    } catch (error: unknown) {
+      this.handleError(error, this.updateYourDocument.name);
+    }
+  }
+
   async updateDocument(organizationId: string, dto: UpdateExitDocumentDto) {
     try {
       const request = await this.findRequestOrFail(

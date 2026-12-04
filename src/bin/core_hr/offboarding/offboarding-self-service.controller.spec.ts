@@ -17,6 +17,7 @@ describe('OffboardingSelfServiceController (integration)', () => {
     getMyOffboardingSettings: jest.Mock<AnyPromiseFn>;
     listYourRequests: jest.Mock<AnyPromiseFn>;
     retrieveYourRequest: jest.Mock<AnyPromiseFn>;
+    updateYourDocument: jest.Mock<AnyPromiseFn>;
   };
 
   beforeEach(async () => {
@@ -24,6 +25,7 @@ describe('OffboardingSelfServiceController (integration)', () => {
       getMyOffboardingSettings: jest.fn(),
       listYourRequests: jest.fn(),
       retrieveYourRequest: jest.fn(),
+      updateYourDocument: jest.fn(),
     };
 
     const { Test } = await import('@nestjs/testing');
@@ -157,5 +159,36 @@ describe('OffboardingSelfServiceController (integration)', () => {
 
     expect(response.status).toBe(400);
     expect(offboardingService.retrieveYourRequest).not.toHaveBeenCalled();
+  });
+
+  it('PATCH /offboarding/requests/your/document/update updates a document on the employee\'s exit', async () => {
+    offboardingService.updateYourDocument.mockResolvedValue({ id: 'req1' });
+    const body = {
+      requestId: 'req1',
+      documentId: 'relieving_letter',
+      attachmentUrl: 'https://files.example.com/signed.pdf',
+      signed: true,
+      completed: true,
+    };
+
+    const response = await request(app.getHttpServer())
+      .patch('/offboarding/requests/your/document/update')
+      .send(body);
+
+    expect(response.status).toBe(200);
+    expect(offboardingService.updateYourDocument).toHaveBeenCalledWith(
+      ORG_ID,
+      expect.objectContaining({ employeeId: 'emp123' }),
+      expect.objectContaining(body),
+    );
+  });
+
+  it('PATCH /offboarding/requests/your/document/update rejects an invalid attachment URL', async () => {
+    const response = await request(app.getHttpServer())
+      .patch('/offboarding/requests/your/document/update')
+      .send({ requestId: 'req1', documentId: 'relieving_letter', attachmentUrl: 'not a url' });
+
+    expect(response.status).toBe(400);
+    expect(offboardingService.updateYourDocument).not.toHaveBeenCalled();
   });
 });

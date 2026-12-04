@@ -4,6 +4,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Patch,
   Post,
   Query,
   UseGuards,
@@ -19,6 +20,7 @@ import {
   ListYourExitRequestQueryDto,
   ResignExitRequestDto,
   RetrieveExitRequestDto,
+  UpdateExitDocumentDto,
 } from './dto/offboarding.dto';
 
 const ESS_ROLES = [
@@ -83,6 +85,29 @@ export class OffboardingSelfServiceController {
     );
     return AppResponse.success(
       'Exit request retrieved successfully',
+      200,
+      data,
+    );
+  }
+
+  /**
+   * The signed-in employee updates a document on their own exit: uploads the
+   * signed copy, marks it signed or done. Same body as the admin endpoint.
+   */
+  @Patch('requests/your/document/update')
+  @Roles(...ESS_ROLES)
+  @HttpCode(HttpStatus.OK)
+  async updateYourDocument(
+    @CurrentUser() user: ICurrentUser,
+    @Body() dto: UpdateExitDocumentDto,
+  ) {
+    const data = await this.offboardingService.updateYourDocument(
+      user.organizationId!,
+      user,
+      dto,
+    );
+    return AppResponse.success(
+      'Exit document updated successfully',
       200,
       data,
     );
