@@ -25,6 +25,7 @@ import { TerminationType } from '../../request/dto/forms/form-option.enums';
 import {
   ExitChecklistKind,
   ExitRequestStatus,
+  ExitSummaryDuration,
 } from '../enum/offboarding.enum';
 
 /**
@@ -467,11 +468,27 @@ export class CompleteExitRequestDto extends RetrieveExitRequestDto {}
 
 export class ExitSummaryQueryDto {
   @IsOptional()
-  @Type(() => Number)
-  @IsInt({ message: 'Upcoming days must be an integer.' })
-  @Min(1, { message: 'Upcoming days must be at least 1.' })
-  @Max(365, { message: 'Upcoming days must be at most 365.' })
-  upcomingDays?: number;
+  @IsString({ message: 'Exit type id must be a string.' })
+  @MaxLength(120, { message: 'Exit type id must be at most 120 characters.' })
+  exitTypeId?: string;
+
+  @IsOptional()
+  @IsString({ message: 'Exit reason id must be a string.' })
+  @MaxLength(120, { message: 'Exit reason id must be at most 120 characters.' })
+  exitReasonId?: string;
+
+  @IsOptional()
+  @IsString({ message: 'Department code must be a string.' })
+  @MaxLength(120, {
+    message: 'Department code must be at most 120 characters.',
+  })
+  departmentCode?: string;
+
+  @IsOptional()
+  @IsEnum(ExitSummaryDuration, {
+    message: `Duration must be one of: ${Object.values(ExitSummaryDuration).join(', ')}.`,
+  })
+  duration?: ExitSummaryDuration;
 }
 
 export class NudgeExitRequestDto {

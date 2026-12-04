@@ -43,10 +43,12 @@ import {
 import {
   ExitChecklistKind,
   ExitRequestStatus,
+  ExitSummaryDuration,
   EXIT_REQUEST_STATUSES,
 } from './enum/offboarding.enum';
 import { ExitTrackingDocument } from './entity/exit-tracking.schema';
 import { ExitTrackingRepository } from './repository/exit-tracking.repository';
+import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
 import { NotificationService } from '../../generic/notification/notification.service';
 import {
   NotificationActionType,
@@ -57,6 +59,14 @@ import {
 } from '../../generic/notification/enum/notification.enum';
 
 type MongoFilter = QueryFilter<EmployeeRequestDocument>;
+
+/** Upcoming exits on the summary cover the next 30 days. */
+const SUMMARY_UPCOMING_DAYS = 30;
+const UNSPECIFIED_KEY = '__unspecified__';
+const MONTH_LABELS = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
 
 /** Where each kind of checklist is kept on the exit's tracking record. */
 const CHECKLIST_KEYS: Record<
@@ -184,6 +194,8 @@ export class OffboardingService {
     private readonly notificationService: NotificationService,
     @Inject(EmailService)
     private readonly emailService: EmailService,
+    @Inject(OrganizationDepartmentRepository)
+    private readonly organizationDepartmentRepository: OrganizationDepartmentRepository,
   ) {}
 
   async getFormOptions(organizationId: string) {
@@ -1492,14 +1504,31 @@ export class OffboardingService {
 
   async getSummary(organizationId: string, query: ExitSummaryQueryDto) {
     try {
-      const upcomingDays = query.upcomingDays ?? 30;
-      const requests = await this.requestRepository.findAll(
-        {
+      const duration = query.duration ?? ExitSummaryDuration.TWELVE_MONTHS;
+      const exitTypeId = query.exitTypeId?.trim() || null;
+      const exitReasonId = query.exitReasonId?.trim() || null;
+      const departmentCode = query.departmentCode?.trim() || null;
+
+      const [requests, employees, departments] = await Promise.all([
+        this.requestRepository.findAll(
+          {
+            organizationId,
+            requestType: RequestType.EMPLOYEE_TERMINATION,
+            ...(departmentCode && {
+              'employee.departmentCode': departmentCode,
+            }),
+          },
+          { createdAt: -1 },
+        ),
+        this.employeeRepository.findByOrganization(
           organizationId,
-          requestType: RequestType.EMPLOYEE_TERMINATION,
-        },
-        { createdAt: -1 },
-      );
+          'status departmentCode',
+        ),
+        this.organizationDepartmentRepository.findByOrganization(
+          organizationId,
+          'code name',
+        ),
+      ]);
       const requestIds = requests.map((request) => String(request._id));
       const trackings = await this.exitTrackingRepository.findByRequestIds(
         organizationId,
@@ -1508,6 +1537,16 @@ export class OffboardingService {
       const trackingMap = new Map(
         trackings.map((tracking) => [tracking.requestId, tracking]),
       );
+      const departmentNames = new Map(
+        departments.map((department) => [department.code, department.name]),
+      );
+
+      const today = this.startOfDay(new Date());
+      const { windowStart, windowEnd, buckets } = this.buildSummaryBuckets(
+        duration,
+        today,
+      );
+      const upcomingEnd = this.addDays(today, SUMMARY_UPCOMING_DAYS);
 
       const counts = EXIT_REQUEST_STATUSES.reduce(
         (acc, status) => {
@@ -1516,82 +1555,236 @@ export class OffboardingService {
         },
         {} as Record<ExitRequestStatus, number>,
       );
-
       const typeCounts = new Map<string, number>();
       const reasonCounts = new Map<string, number>();
-      const today = this.startOfDay(new Date());
-      const upcomingEnd = this.addDays(today, upcomingDays);
+      const departmentCounts = new Map<string, number>();
+      const periodTypes = new Map<string, { id: string | null; label: string }>();
+      const periodCounts = buckets.map(() => new Map<string, number>());
       const upcoming: Record<string, any>[] = [];
+      let total = 0;
+      let exitsInPeriod = 0;
 
       for (const request of requests) {
         const tracking = trackingMap.get(String(request._id));
-        const status = this.toExitStatus(request.status, tracking);
-        counts[status] += 1;
-
         const type = this.resolveExitType(request, tracking);
         const reason = this.resolveExitReason(request, tracking);
-        typeCounts.set(
-          type?.label ?? 'Unspecified',
-          (typeCounts.get(type?.label ?? 'Unspecified') ?? 0) + 1,
-        );
-        reasonCounts.set(
-          reason?.label ?? 'Unspecified',
-          (reasonCounts.get(reason?.label ?? 'Unspecified') ?? 0) + 1,
-        );
+        if (exitTypeId && type?.id !== exitTypeId) continue;
+        if (exitReasonId && reason?.id !== exitReasonId) continue;
+
+        const status = this.toExitStatus(request.status, tracking);
+
+        // Attrition counts the people who actually left during the period.
+        const completedAt = tracking?.completedAt
+          ? new Date(tracking.completedAt)
+          : null;
+        if (
+          status === ExitRequestStatus.COMPLETED &&
+          completedAt &&
+          completedAt >= windowStart &&
+          completedAt <= windowEnd
+        ) {
+          exitsInPeriod += 1;
+        }
 
         const lastWorkingDay = this.getLastWorkingDay(request);
-        if (!lastWorkingDay) {
+        const lastWorkingDate = this.parseDate(lastWorkingDay ?? undefined);
+        if (
+          lastWorkingDay &&
+          lastWorkingDate &&
+          (status === ExitRequestStatus.PENDING ||
+            status === ExitRequestStatus.IN_PROGRESS) &&
+          lastWorkingDate >= today &&
+          lastWorkingDate <= upcomingEnd
+        ) {
+          upcoming.push({
+            id: String(request._id),
+            employee: this.toEmployeeView(request.employee, request.employeeId),
+            exitType: type,
+            exitReason: reason,
+            lastWorkingDay,
+            daysUntil: this.daysBetween(today, lastWorkingDate),
+            status,
+          });
+        }
+
+        // Everything else covers exits requested during the period.
+        const createdAt = request.createdAt ? new Date(request.createdAt) : null;
+        if (!createdAt || createdAt < windowStart || createdAt > windowEnd) {
           continue;
         }
 
-        const lastWorkingDate = this.parseDate(lastWorkingDay);
+        total += 1;
+        counts[status] += 1;
+        this.increment(typeCounts, type?.label ?? 'Unspecified');
+        this.increment(reasonCounts, reason?.label ?? 'Unspecified');
+
+        // Cancelled and rejected requests never became exits, so the charts
+        // leave them out.
         if (
-          !lastWorkingDate ||
-          status === ExitRequestStatus.COMPLETED ||
           status === ExitRequestStatus.CANCELLED ||
-          status === ExitRequestStatus.REJECTED ||
-          lastWorkingDate < today ||
-          lastWorkingDate > upcomingEnd
+          status === ExitRequestStatus.REJECTED
         ) {
           continue;
         }
 
-        upcoming.push({
-          id: String(request._id),
-          employee: this.toEmployeeView(request.employee, request.employeeId),
-          exitType: type,
-          exitReason: reason,
-          lastWorkingDay,
-          daysUntil: this.daysBetween(today, lastWorkingDate),
-          status,
-        });
+        this.increment(
+          departmentCounts,
+          request.employee?.departmentCode ?? UNSPECIFIED_KEY,
+        );
+
+        const bucketIndex = buckets.findIndex(
+          (bucket) => createdAt >= bucket.start && createdAt <= bucket.end,
+        );
+        if (bucketIndex >= 0) {
+          const typeKey = type?.id ?? type?.label ?? UNSPECIFIED_KEY;
+          if (!periodTypes.has(typeKey)) {
+            periodTypes.set(typeKey, {
+              id: type?.id ?? null,
+              label: type?.label ?? 'Unspecified',
+            });
+          }
+          this.increment(periodCounts[bucketIndex], typeKey);
+        }
       }
 
       upcoming.sort((a, b) =>
         String(a.lastWorkingDay).localeCompare(String(b.lastWorkingDay)),
       );
 
-      const total = requests.length;
-      const onExit =
-        counts[ExitRequestStatus.PENDING] +
-        counts[ExitRequestStatus.IN_PROGRESS];
+      const headcount = employees.filter(
+        (employee) =>
+          employee.status !== EmployeeStatus.DRAFT &&
+          (!departmentCode || employee.departmentCode === departmentCode),
+      ).length;
+
+      const exitTypes = [...periodTypes.entries()].sort((a, b) =>
+        a[1].label.localeCompare(b[1].label),
+      );
+      const byPeriod = buckets.map((bucket, index) => {
+        const bucketCounts = periodCounts[index];
+        return {
+          key: bucket.key,
+          label: bucket.label,
+          startDate: bucket.start.toISOString(),
+          endDate: bucket.end.toISOString(),
+          total: [...bucketCounts.values()].reduce((sum, n) => sum + n, 0),
+          byExitType: exitTypes.map(([key, type]) => ({
+            ...type,
+            count: bucketCounts.get(key) ?? 0,
+          })),
+        };
+      });
+
+      const byDepartment = [...departmentCounts.entries()]
+        .map(([code, count]) => ({
+          code: code === UNSPECIFIED_KEY ? null : code,
+          name:
+            code === UNSPECIFIED_KEY
+              ? 'Unspecified'
+              : (departmentNames.get(code) ?? code),
+          count,
+        }))
+        .sort((a, b) => b.count - a.count);
 
       return {
+        duration,
+        period: {
+          startDate: windowStart.toISOString(),
+          endDate: windowEnd.toISOString(),
+          groupBy: this.summaryGroupBy(duration),
+        },
         total,
         pending: counts[ExitRequestStatus.PENDING],
         inProgress: counts[ExitRequestStatus.IN_PROGRESS],
         completed: counts[ExitRequestStatus.COMPLETED],
         cancelled: counts[ExitRequestStatus.CANCELLED],
         rejected: counts[ExitRequestStatus.REJECTED],
-        onExit,
-        upcomingDays,
+        onExit:
+          counts[ExitRequestStatus.PENDING] +
+          counts[ExitRequestStatus.IN_PROGRESS],
+        attritionRate: headcount
+          ? Math.round((exitsInPeriod / headcount) * 1000) / 10
+          : 0,
         upcomingExits: upcoming,
         byExitType: this.toCountList(typeCounts),
         byExitReason: this.toCountList(reasonCounts),
+        byPeriod,
+        byDepartment,
       };
     } catch (error: unknown) {
       this.handleError(error, this.getSummary.name);
     }
+  }
+
+  private summaryGroupBy(duration: ExitSummaryDuration) {
+    switch (duration) {
+      case ExitSummaryDuration.SEVEN_DAYS:
+        return 'day';
+      case ExitSummaryDuration.THIRTY_DAYS:
+        return 'week';
+      default:
+        return 'month';
+    }
+  }
+
+  /**
+   * The summary window ends today. 12 months is split by calendar month,
+   * 30 days into weeks counted back from today, and 7 days by day.
+   */
+  private buildSummaryBuckets(duration: ExitSummaryDuration, today: Date) {
+    const endOfDay = (date: Date) => new Date(this.addDays(date, 1).getTime() - 1);
+    const buckets: { key: string; label: string; start: Date; end: Date }[] =
+      [];
+
+    if (duration === ExitSummaryDuration.TWELVE_MONTHS) {
+      for (let offset = 11; offset >= 0; offset -= 1) {
+        const start = new Date(today.getFullYear(), today.getMonth() - offset, 1);
+        const end = new Date(
+          new Date(start.getFullYear(), start.getMonth() + 1, 1).getTime() - 1,
+        );
+        buckets.push({
+          key: `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}`,
+          label: `${MONTH_LABELS[start.getMonth()]} ${start.getFullYear()}`,
+          start,
+          end,
+        });
+      }
+    } else {
+      const days = duration === ExitSummaryDuration.SEVEN_DAYS ? 7 : 30;
+      const step = duration === ExitSummaryDuration.SEVEN_DAYS ? 1 : 7;
+      const first = this.addDays(today, -(days - 1));
+      for (let offset = 0; offset < days; offset += step) {
+        const start = this.addDays(first, offset);
+        const last = this.addDays(start, Math.min(step, days - offset) - 1);
+        buckets.push({
+          key: this.toDateKey(start),
+          label:
+            step === 1
+              ? this.toShortDate(start)
+              : `${this.toShortDate(start)} - ${this.toShortDate(last)}`,
+          start,
+          end: endOfDay(last),
+        });
+      }
+    }
+
+    return {
+      windowStart: buckets[0].start,
+      windowEnd: buckets[buckets.length - 1].end,
+      buckets,
+    };
+  }
+
+  private toDateKey(date: Date) {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  }
+
+  private toShortDate(date: Date) {
+    return `${MONTH_LABELS[date.getMonth()]} ${date.getDate()}`;
+  }
+
+  private increment(counts: Map<string, number>, key: string) {
+    counts.set(key, (counts.get(key) ?? 0) + 1);
   }
 
   private async buildRequestWhere(

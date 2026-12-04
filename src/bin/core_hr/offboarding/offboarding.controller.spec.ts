@@ -372,24 +372,30 @@ describe('OffboardingController (integration)', () => {
   });
 
   describe('GET /offboarding/summary/retrieve', () => {
-    it('retrieves the exit summary', async () => {
+    it('retrieves the exit summary with its filters', async () => {
       const data = { total: 3, pending: 1, inProgress: 1, completed: 1 };
       offboardingService.getSummary.mockResolvedValue(data);
 
       const response = await request(app.getHttpServer()).get(
-        '/offboarding/summary/retrieve?upcomingDays=60',
+        '/offboarding/summary/retrieve?duration=30_days&exitTypeId=resignation&exitReasonId=better_offer&departmentCode=eng',
       );
 
       expect(response.status).toBe(200);
       expect(response.body.data).toEqual(data);
-      expect(offboardingService.getSummary).toHaveBeenCalledWith(ORG_ID, {
-        upcomingDays: 60,
-      });
+      expect(offboardingService.getSummary).toHaveBeenCalledWith(
+        ORG_ID,
+        expect.objectContaining({
+          duration: '30_days',
+          exitTypeId: 'resignation',
+          exitReasonId: 'better_offer',
+          departmentCode: 'eng',
+        }),
+      );
     });
 
-    it('rejects an out-of-range upcoming window', async () => {
+    it('rejects an unknown duration', async () => {
       const response = await request(app.getHttpServer()).get(
-        '/offboarding/summary/retrieve?upcomingDays=999',
+        '/offboarding/summary/retrieve?duration=90_days',
       );
 
       expect(response.status).toBe(400);

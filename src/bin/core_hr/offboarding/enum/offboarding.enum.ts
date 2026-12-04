@@ -15,3 +15,9 @@ export enum ExitChecklistKind {
 export const EXIT_REQUEST_STATUSES: ExitRequestStatus[] = Object.values(
   ExitRequestStatus,
 );
+
+export enum ExitSummaryDuration {
+  TWELVE_MONTHS = '12_months',
+  THIRTY_DAYS = '30_days',
+  SEVEN_DAYS = '7_days',
+}

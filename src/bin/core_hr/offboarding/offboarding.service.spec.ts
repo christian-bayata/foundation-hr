@@ -170,6 +170,7 @@ describe('OffboardingService', () => {
   let settingsService: Record<string, jest.Mock<AnyPromiseFn>>;
   let notificationService: { dispatch: jest.Mock<AnyPromiseFn> };
   let emailService: { emailDispatcher: jest.Mock<AnyPromiseFn> };
+  let departmentRepository: { findByOrganization: jest.Mock<AnyPromiseFn> };
 
   const mockRepository = () => ({
     findById: jest.fn<AnyPromiseFn>(),
@@ -181,6 +182,7 @@ describe('OffboardingService', () => {
     upsertByRequestId: jest.fn<AnyPromiseFn>(),
     paginatedQuery: jest.fn<AnyPromiseFn>(),
     findAll: jest.fn<AnyPromiseFn>(),
+    findByOrganization: jest.fn<AnyPromiseFn>(),
     updateById: jest.fn<AnyPromiseFn>(),
     deleteByRequestId: jest.fn<AnyPromiseFn>(),
   });
@@ -212,6 +214,9 @@ describe('OffboardingService', () => {
     requestRepository.findAll.mockResolvedValue([]);
     notificationService = { dispatch: jest.fn() };
     emailService = { emailDispatcher: jest.fn() };
+    departmentRepository = { findByOrganization: jest.fn<AnyPromiseFn>() };
+    departmentRepository.findByOrganization.mockResolvedValue([]);
+    employeeRepository.findByOrganization.mockResolvedValue([]);
 
     const { OffboardingService: OS } = require('./offboarding.service');
     service = new OS(
@@ -222,6 +227,7 @@ describe('OffboardingService', () => {
       settingsService as any,
       notificationService as any,
       emailService as any,
+      departmentRepository as any,
     );
   });
 
@@ -1094,22 +1100,111 @@ describe('OffboardingService', () => {
   });
 
   describe('getSummary', () => {
-    it('returns counts and upcoming exits', async () => {
-      const pendingRequest = buildRequest({ status: EmployeeRequestStatus.PENDING, details: { terminationDate: '2026-12-15' } });
-      const completedRequest = buildRequest({ _id: 'req2', status: EmployeeRequestStatus.APPROVED, details: { terminationDate: '2026-12-01' } });
-      requestRepository.findAll.mockResolvedValue([pendingRequest, completedRequest]);
+    const daysAgo = (days: number) => new Date(Date.now() - days * 86400000);
+    const inDays = (days: number) =>
+      new Date(Date.now() + days * 86400000).toISOString();
+
+    beforeEach(() => {
+      employeeRepository.findByOrganization.mockResolvedValue([
+        { status: 'active', departmentCode: 'eng' },
+        { status: 'active', departmentCode: 'eng' },
+        { status: 'active', departmentCode: 'ops' },
+        { status: 'terminated', departmentCode: 'eng' },
+        { status: 'draft', departmentCode: 'eng' },
+      ]);
+      departmentRepository.findByOrganization.mockResolvedValue([
+        { code: 'eng', name: 'Engineering' },
+        { code: 'ops', name: 'Operations' },
+      ]);
+    });
+
+    const seed = () => {
+      requestRepository.findAll.mockResolvedValue([
+        buildRequest({ status: EmployeeRequestStatus.PENDING, createdAt: daysAgo(2), details: { terminationDate: inDays(10) } }),
+        buildRequest({ _id: 'req2', status: EmployeeRequestStatus.APPROVED, createdAt: daysAgo(3) }),
+        buildRequest({ _id: 'req3', status: EmployeeRequestStatus.CANCELLED, createdAt: daysAgo(1) }),
+        buildRequest({ _id: 'req4', status: EmployeeRequestStatus.PENDING, createdAt: daysAgo(20), employee: buildEmployee({ departmentCode: 'ops' }) }),
+        buildRequest({ _id: 'req5', status: EmployeeRequestStatus.PENDING, createdAt: daysAgo(400) }),
+      ]);
       exitTrackingRepository.findByRequestIds.mockResolvedValue([
         buildTracking({ requestId: REQUEST_ID }),
-        buildTracking({ requestId: 'req2', completedAt: new Date() }),
+        buildTracking({ requestId: 'req2', completedAt: daysAgo(1) }),
+        buildTracking({ requestId: 'req3' }),
+        buildTracking({ requestId: 'req4', exitType: { id: 'dismissal', label: 'Dismissal' }, exitReason: { id: 'misconduct', label: 'Misconduct' } }),
+        buildTracking({ requestId: 'req5' }),
+      ]);
+    };
+
+    it('defaults to 12 months by month and adds attrition, period and department data', async () => {
+      seed();
+
+      const result = await service.getSummary(ORG_ID, {});
+
+      expect(result.duration).toBe('12_months');
+      expect(result.period.groupBy).toBe('month');
+      expect(result.total).toBe(4);
+      expect(result.pending).toBe(2);
+      expect(result.completed).toBe(1);
+      expect(result.cancelled).toBe(1);
+      // 1 exit completed in the period / 4 non-draft employees.
+      expect(result.attritionRate).toBe(25);
+      expect(result.byPeriod).toHaveLength(12);
+      expect(result.byPeriod.reduce((sum: number, p: any) => sum + p.total, 0)).toBe(3);
+      expect(result.byPeriod[0].byExitType).toEqual([
+        { id: 'dismissal', label: 'Dismissal', count: 0 },
+        { id: 'resignation', label: 'Resignation', count: 0 },
+      ]);
+      expect(result.byDepartment).toEqual([
+        { code: 'eng', name: 'Engineering', count: 2 },
+        { code: 'ops', name: 'Operations', count: 1 },
+      ]);
+      expect(result.upcomingExits).toHaveLength(1);
+      expect(result).not.toHaveProperty('upcomingDays');
+    });
+
+    it('groups 7 days by day and 30 days by week', async () => {
+      seed();
+
+      const week = await service.getSummary(ORG_ID, { duration: '7_days' as any });
+      expect(week.period.groupBy).toBe('day');
+      expect(week.byPeriod).toHaveLength(7);
+      expect(week.total).toBe(3);
+
+      const month = await service.getSummary(ORG_ID, { duration: '30_days' as any });
+      expect(month.period.groupBy).toBe('week');
+      expect(month.byPeriod).toHaveLength(5);
+      expect(month.total).toBe(4);
+    });
+
+    it('filters by exit type, exit reason and department', async () => {
+      seed();
+
+      const byType = await service.getSummary(ORG_ID, { exitTypeId: 'dismissal' });
+      expect(byType.total).toBe(1);
+      expect(byType.byExitType).toEqual([{ label: 'Dismissal', count: 1 }]);
+
+      const byReason = await service.getSummary(ORG_ID, { exitReasonId: 'better_offer' });
+      expect(byReason.total).toBe(3);
+
+      await service.getSummary(ORG_ID, { departmentCode: 'eng' });
+      expect(requestRepository.findAll).toHaveBeenLastCalledWith(
+        expect.objectContaining({ 'employee.departmentCode': 'eng' }),
+        { createdAt: -1 },
+      );
+    });
+
+    it('uses the department headcount for attrition when filtered by department', async () => {
+      requestRepository.findAll.mockResolvedValue([
+        buildRequest({ _id: 'req2', status: EmployeeRequestStatus.APPROVED, createdAt: daysAgo(3) }),
+      ]);
+      exitTrackingRepository.findByRequestIds.mockResolvedValue([
+        buildTracking({ requestId: 'req2', completedAt: daysAgo(1) }),
       ]);
 
-      const result = await service.getSummary(ORG_ID, { upcomingDays: 60 });
+      const result = await service.getSummary(ORG_ID, { departmentCode: 'eng' });
 
-      expect(result.total).toBe(2);
-      expect(result.pending).toBe(1);
-      expect(result.completed).toBe(1);
-      expect(result.onExit).toBe(1);
-      expect(result.upcomingExits.length).toBeGreaterThanOrEqual(0);
+      // 1 exit / 3 non-draft employees in eng.
+      expect(result.attritionRate).toBe(33.3);
     });
   });
 

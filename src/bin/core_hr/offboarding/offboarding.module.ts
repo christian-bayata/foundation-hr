@@ -19,6 +19,11 @@ import {
   UserRoleSchema,
 } from '../../generic/setting/access-control/entity/user-role.schema';
 import { OrganizationRepository } from '../organization/repository/organization.repository';
+import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
+import {
+  OrganizationDepartment,
+  OrganizationDepartmentSchema,
+} from '../organization/entity/organization-department.schema';
 import {
   Organization,
   OrganizationSchema,
@@ -30,6 +35,10 @@ import {
       { name: ExitTracking.name, schema: ExitTrackingSchema },
       { name: UserRole.name, schema: UserRoleSchema },
       { name: Organization.name, schema: OrganizationSchema },
+      {
+        name: OrganizationDepartment.name,
+        schema: OrganizationDepartmentSchema,
+      },
     ]),
     RequestModule,
     EmployeeModule,
@@ -43,6 +52,7 @@ import {
     ExitTrackingRepository,
     UserRoleRepository,
     OrganizationRepository,
+    OrganizationDepartmentRepository,
   ],
   exports: [OffboardingService],
 })
