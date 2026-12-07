@@ -57,23 +57,3 @@ export interface OnboardingAnalysisRecord {
   dueDate: string | null;
   completionDays: number | null;
 }
-
-export interface ExitAnalysisRecord {
-  id: string;
-  employeeId: string;
-  employeeUniqueId: string | null;
-  employeeName: string | null;
-  email: string | null;
-  departmentCode: string | null;
-  department: string | null;
-  jobTitle: string | null;
-  exitType: { id: string | null; label: string } | null;
-  exitReason: { id: string | null; label: string } | null;
-  lastWorkingDay: string | null;
-  status: string;
-  requestedAt: string | null;
-  completedAt: string | null;
-  exitChecklistProgress: number;
-  complianceProgress: number;
-  documentsProgress: number;
-}

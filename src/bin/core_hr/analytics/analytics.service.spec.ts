@@ -36,7 +36,10 @@ describe('AnalyticsService.getEmployeeAnalysis', () => {
   beforeEach(() => {
     jest.useFakeTimers().setSystemTime(new Date(2026, 11, 7, 12));
     requestRepository.findAll.mockResolvedValue([
-      { employeeId: 'left', details: { terminationDate: '2026-03-31' } },
+      {
+        employeeId: 'left',
+        details: { terminationDate: '2026-03-31T00:00:00.000Z' },
+      },
     ]);
     employeeRepository.findByOrganization.mockResolvedValue([
       employee('a'),
@@ -117,5 +120,132 @@ describe('AnalyticsService.getEmployeeAnalysis', () => {
     const result = await service.getEmployeeAnalysis('org', query as never);
 
     expect(result.totalEmployees).toBe(total);
+  });
+});
+
+describe('AnalyticsService.getOffboardingAnalysis', () => {
+  const exit = (
+    id: string,
+    typeId: string,
+    reason: string | null,
+    lastWorkingDay: string,
+    overrides: Record<string, unknown> = {},
+  ) => ({
+    _id: id,
+    employeeId: id,
+    status: 'approved',
+    employee: { departmentCode: 'LEGAL' },
+    details: {
+      terminationType: typeId,
+      reasonForTermination: reason,
+      terminationDate: `${lastWorkingDay}T00:00:00.000Z`,
+    },
+    ...overrides,
+  });
+
+  const service = new AnalyticsService(
+    {
+      findByOrganization: jest.fn().mockResolvedValue([
+        employee('a', {
+          status: EmployeeStatus.TERMINATED,
+          departmentCode: 'LEGAL',
+        }),
+        employee('b'),
+        employee('c'),
+        employee('d', { homeAddress: { state: 'Ogun' } }),
+      ]),
+    } as never,
+    {
+      findOrg: jest.fn().mockResolvedValue({
+        offboarding: {
+          offboardingTypes: [
+            { id: 'termination', label: 'Termination' },
+            { id: 'resignation', label: 'Resignation' },
+          ],
+          exitReasons: [{ id: 'relocation', label: 'Relocation' }],
+        },
+      }),
+    } as never,
+    {
+      findByOrganization: jest
+        .fn()
+        .mockResolvedValue([{ code: 'LEGAL', name: 'Legal' }]),
+    } as never,
+    {} as never,
+    {} as never,
+    {} as never,
+    {
+      findAll: jest.fn().mockResolvedValue([
+        exit('a', 'resignation', 'relocation', '2026-03-10'),
+        exit('b', 'retirement', null, '2026-12-20', {
+          status: 'pending',
+          employee: {},
+        }),
+        exit('c', 'termination', 'Relocation', '2025-06-01', {
+          status: 'pending',
+        }),
+        exit('d', 'termination', 'Relocation', '2026-05-01', {
+          status: 'cancelled',
+        }),
+      ]),
+    } as never,
+    { findByRequestIds: jest.fn().mockResolvedValue([]) } as never,
+  );
+
+  beforeEach(() =>
+    jest.useFakeTimers().setSystemTime(new Date(2026, 11, 7, 12)),
+  );
+  afterEach(() => jest.useRealTimers());
+
+  it('builds every section from exits in the last 12 months', async () => {
+    const result = await service.getOffboardingAnalysis('org', {});
+
+    expect(result).toMatchObject({
+      period: { startDate: '2026-01-01', endDate: '2026-12-31' },
+      totalExits: 2,
+      pendingRequests: 2,
+      totalResignations: 1,
+      totalTerminations: 0,
+    });
+    // Month-end headcounts: three, plus the leaver in January and February.
+    expect(result.attritionRate).toBe(63.2);
+    expect(result.exitTrend).toHaveLength(12);
+    expect(result.exitTrend[2]).toEqual({
+      month: '2026-03',
+      exitTypes: [
+        { exitTypeId: 'termination', label: 'Termination', count: 0 },
+        { exitTypeId: 'resignation', label: 'Resignation', count: 1 },
+      ],
+    });
+    expect(result.topExitReasons).toEqual([
+      {
+        exitReasonId: 'relocation',
+        label: 'Relocation',
+        count: 1,
+        percentage: 50,
+      },
+    ]);
+    expect(result.exitsByDepartment).toEqual([
+      {
+        departmentCode: 'LEGAL',
+        department: 'Legal',
+        count: 1,
+        percentage: 50,
+      },
+    ]);
+  });
+
+  it('applies filters to every section', async () => {
+    const result = await service.getOffboardingAnalysis('org', {
+      state: 'Ogun',
+    });
+
+    expect(result).toMatchObject({
+      totalExits: 0,
+      pendingRequests: 0,
+      attritionRate: 0,
+      topExitReasons: [],
+      exitsByDepartment: [],
+    });
   });
 });

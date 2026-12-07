@@ -13,7 +13,6 @@ import {
 import { EmployeeType, Religion } from '../../employee/enum/employee.enum';
 import { OnboardingStatus } from '../../onboarding/enum/onboarding-status.enum';
 import { LeaveRequestStatus } from '../../leave/enum/leave.enum';
-import { ExitRequestStatus } from '../../offboarding/enum/offboarding.enum';
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -111,19 +110,4 @@ export class LeaveAnalysisQueryDto extends AnalyticsDateRangeQueryDto {
   status?: LeaveRequestStatus;
 }
 
-export class OffboardingAnalysisQueryDto extends AnalyticsDateRangeQueryDto {
-  @IsOptional()
-  @IsEnum(ExitRequestStatus, { message: 'Status is not valid.' })
-  status?: ExitRequestStatus;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt({ message: 'Upcoming days must be an integer.' })
-  @Min(1, { message: 'Upcoming days must be at least 1.' })
-  @Max(365, { message: 'Upcoming days must be at most 365.' })
-  upcomingDays?: number;
-
-  @IsOptional()
-  @IsString({ message: 'Employee id must be a string.' })
-  employeeId?: string;
-}
+export class OffboardingAnalysisQueryDto extends EmployeeAnalysisQueryDto {}

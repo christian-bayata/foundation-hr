@@ -42,7 +42,6 @@ import {
   AnalyticsOverview,
   AnalyticsOverviewSection,
   AnalyticsPeriod,
-  ExitAnalysisRecord,
   OnboardingAnalysisRecord,
 } from './interface/analytics.interface';
 import {
@@ -57,6 +56,7 @@ import {
 const DEFAULT_PAGE_SIZE = 10;
 const MAX_MONTH_BUCKETS = 36;
 const UPCOMING_LEAVE_DAYS = 30;
+const TOP_EXIT_REASONS = 6;
 
 interface DateRange extends AnalyticsPeriod {
   start: Date;
@@ -69,14 +69,6 @@ interface OnboardingRecord extends OnboardingAnalysisRecord {
   completedAtValue: Date | null;
   dueDateValue: Date | null;
   steps: EmployeeOnboardingStep[];
-}
-
-interface ExitRecord extends ExitAnalysisRecord {
-  request: EmployeeRequestDocument;
-  tracking: ExitTrackingDocument | null;
-  lastWorkingDayValue: Date | null;
-  createdAtValue: Date | null;
-  completedAtValue: Date | null;
 }
 
 interface LeaveCategoryTotals {
@@ -226,23 +218,10 @@ export class AnalyticsService {
         await this.employeeRepository.findByOrganization(organizationId),
         query,
       );
-      const current = matching.filter(
-        (employee) =>
-          employee.status === EmployeeStatus.ACTIVE ||
-          employee.status === EmployeeStatus.ON_LEAVE,
-      );
-      const former = matching.filter(
-        (employee) => employee.status === EmployeeStatus.TERMINATED,
-      );
+      const { current, former } = this.splitWorkforce(matching);
       const exitDates = await this.findExitDates(organizationId, former);
 
-      const today = new Date();
-      const range = this.resolveDateRange(
-        undefined,
-        this.formatDate(
-          new Date(today.getFullYear(), today.getMonth() + 1, 0),
-        ) as string,
-      );
+      const range = this.resolveLastTwelveMonths();
 
       return {
         period: { startDate: range.startDate, endDate: range.endDate },
@@ -718,205 +697,143 @@ export class AnalyticsService {
   }
 
   /**
-   * @Responsibility: Offboarding analysis: exit status mix, types and reasons,
-   * department breakdown, monthly exits, upcoming exits, completion duration,
-   * tenure at exit and checklist/document completion.
+   * @Responsibility: Offboarding report over the last 12 months: stat cards,
+   * monthly exits per exit type, top exit reasons and exits by department. An
+   * exit is a request that is not cancelled or rejected, dated by its last
+   * working day. Every filter applies to every section.
    */
   async getOffboardingAnalysis(
     organizationId: string,
     query: OffboardingAnalysisQueryDto,
   ) {
     try {
-      const range = this.resolveDateRange(query.startDate, query.endDate);
-      const upcomingDays = query.upcomingDays ?? 30;
-
-      const [employees, departments, requests] = await Promise.all([
-        this.employeeRepository.findByOrganization(organizationId),
-        this.organizationDepartmentRepository.findByOrganization(
-          organizationId,
-          'code name',
-        ),
-        this.requestRepository.findAll(
-          {
+      const [organization, employees, departments, requests] =
+        await Promise.all([
+          this.organizationRepository.findOrg(
+            { _id: organizationId },
+            'offboarding',
+          ),
+          this.employeeRepository.findByOrganization(organizationId),
+          this.organizationDepartmentRepository.findByOrganization(
             organizationId,
-            requestType: RequestType.EMPLOYEE_TERMINATION,
-            createdAt: { $gte: range.start, $lte: range.end },
-          } as QueryFilter<EmployeeRequestDocument>,
-          { createdAt: -1 },
-        ),
-      ]);
-
-      const departmentMap = new Map(
-        departments.map((department) => [department.code, department.name]),
-      );
-      const requestIds = requests.map((request) => String(request._id));
+            'code name',
+          ),
+          this.requestRepository.findAll(
+            {
+              organizationId,
+              requestType: RequestType.EMPLOYEE_TERMINATION,
+            },
+            { createdAt: -1 },
+          ),
+        ]);
       const trackings = await this.exitTrackingRepository.findByRequestIds(
         organizationId,
-        requestIds,
+        requests.map((request) => String(request._id)),
       );
       const trackingMap = new Map(
         trackings.map((tracking) => [tracking.requestId, tracking]),
       );
+      const exitTypes = organization?.offboarding?.offboardingTypes ?? [];
+      const exitReasons = organization?.offboarding?.exitReasons ?? [];
+
+      // The department is the one recorded on the exit request, so it is
+      // filtered here and the other filters on the employee record.
+      const { departmentCode, ...employeeQuery } = query;
+      const matching = this.filterEmployeeAnalysis(employees, employeeQuery);
+      const matchingIds = new Set(
+        matching.map((employee) => String(employee._id)),
+      );
+      const isFiltered = Object.values(employeeQuery).some(Boolean);
+      const employeeDepartments = new Map(
+        employees.map((employee) => [
+          String(employee._id),
+          employee.departmentCode,
+        ]),
+      );
+      const departmentOf = (employeeId: string, recorded?: string | null) =>
+        recorded ?? employeeDepartments.get(employeeId) ?? null;
 
       const records = requests
-        .map((request) =>
-          this.toExitRecord(
-            request,
-            trackingMap.get(String(request._id)) ?? null,
-            departmentMap,
-          ),
-        )
-        .filter((record) => this.matchesExitFilters(record, query))
-        .filter((record) => !query.status || record.status === query.status);
-
-      const total = records.length;
-      const statusCounts = new Map<string, number>();
-      const typeCounts = new Map<string, number>();
-      const reasonCounts = new Map<string, number>();
-      const departmentCounts = new Map<string, number>();
-
-      for (const record of records) {
-        this.increment(statusCounts, record.status);
-        this.increment(typeCounts, record.exitType?.label ?? 'unspecified');
-        this.increment(reasonCounts, record.exitReason?.label ?? 'unspecified');
-        this.increment(
-          departmentCounts,
-          record.departmentCode ?? 'unspecified',
-        );
-      }
-
-      const monthBuckets = this.buildMonthBuckets(range.start, range.end);
-      const trend = monthBuckets.map((bucket) => ({
-        month: bucket.key,
-        label: bucket.label,
-        exits: records.filter(
-          (record) =>
-            record.status === ExitRequestStatus.COMPLETED &&
-            this.isWithin(record.lastWorkingDayValue, bucket),
-        ).length,
-      }));
-
-      const today = this.startOfDay(new Date());
-      const upcoming = records
+        .map((request) => {
+          const tracking = trackingMap.get(String(request._id)) ?? null;
+          return {
+            status: this.toExitStatus(request.status, tracking),
+            employeeId: request.employeeId,
+            departmentCode: departmentOf(
+              request.employeeId,
+              request.employee?.departmentCode,
+            ),
+            departmentName: request.employee?.department ?? null,
+            type: this.resolveExitType(request, tracking),
+            reason: this.resolveExitReason(request, tracking),
+            lastWorkingDay: this.getLastWorkingDay(request),
+          };
+        })
         .filter(
           (record) =>
-            (record.status === ExitRequestStatus.PENDING ||
-              record.status === ExitRequestStatus.IN_PROGRESS) &&
-            record.lastWorkingDayValue != null &&
-            record.lastWorkingDayValue >= today &&
-            record.lastWorkingDayValue <= this.addDays(today, upcomingDays),
-        )
-        .sort(
-          (a, b) =>
-            (a.lastWorkingDayValue?.getTime() ?? 0) -
-            (b.lastWorkingDayValue?.getTime() ?? 0),
+            record.status !== ExitRequestStatus.CANCELLED &&
+            record.status !== ExitRequestStatus.REJECTED &&
+            (!isFiltered || matchingIds.has(record.employeeId)) &&
+            (!departmentCode || record.departmentCode === departmentCode),
         );
 
-      const completedRecords = records.filter(
-        (record) => record.status === ExitRequestStatus.COMPLETED,
+      const range = this.resolveLastTwelveMonths();
+      const exits = records.filter((record) =>
+        this.isWithin(record.lastWorkingDay, range),
+      );
+      const buckets = this.buildMonthBuckets(range.start, range.end);
+
+      // Exit types have no system key, so the two cards match on the label.
+      const countByTypeLabel = (label: string) => {
+        const type = exitTypes.find(
+          (item) => item.label.trim().toLowerCase() === label,
+        );
+        return type
+          ? exits.filter((exit) => exit.type?.id === type.id).length
+          : 0;
+      };
+
+      const matchingForHeadcount = matching.filter(
+        (employee) =>
+          !departmentCode || employee.departmentCode === departmentCode,
       );
 
-      const exitDurations = completedRecords
-        .map((record) => {
-          if (!record.completedAtValue || !record.createdAtValue) {
-            return null;
-          }
-          return this.daysBetween(
-            record.createdAtValue,
-            record.completedAtValue,
-          );
-        })
-        .filter((value): value is number => value != null);
-
-      const tenureAtExit = completedRecords
-        .map((record) => {
-          const employmentDate = record.request.employee?.employmentDate
-            ? new Date(record.request.employee.employmentDate)
-            : null;
-          const exitDate =
-            record.lastWorkingDayValue ?? record.completedAtValue;
-          if (!employmentDate || !exitDate) {
-            return null;
-          }
-          return this.monthsBetween(employmentDate, exitDate);
-        })
-        .filter((value): value is number => value != null);
-
-      const activeEmployees = employees.filter(
-        (employee) => employee.status !== EmployeeStatus.DRAFT,
-      ).length;
-
-      const sortedRecords = [...records].sort((a, b) => {
-        const aTime =
-          a.lastWorkingDayValue?.getTime() ?? a.createdAtValue?.getTime() ?? 0;
-        const bTime =
-          b.lastWorkingDayValue?.getTime() ?? b.createdAtValue?.getTime() ?? 0;
-        return bTime - aTime;
-      });
-
-      const { batch, limit } = this.resolvePagination(query);
-      const data = sortedRecords
-        .slice((batch - 1) * limit, batch * limit)
-        .map((record) => this.toExitView(record));
-
-      const completed = statusCounts.get(ExitRequestStatus.COMPLETED) ?? 0;
-      const onExit =
-        (statusCounts.get(ExitRequestStatus.PENDING) ?? 0) +
-        (statusCounts.get(ExitRequestStatus.IN_PROGRESS) ?? 0);
-
       return {
-        generatedAt: new Date().toISOString(),
         period: { startDate: range.startDate, endDate: range.endDate },
-        upcomingDays,
-        totals: {
-          total,
-          pending: statusCounts.get(ExitRequestStatus.PENDING) ?? 0,
-          inProgress: statusCounts.get(ExitRequestStatus.IN_PROGRESS) ?? 0,
-          completed,
-          cancelled: statusCounts.get(ExitRequestStatus.CANCELLED) ?? 0,
-          rejected: statusCounts.get(ExitRequestStatus.REJECTED) ?? 0,
-          onExit,
-          upcomingExits: upcoming.length,
-          attritionRate: this.percent(completed, activeEmployees),
-          averageExitDurationDays: this.roundDays(this.average(exitDurations)),
-          averageTenureMonths: this.average(tenureAtExit),
-        },
-        byStatus: this.toCountItems(statusCounts, total),
-        byExitType: this.toCountItems(typeCounts, total),
-        byExitReason: this.toCountItems(reasonCounts, total),
-        byDepartment: this.toExitDepartmentCounts(
-          departmentCounts,
-          departmentMap,
-          total,
+        totalExits: exits.length,
+        pendingRequests: records.filter(
+          (record) => record.status === ExitRequestStatus.PENDING,
+        ).length,
+        totalResignations: countByTypeLabel('resignation'),
+        totalTerminations: countByTypeLabel('termination'),
+        attritionRate: await this.getAttritionRate(
+          organizationId,
+          matchingForHeadcount,
+          buckets,
+          exits.length,
         ),
-        checklistCompletion: {
-          exitChecklist: this.average(
-            completedRecords.map((record) =>
-              this.progressPercent(record.tracking?.exitChecklist ?? []),
-            ),
-          ),
-          complianceChecklist: this.average(
-            completedRecords.map((record) =>
-              this.progressPercent(record.tracking?.complianceChecklist ?? []),
-            ),
-          ),
-          employerDocuments: this.average(
-            completedRecords.map((record) =>
-              this.progressPercent(record.tracking?.employerDocuments ?? []),
-            ),
-          ),
-        },
-        trend,
-        upcomingExits: upcoming.map((record) => ({
-          ...this.toExitView(record),
-          daysUntil: record.lastWorkingDayValue
-            ? this.daysBetween(today, record.lastWorkingDayValue)
-            : null,
+        exitTrend: buckets.map((bucket) => ({
+          month: bucket.key,
+          exitTypes: exitTypes.map((type) => ({
+            exitTypeId: type.id,
+            label: type.label,
+            count: exits.filter(
+              (exit) =>
+                exit.type?.id === type.id &&
+                this.isWithin(exit.lastWorkingDay, bucket),
+            ).length,
+          })),
         })),
-        data,
-        count: total,
-        page: batch,
-        limit,
+        topExitReasons: this.toTopExitReasons(
+          exits.map((exit) => exit.reason),
+          exitReasons,
+        ),
+        exitsByDepartment: this.toExitsByDepartment(
+          exits,
+          new Map(
+            departments.map((department) => [department.code, department.name]),
+          ),
+        ),
       };
     } catch (error: unknown) {
       this.handleError(error, this.getOffboardingAnalysis.name);
@@ -1100,12 +1017,7 @@ export class AnalyticsService {
     );
 
     for (const request of requests) {
-      const lastWorkingDay = this.parseDate(
-        this.detailString(
-          (request.details ?? {}) as Record<string, unknown>,
-          'terminationDate',
-        ) ?? this.formatDate(request.effectiveDate),
-      );
+      const lastWorkingDay = this.getLastWorkingDay(request);
       if (lastWorkingDay && !exitDates.has(request.employeeId)) {
         exitDates.set(request.employeeId, lastWorkingDay);
       }
@@ -1590,109 +1502,6 @@ export class AnalyticsService {
     };
   }
 
-  private toExitRecord(
-    request: EmployeeRequestDocument,
-    tracking: ExitTrackingDocument | null,
-    departmentMap: Map<string, string>,
-  ): ExitRecord {
-    const status = this.toExitStatus(request.status, tracking);
-    const lastWorkingDay =
-      this.detailString(
-        (request.details ?? {}) as Record<string, unknown>,
-        'terminationDate',
-      ) ?? this.formatDate(request.effectiveDate);
-    const lastWorkingDayValue = this.parseDate(lastWorkingDay, true);
-
-    return {
-      id: String(request._id),
-      employeeId: request.employeeId,
-      employeeUniqueId: request.employee?.employeeUniqueId ?? null,
-      employeeName: request.employee?.employeeName ?? null,
-      email: request.employee?.email ?? null,
-      departmentCode: request.employee?.departmentCode ?? null,
-      department:
-        request.employee?.department ??
-        (request.employee?.departmentCode
-          ? (departmentMap.get(request.employee.departmentCode) ?? null)
-          : null),
-      jobTitle: request.employee?.jobTitle ?? null,
-      exitType: this.resolveExitType(request, tracking),
-      exitReason: this.resolveExitReason(request, tracking),
-      lastWorkingDay,
-      status,
-      requestedAt: this.formatDateTime(request.createdAt),
-      completedAt: this.formatDateTime(tracking?.completedAt),
-      exitChecklistProgress: this.progressPercent(
-        tracking?.exitChecklist ?? [],
-      ),
-      complianceProgress: this.progressPercent(
-        tracking?.complianceChecklist ?? [],
-      ),
-      documentsProgress: this.progressPercent(
-        tracking?.employerDocuments ?? [],
-      ),
-      request,
-      tracking,
-      lastWorkingDayValue,
-      createdAtValue: request.createdAt ? new Date(request.createdAt) : null,
-      completedAtValue: tracking?.completedAt
-        ? new Date(tracking.completedAt)
-        : null,
-    };
-  }
-
-  private matchesExitFilters(
-    record: ExitRecord,
-    query: OffboardingAnalysisQueryDto,
-  ): boolean {
-    const search = query.search?.trim().toLowerCase();
-
-    if (query.employeeId && record.employeeId !== query.employeeId) {
-      return false;
-    }
-
-    if (
-      query.departmentCode &&
-      record.departmentCode !== query.departmentCode
-    ) {
-      return false;
-    }
-
-    if (!search) {
-      return true;
-    }
-
-    return [
-      record.employeeName,
-      record.email,
-      record.employeeUniqueId,
-      record.department,
-      record.jobTitle,
-    ].some((value) => value?.toLowerCase().includes(search));
-  }
-
-  private toExitView(record: ExitRecord): ExitAnalysisRecord {
-    return {
-      id: record.id,
-      employeeId: record.employeeId,
-      employeeUniqueId: record.employeeUniqueId,
-      employeeName: record.employeeName,
-      email: record.email,
-      departmentCode: record.departmentCode,
-      department: record.department,
-      jobTitle: record.jobTitle,
-      exitType: record.exitType,
-      exitReason: record.exitReason,
-      lastWorkingDay: record.lastWorkingDay,
-      status: record.status,
-      requestedAt: record.requestedAt,
-      completedAt: record.completedAt,
-      exitChecklistProgress: record.exitChecklistProgress,
-      complianceProgress: record.complianceProgress,
-      documentsProgress: record.documentsProgress,
-    };
-  }
-
   private toExitStatus(
     requestStatus: EmployeeRequestStatus | string,
     tracking?: ExitTrackingDocument | null,
@@ -1752,21 +1561,120 @@ export class AnalyticsService {
     return reason ? { id: null, label: reason } : null;
   }
 
-  private toExitDepartmentCounts(
-    counts: Map<string, number>,
-    departmentMap: Map<string, string>,
-    total: number,
-  ): AnalyticsCountItem[] {
-    return [...counts.entries()]
-      .map(([key, count]) => ({
-        key,
-        label:
-          departmentMap.get(key) ??
-          (key === 'unspecified' ? 'Unspecified' : key),
+  private splitWorkforce(employees: EmployeeDocument[]) {
+    return {
+      current: employees.filter(
+        (employee) =>
+          employee.status === EmployeeStatus.ACTIVE ||
+          employee.status === EmployeeStatus.ON_LEAVE,
+      ),
+      former: employees.filter(
+        (employee) => employee.status === EmployeeStatus.TERMINATED,
+      ),
+    };
+  }
+
+  /**
+   * Exits as a percentage of the average monthly headcount, capped at 100.
+   */
+  private async getAttritionRate(
+    organizationId: string,
+    employees: EmployeeDocument[],
+    buckets: AnalyticsMonthBucket[],
+    exits: number,
+  ): Promise<number> {
+    const { current, former } = this.splitWorkforce(employees);
+    const trend = this.buildHeadcountTrend(
+      buckets,
+      current,
+      former,
+      await this.findExitDates(organizationId, former),
+    );
+    const averageHeadcount =
+      trend.reduce((sum, month) => sum + month.headcount, 0) / trend.length;
+
+    return Math.min(this.percent(exits, averageHeadcount), 100);
+  }
+
+  /**
+   * Reasons recorded as free text only count when they match a configured one.
+   */
+  private toTopExitReasons(
+    reasons: ({ id: string | null; label: string } | null)[],
+    configured: { id: string; label: string }[],
+  ) {
+    const totals = new Map<string, { label: string; count: number }>();
+
+    for (const reason of reasons) {
+      if (!reason) continue;
+      const setting = configured.find((item) =>
+        reason.id
+          ? item.id === reason.id
+          : item.label.toLowerCase() === reason.label.toLowerCase(),
+      );
+      const id = reason.id ?? setting?.id;
+      if (!id) continue;
+
+      const entry = totals.get(id) ?? {
+        label: setting?.label ?? reason.label,
+        count: 0,
+      };
+      entry.count += 1;
+      totals.set(id, entry);
+    }
+
+    return [...totals.entries()]
+      .map(([exitReasonId, { label, count }]) => ({
+        exitReasonId,
+        label,
         count,
-        percentage: this.percent(count, total),
+        percentage: this.percent(count, reasons.length),
       }))
-      .sort((a, b) => b.count - a.count);
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+      .slice(0, TOP_EXIT_REASONS);
+  }
+
+  private toExitsByDepartment(
+    exits: {
+      departmentCode: string | null;
+      departmentName: string | null;
+    }[],
+    departmentNames: Map<string, string>,
+  ) {
+    const totals = new Map<string, { department: string; count: number }>();
+
+    for (const { departmentCode, departmentName } of exits) {
+      if (!departmentCode) continue;
+      const entry = totals.get(departmentCode) ?? {
+        department:
+          departmentNames.get(departmentCode) ??
+          departmentName ??
+          departmentCode,
+        count: 0,
+      };
+      entry.count += 1;
+      totals.set(departmentCode, entry);
+    }
+
+    return [...totals.entries()]
+      .map(([departmentCode, { department, count }]) => ({
+        departmentCode,
+        department,
+        count,
+        percentage: this.percent(count, exits.length),
+      }))
+      .sort(
+        (a, b) => b.count - a.count || a.department.localeCompare(b.department),
+      );
+  }
+
+  private getLastWorkingDay(request: EmployeeRequestDocument): Date | null {
+    return this.parseDate(
+      this.detailString(
+        (request.details ?? {}) as Record<string, unknown>,
+        'terminationDate',
+      ) ?? this.formatDate(request.effectiveDate),
+    );
   }
 
   private toCountItems(
@@ -1784,17 +1692,6 @@ export class AnalyticsService {
         percentage: this.percent(count, total),
       }))
       .sort((a, b) => b.count - a.count);
-  }
-
-  private countBy<T>(
-    items: T[],
-    keyFn: (item: T) => string,
-  ): Map<string, number> {
-    const counts = new Map<string, number>();
-    for (const item of items) {
-      this.increment(counts, keyFn(item));
-    }
-    return counts;
   }
 
   private increment(map: Map<string, number>, key: string, by = 1): void {
@@ -1839,6 +1736,17 @@ export class AnalyticsService {
       startDate: this.formatDate(start) as string,
       endDate: this.formatDate(end) as string,
     };
+  }
+
+  /** This month and the 11 before it, through the end of this month. */
+  private resolveLastTwelveMonths(): DateRange {
+    const today = new Date();
+    return this.resolveDateRange(
+      undefined,
+      this.formatDate(
+        new Date(today.getFullYear(), today.getMonth() + 1, 0),
+      ) as string,
+    );
   }
 
   private resolveYearRange(
@@ -1925,32 +1833,6 @@ export class AnalyticsService {
     return years;
   }
 
-  private monthsBetween(
-    from: Date | null | undefined,
-    to: Date,
-  ): number | null {
-    if (!from) return null;
-    const start = new Date(from);
-
-    if (Number.isNaN(start.getTime())) return null;
-
-    const months =
-      (to.getFullYear() - start.getFullYear()) * 12 +
-      (to.getMonth() - start.getMonth()) +
-      (to.getDate() - start.getDate()) / 30;
-
-    return Math.round(months * 10) / 10;
-  }
-
-  private progressPercent(items: { completed: boolean }[]): number {
-    if (!items || items.length === 0) {
-      return 0;
-    }
-
-    const completed = items.filter((item) => item.completed).length;
-    return Math.round((completed / items.length) * 100);
-  }
-
   private detailString(
     details: Record<string, unknown>,
     key: string,
@@ -1962,6 +1844,12 @@ export class AnalyticsService {
   private parseDate(value?: string | null, endOfDay = false): Date | null {
     if (!value) {
       return null;
+    }
+
+    // Stored exit dates are ISO date-times; older ones are YYYY-MM-DD.
+    if (value.includes('T')) {
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? null : date;
     }
 
     const [year, month, day] = value.split('-').map(Number);
