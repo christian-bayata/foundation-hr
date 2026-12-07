@@ -10,12 +10,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import {
-  EmployeeStatus,
-  EmployeeType,
-  JobType,
-  WorkMode,
-} from '../../employee/enum/employee.enum';
+import { EmployeeType, Religion } from '../../employee/enum/employee.enum';
 import { OnboardingStatus } from '../../onboarding/enum/onboarding-status.enum';
 import { LeaveRequestStatus } from '../../leave/enum/leave.enum';
 import { ExitRequestStatus } from '../../offboarding/enum/offboarding.enum';
@@ -66,26 +61,31 @@ export class AnalyticsDateRangeQueryDto extends AnalyticsBaseQueryDto {
   endDate?: string;
 }
 
-export class EmployeeAnalysisQueryDto extends AnalyticsDateRangeQueryDto {
+export class EmployeeAnalysisQueryDto {
   @IsOptional()
-  @IsEnum(EmployeeStatus, { message: 'Status is not valid.' })
-  status?: EmployeeStatus;
+  @IsString({ message: 'Search must be a string.' })
+  @MaxLength(120, { message: 'Search must be at most 120 characters.' })
+  search?: string;
+
+  @IsOptional()
+  @IsString({ message: 'Department code must be a string.' })
+  departmentCode?: string;
 
   @IsOptional()
   @IsEnum(EmployeeType, { message: 'Employee type is not valid.' })
   employeeType?: EmployeeType;
 
   @IsOptional()
-  @IsEnum(JobType, { message: 'Job type is not valid.' })
-  jobType?: JobType;
+  @IsEnum(Religion, { message: 'Religion is not valid.' })
+  religion?: Religion;
 
   @IsOptional()
-  @IsEnum(WorkMode, { message: 'Work mode is not valid.' })
-  workMode?: WorkMode;
+  @IsString({ message: 'State must be a string.' })
+  state?: string;
 
   @IsOptional()
-  @IsString({ message: 'Location must be a string.' })
-  location?: string;
+  @IsString({ message: 'Job title code must be a string.' })
+  jobTitleCode?: string;
 }
 
 export class OnboardingAnalysisQueryDto extends AnalyticsDateRangeQueryDto {

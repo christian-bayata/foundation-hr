@@ -5,7 +5,7 @@ import {
   EmployeeDocument,
   EmployeeOnboardingStep,
 } from '../employee/entity/employee.schema';
-import { EmployeeStatus, Sex } from '../employee/enum/employee.enum';
+import { EmployeeStatus } from '../employee/enum/employee.enum';
 import { EmployeeRepository } from '../employee/repository/employee.repository';
 import { LeaveBalanceDocument } from '../leave/entity/leave-balance.schema';
 import { LeaveRequestDocument } from '../leave/entity/leave-request.schema';
@@ -46,8 +46,12 @@ import {
   OnboardingAnalysisRecord,
 } from './interface/analytics.interface';
 import {
+  AGE_GROUPS,
   AnalyticsSection,
   ANALYTICS_SECTION_LABELS,
+  GENDER_LABELS,
+  JOB_TYPE_LABELS,
+  RELIGION_LABELS,
 } from './enum/analytics.enum';
 
 const DEFAULT_PAGE_SIZE = 10;
@@ -209,151 +213,62 @@ export class AnalyticsService {
   }
 
   /**
-   * @Responsibility: Headcount and demographic analysis for the organisation:
-   * status, department, job title, employment type, work mode, location, sex,
-   * age and tenure distributions, plus hiring trend and recent hires.
+   * @Responsibility: Chart data for the current (active or on leave) workforce:
+   * gender, 12 month headcount, religion, job type and age group. Every filter
+   * applies to every chart.
    */
   async getEmployeeAnalysis(
     organizationId: string,
     query: EmployeeAnalysisQueryDto,
   ) {
     try {
-      const range = this.resolveDateRange(query.startDate, query.endDate);
-      const [employees, departments, jobTitles] = await Promise.all([
-        this.employeeRepository.findByOrganization(organizationId),
-        this.organizationDepartmentRepository.findByOrganization(
-          organizationId,
-          'code name',
-        ),
-        this.jobTitleRepository.findByOrganization(organizationId, 'code name'),
-      ]);
-
-      const departmentMap = new Map(
-        departments.map((department) => [department.code, department.name]),
+      const matching = this.filterEmployeeAnalysis(
+        await this.employeeRepository.findByOrganization(organizationId),
+        query,
       );
-      const jobTitleMap = new Map(
-        jobTitles.map((jobTitle) => [jobTitle.code, jobTitle.name]),
+      const current = matching.filter(
+        (employee) =>
+          employee.status === EmployeeStatus.ACTIVE ||
+          employee.status === EmployeeStatus.ON_LEAVE,
       );
-
-      const filtered = this.filterEmployees(employees, query);
-      const total = filtered.length;
-
-      const statusCounts = new Map<string, number>();
-      const employeeTypeCounts = new Map<string, number>();
-      const jobTypeCounts = new Map<string, number>();
-      const workModeCounts = new Map<string, number>();
-      const sexCounts = new Map<string, number>();
-      const ageBandCounts = new Map<string, number>();
-      const tenureBandCounts = new Map<string, number>();
-
-      for (const employee of filtered) {
-        this.increment(statusCounts, employee.status || 'unspecified');
-        this.increment(
-          employeeTypeCounts,
-          employee.employeeType || 'unspecified',
-        );
-        this.increment(jobTypeCounts, employee.jobType || 'unspecified');
-        this.increment(workModeCounts, employee.workMode || 'unspecified');
-        this.increment(
-          sexCounts,
-          employee.personalDetails?.sex || 'unspecified',
-        );
-        this.increment(
-          ageBandCounts,
-          this.getAgeBand(employee.personalDetails?.dateOfBirth ?? null),
-        );
-        this.increment(
-          tenureBandCounts,
-          this.getTenureBand(employee.employmentDate),
-        );
-      }
-
-      const statusTotals = {
-        draft: statusCounts.get(EmployeeStatus.DRAFT) ?? 0,
-        active: statusCounts.get(EmployeeStatus.ACTIVE) ?? 0,
-        onLeave: statusCounts.get(EmployeeStatus.ON_LEAVE) ?? 0,
-        suspended: statusCounts.get(EmployeeStatus.SUSPENDED) ?? 0,
-        terminated: statusCounts.get(EmployeeStatus.TERMINATED) ?? 0,
-      };
-
-      const hiresInRange = filtered.filter((employee) =>
-        this.isWithin(employee.employmentDate, range),
+      const former = matching.filter(
+        (employee) => employee.status === EmployeeStatus.TERMINATED,
       );
+      const exitDates = await this.findExitDates(organizationId, former);
 
-      const monthBuckets = this.buildMonthBuckets(range.start, range.end);
-      const trend = monthBuckets.map((bucket) => {
-        const hires = filtered.filter((employee) =>
-          this.isWithin(employee.employmentDate, bucket),
-        ).length;
-        const headcount = filtered.filter((employee) => {
-          if (!employee.employmentDate) return false;
-          return new Date(employee.employmentDate) <= bucket.end;
-        }).length;
-
-        return {
-          month: bucket.key,
-          label: bucket.label,
-          hires,
-          headcount,
-        };
-      });
-
-      const sortedByEmploymentDate = [...filtered].sort((a, b) => {
-        const aTime = a.employmentDate
-          ? new Date(a.employmentDate).getTime()
-          : 0;
-        const bTime = b.employmentDate
-          ? new Date(b.employmentDate).getTime()
-          : 0;
-        return bTime - aTime;
-      });
-
-      const { batch, limit } = this.resolvePagination(query);
-      const data = sortedByEmploymentDate
-        .slice((batch - 1) * limit, batch * limit)
-        .map((employee) =>
-          this.toEmployeeAnalysisRow(employee, departmentMap, jobTitleMap),
-        );
+      const today = new Date();
+      const range = this.resolveDateRange(
+        undefined,
+        this.formatDate(
+          new Date(today.getFullYear(), today.getMonth() + 1, 0),
+        ) as string,
+      );
 
       return {
-        generatedAt: new Date().toISOString(),
         period: { startDate: range.startDate, endDate: range.endDate },
-        totals: {
-          total,
-          ...statusTotals,
-          newHires: hiresInRange.length,
-          turnoverRate: this.percent(statusTotals.terminated, total),
-          averageTenureMonths: this.average(
-            filtered
-              .map((employee) =>
-                this.monthsBetween(employee.employmentDate, new Date()),
-              )
-              .filter((value): value is number => value != null),
-          ),
-        },
-        byStatus: this.toCountItems(statusCounts, total),
-        byDepartment: this.toDepartmentCounts(filtered, departmentMap),
-        byJobTitle: this.toJobTitleCounts(filtered, jobTitleMap),
-        byEmploymentType: this.toCountItems(employeeTypeCounts, total),
-        byJobType: this.toCountItems(jobTypeCounts, total),
-        byWorkMode: this.toCountItems(workModeCounts, total),
-        byLocation: this.toCountItems(
-          this.countBy(filtered, (employee) =>
-            this.normaliseKey(employee.location),
-          ),
-          total,
+        totalEmployees: current.length,
+        genderDistribution: this.toDistribution(
+          current,
+          GENDER_LABELS,
+          (employee) => employee.personalDetails?.sex,
+        ).map(({ value, ...item }) => ({ gender: value, ...item })),
+        employmentTrend: this.buildHeadcountTrend(
+          this.buildMonthBuckets(range.start, range.end),
+          current,
+          former,
+          exitDates,
         ),
-        bySex: this.toCountItems(sexCounts, total, {
-          [Sex.MALE]: 'Male',
-          [Sex.FEMALE]: 'Female',
-        }),
-        byAgeBand: this.toCountItems(ageBandCounts, total),
-        byTenureBand: this.toCountItems(tenureBandCounts, total),
-        trend,
-        data,
-        count: total,
-        page: batch,
-        limit,
+        workforceDiversity: this.toDistribution(
+          current,
+          RELIGION_LABELS,
+          (employee) => employee.personalDetails?.religion,
+        ).map(({ value, ...item }) => ({ religion: value, ...item })),
+        employmentType: this.toDistribution(
+          current,
+          JOB_TYPE_LABELS,
+          (employee) => employee.jobType,
+        ).map(({ value, ...item }) => ({ jobType: value, ...item })),
+        ageGroups: this.toAgeGroups(current),
       };
     } catch (error: unknown) {
       this.handleError(error, this.getEmployeeAnalysis.name);
@@ -1030,15 +945,9 @@ export class AnalyticsService {
       search?: string;
       departmentCode?: string;
       jobTitleCode?: string;
-      status?: string;
-      employeeType?: string;
-      jobType?: string;
-      workMode?: string;
-      location?: string;
     },
   ): EmployeeDocument[] {
     const search = query.search?.trim().toLowerCase();
-    const location = query.location?.trim().toLowerCase();
 
     return employees
       .filter(
@@ -1049,21 +958,6 @@ export class AnalyticsService {
       .filter(
         (employee) =>
           !query.jobTitleCode || employee.jobTitleCode === query.jobTitleCode,
-      )
-      .filter((employee) => !query.status || employee.status === query.status)
-      .filter(
-        (employee) =>
-          !query.employeeType || employee.employeeType === query.employeeType,
-      )
-      .filter(
-        (employee) => !query.jobType || employee.jobType === query.jobType,
-      )
-      .filter(
-        (employee) => !query.workMode || employee.workMode === query.workMode,
-      )
-      .filter(
-        (employee) =>
-          !location || (employee.location ?? '').toLowerCase() === location,
       )
       .filter((employee) => {
         if (!search) return true;
@@ -1078,34 +972,154 @@ export class AnalyticsService {
       });
   }
 
-  private toEmployeeAnalysisRow(
-    employee: EmployeeDocument,
-    departmentMap: Map<string, string>,
-    jobTitleMap: Map<string, string>,
+  private filterEmployeeAnalysis(
+    employees: EmployeeDocument[],
+    query: EmployeeAnalysisQueryDto,
+  ): EmployeeDocument[] {
+    const search = query.search?.trim().toLowerCase();
+    const state = query.state?.trim().toLowerCase();
+
+    return employees.filter(
+      (employee) =>
+        (!query.departmentCode ||
+          employee.departmentCode === query.departmentCode) &&
+        (!query.jobTitleCode || employee.jobTitleCode === query.jobTitleCode) &&
+        (!query.employeeType || employee.employeeType === query.employeeType) &&
+        (!query.religion ||
+          employee.personalDetails?.religion === query.religion) &&
+        (!state ||
+          employee.homeAddress?.state?.trim().toLowerCase() === state) &&
+        (!search ||
+          [this.getEmployeeName(employee), employee.email].some((value) =>
+            value?.toLowerCase().includes(search),
+          )),
+    );
+  }
+
+  /**
+   * Percentages are out of the employees that have a value for the chart.
+   */
+  private toDistribution<T extends string>(
+    employees: EmployeeDocument[],
+    labels: Record<T, string>,
+    pick: (employee: EmployeeDocument) => T | null | undefined,
   ) {
-    return {
-      employeeId: String(employee._id),
-      employeeUniqueId: employee.employeeUniqueId ?? null,
-      employeeName: this.getEmployeeName(employee),
-      email: employee.email,
-      avatarUrl: employee.avatarUrl ?? null,
-      departmentCode: employee.departmentCode ?? null,
-      department: employee.departmentCode
-        ? (departmentMap.get(employee.departmentCode) ?? null)
-        : null,
-      jobTitleCode: employee.jobTitleCode ?? null,
-      jobTitle: employee.jobTitleCode
-        ? (jobTitleMap.get(employee.jobTitleCode) ?? null)
-        : null,
-      employmentDate: this.formatDate(employee.employmentDate),
-      status: employee.status,
-      employeeType: employee.employeeType ?? null,
-      jobType: employee.jobType ?? null,
-      workMode: employee.workMode ?? null,
-      location: employee.location ?? null,
-      ageBand: this.getAgeBand(employee.personalDetails?.dateOfBirth ?? null),
-      tenureBand: this.getTenureBand(employee.employmentDate),
-    };
+    const values = Object.keys(labels) as T[];
+    const counts = values.map(
+      (value) =>
+        employees.filter((employee) => pick(employee) === value).length,
+    );
+    const total = counts.reduce((sum, count) => sum + count, 0);
+
+    return values.map((value, index) => ({
+      value,
+      label: labels[value],
+      count: counts[index],
+      percentage: this.percent(counts[index], total),
+    }));
+  }
+
+  private toAgeGroups(employees: EmployeeDocument[]) {
+    const today = new Date();
+    const ages = employees.flatMap((employee) => {
+      const dateOfBirth = employee.personalDetails?.dateOfBirth;
+      return dateOfBirth
+        ? [this.yearsBetween(new Date(dateOfBirth), today)]
+        : [];
+    });
+
+    return AGE_GROUPS.map(({ ageGroup, min, max }) => ({
+      ageGroup,
+      label: ageGroup,
+      count: ages.filter((age) => age >= min && age <= max).length,
+    }));
+  }
+
+  /**
+   * Headcount on the last day of each month, or today for the current month.
+   * Former employees count in past months up to their last working day.
+   */
+  private buildHeadcountTrend(
+    buckets: AnalyticsMonthBucket[],
+    current: EmployeeDocument[],
+    former: EmployeeDocument[],
+    exitDates: Map<string, Date>,
+  ) {
+    const now = new Date();
+
+    return buckets.map((bucket) => {
+      const isCurrentMonth = bucket.end >= now;
+      const asOf = isCurrentMonth ? now : bucket.end;
+      const employed = isCurrentMonth
+        ? current
+        : [
+            ...current,
+            ...former.filter((employee) => {
+              const exitDate = exitDates.get(String(employee._id));
+              return exitDate != null && exitDate >= this.startOfDay(asOf);
+            }),
+          ];
+
+      return {
+        month: bucket.key,
+        headcount: employed.filter(
+          (employee) =>
+            employee.employmentDate != null &&
+            new Date(employee.employmentDate) <= asOf,
+        ).length,
+      };
+    });
+  }
+
+  /**
+   * Last working day per terminated employee, from their latest termination
+   * request, falling back to when the employee record was last updated.
+   */
+  private async findExitDates(
+    organizationId: string,
+    employees: EmployeeDocument[],
+  ): Promise<Map<string, Date>> {
+    const exitDates = new Map<string, Date>();
+    if (employees.length === 0) {
+      return exitDates;
+    }
+
+    const requests = await this.requestRepository.findAll(
+      {
+        organizationId,
+        requestType: RequestType.EMPLOYEE_TERMINATION,
+        employeeId: { $in: employees.map((employee) => String(employee._id)) },
+        status: {
+          $nin: [
+            EmployeeRequestStatus.CANCELLED,
+            EmployeeRequestStatus.REJECTED,
+          ],
+        },
+      } as QueryFilter<EmployeeRequestDocument>,
+      { createdAt: -1 },
+    );
+
+    for (const request of requests) {
+      const lastWorkingDay = this.parseDate(
+        this.detailString(
+          (request.details ?? {}) as Record<string, unknown>,
+          'terminationDate',
+        ) ?? this.formatDate(request.effectiveDate),
+      );
+      if (lastWorkingDay && !exitDates.has(request.employeeId)) {
+        exitDates.set(request.employeeId, lastWorkingDay);
+      }
+    }
+
+    for (const employee of employees) {
+      const id = String(employee._id);
+      const { updatedAt } = employee as EmployeeDocument & { updatedAt?: Date };
+      if (!exitDates.has(id) && updatedAt) {
+        exitDates.set(id, new Date(updatedAt));
+      }
+    }
+
+    return exitDates;
   }
 
   private toOnboardingRecord(
@@ -1755,38 +1769,6 @@ export class AnalyticsService {
       .sort((a, b) => b.count - a.count);
   }
 
-  private toDepartmentCounts(
-    employees: EmployeeDocument[],
-    departmentMap: Map<string, string>,
-  ): AnalyticsCountItem[] {
-    const counts = this.countBy(
-      employees,
-      (employee) => employee.departmentCode ?? 'unspecified',
-    );
-
-    return this.toCountItems(
-      counts,
-      employees.length,
-      Object.fromEntries(departmentMap),
-    );
-  }
-
-  private toJobTitleCounts(
-    employees: EmployeeDocument[],
-    jobTitleMap: Map<string, string>,
-  ): AnalyticsCountItem[] {
-    const counts = this.countBy(
-      employees,
-      (employee) => employee.jobTitleCode ?? 'unspecified',
-    );
-
-    return this.toCountItems(
-      counts,
-      employees.length,
-      Object.fromEntries(jobTitleMap),
-    );
-  }
-
   private toCountItems(
     counts: Map<string, number>,
     total: number,
@@ -1930,34 +1912,6 @@ export class AnalyticsService {
     if (Number.isNaN(date.getTime())) return false;
 
     return date >= range.start && date <= range.end;
-  }
-
-  private getAgeBand(dateOfBirth: Date | null): string {
-    if (!dateOfBirth) {
-      return 'unspecified';
-    }
-
-    const age = this.yearsBetween(new Date(dateOfBirth), new Date());
-
-    if (age < 25) return 'under 25';
-    if (age < 35) return '25 - 34';
-    if (age < 45) return '35 - 44';
-    if (age < 55) return '45 - 54';
-    return '55+';
-  }
-
-  private getTenureBand(employmentDate: Date | null): string {
-    const months = this.monthsBetween(employmentDate, new Date());
-
-    if (months == null) {
-      return 'unspecified';
-    }
-
-    if (months < 12) return 'under 1 year';
-    if (months < 24) return '1 - 2 years';
-    if (months < 60) return '2 - 5 years';
-    if (months < 120) return '5 - 10 years';
-    return '10+ years';
   }
 
   private yearsBetween(from: Date, to: Date): number {
@@ -2122,11 +2076,6 @@ export class AnalyticsService {
     return value
       .replace(/[_-]+/g, ' ')
       .replace(/\b\w/g, (character) => character.toUpperCase());
-  }
-
-  private normaliseKey(value?: string | null): string {
-    const trimmed = value?.trim();
-    return trimmed ? trimmed : 'unspecified';
   }
 
   private balanceKey(employeeId: string, leaveCategoryId: string): string {
