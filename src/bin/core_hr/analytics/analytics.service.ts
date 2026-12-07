@@ -7,21 +7,20 @@ import {
 } from '../employee/entity/employee.schema';
 import { EmployeeStatus } from '../employee/enum/employee.enum';
 import { EmployeeRepository } from '../employee/repository/employee.repository';
-import { LeaveBalanceDocument } from '../leave/entity/leave-balance.schema';
-import { LeaveRequestDocument } from '../leave/entity/leave-request.schema';
 import { LeaveRequestStatus } from '../leave/enum/leave.enum';
 import { LeaveBalanceRepository } from '../leave/repository/leave-balance.repository';
 import { LeaveRequestRepository } from '../leave/repository/leave-request.repository';
 import {
   buildEmployeeLeaveBalances,
   DEFAULT_LEAVE_BALANCE,
-  LeaveTypeBalance,
+  leaveBalanceKey,
+  roundDays,
 } from '../leave/util/leave-balance.util';
+import { LeaveDayUsage, toLeaveDayUsage } from '../leave/util/leave-usage.util';
 import { ExitTrackingDocument } from '../offboarding/entity/exit-tracking.schema';
 import { ExitRequestStatus } from '../offboarding/enum/offboarding.enum';
 import { ExitTrackingRepository } from '../offboarding/repository/exit-tracking.repository';
 import { LeaveCategory } from '../organization/entity/organization.schema';
-import { JobTitleRepository } from '../organization/repository/job-title.repository';
 import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
 import { OrganizationRepository } from '../organization/repository/organization.repository';
 import { EmployeeRequestDocument } from '../request/entity/request.schema';
@@ -50,24 +49,13 @@ import {
   RELIGION_LABELS,
 } from './enum/analytics.enum';
 
-const DEFAULT_PAGE_SIZE = 10;
 const MAX_MONTH_BUCKETS = 36;
-const UPCOMING_LEAVE_DAYS = 30;
+const TOP_LEAVE_UTILISERS = 6;
 const TOP_EXIT_REASONS = 6;
 
 interface DateRange extends AnalyticsPeriod {
   start: Date;
   end: Date;
-}
-
-interface LeaveCategoryTotals {
-  leaveCategoryId: string;
-  label: string;
-  entitledDays: number;
-  usedDays: number;
-  pendingDays: number;
-  remainingDays: number;
-  utilizationRate: number;
 }
 
 @Injectable()
@@ -81,8 +69,6 @@ export class AnalyticsService {
     private readonly organizationRepository: OrganizationRepository,
     @Inject(OrganizationDepartmentRepository)
     private readonly organizationDepartmentRepository: OrganizationDepartmentRepository,
-    @Inject(JobTitleRepository)
-    private readonly jobTitleRepository: JobTitleRepository,
     @Inject(LeaveRequestRepository)
     private readonly leaveRequestRepository: LeaveRequestRepository,
     @Inject(LeaveBalanceRepository)
@@ -367,58 +353,35 @@ export class AnalyticsService {
   }
 
   /**
-   * @Responsibility: Leave analysis for a year: utilisation, category and
-   * department breakdowns, monthly volume, top leave takers, upcoming approved
-   * leaves and the paginated per-employee balance list.
+   * @Responsibility: Leave report: request counts by status and approved leave
+   * per type over the last 12 months, current year utilisation and top
+   * utilisers, and days used by department. Every filter applies to every
+   * section.
    */
   async getLeaveAnalysis(organizationId: string, query: LeaveAnalysisQueryDto) {
     try {
-      const year = query.year ?? new Date().getFullYear();
-      const range = this.resolveYearRange(year, query.startDate, query.endDate);
-
-      const [organization, employees, departments, jobTitles] =
-        await Promise.all([
-          this.organizationRepository.findOrg(
-            { _id: organizationId },
-            'leaveManagement leaveEntitlement',
-          ),
-          this.employeeRepository.findByOrganization(organizationId),
-          this.organizationDepartmentRepository.findByOrganization(
-            organizationId,
-            'code name',
-          ),
-          this.jobTitleRepository.findByOrganization(
-            organizationId,
-            'code name',
-          ),
-        ]);
-
+      const [organization, allEmployees, departments] = await Promise.all([
+        this.organizationRepository.findOrg(
+          { _id: organizationId },
+          'leaveManagement leaveEntitlement',
+        ),
+        this.employeeRepository.findByOrganization(organizationId),
+        this.organizationDepartmentRepository.findByOrganization(
+          organizationId,
+          'code name',
+        ),
+      ]);
       const categories: LeaveCategory[] =
         organization?.leaveManagement?.leaveCategories ?? [];
       const leaveBalance =
         organization?.leaveEntitlement?.leaveBalance ?? DEFAULT_LEAVE_BALANCE;
-      const departmentMap = new Map(
-        departments.map((department) => [department.code, department.name]),
-      );
-      const jobTitleMap = new Map(
-        jobTitles.map((jobTitle) => [jobTitle.code, jobTitle.name]),
-      );
 
-      const filteredEmployees = this.filterEmployees(
-        employees.filter(
-          (employee) => employee.status !== EmployeeStatus.DRAFT,
-        ),
-        {
-          search: query.search,
-          departmentCode: query.departmentCode,
-          jobTitleCode: query.jobTitleCode,
-        },
+      const employees = this.filterEmployeeAnalysis(allEmployees, query).filter(
+        (employee) => employee.status !== EmployeeStatus.DRAFT,
       );
-      const employeeIds = filteredEmployees.map((employee) =>
-        String(employee._id),
-      );
-
-      const [balances, allRequests, upcomingLeaves] = await Promise.all([
+      const employeeIds = employees.map((employee) => String(employee._id));
+      const year = new Date().getFullYear();
+      const [balances, requests] = await Promise.all([
         this.leaveBalanceRepository.findForEmployeesYear(
           organizationId,
           employeeIds,
@@ -428,181 +391,85 @@ export class AnalyticsService {
           {
             organizationId,
             employeeId: { $in: employeeIds },
-            startDate: { $lte: range.end },
-            endDate: { $gte: range.start },
+            status: { $ne: LeaveRequestStatus.CANCELLED },
           },
           { startDate: 1 },
-        ),
-        this.leaveRequestRepository.findAll(
-          {
-            organizationId,
-            employeeId: { $in: employeeIds },
-            status: LeaveRequestStatus.APPROVED,
-            startDate: {
-              $gte: this.startOfDay(new Date()),
-              $lte: this.addDays(new Date(), UPCOMING_LEAVE_DAYS),
-            },
-          },
-          { startDate: 1 },
-          10,
         ),
       ]);
 
-      const requests = query.status
-        ? allRequests.filter((request) => request.status === query.status)
-        : allRequests;
+      const range = this.resolveLastTwelveMonths();
+      const submitted = requests.filter((request) =>
+        this.isWithin(request.requestedAt ?? request.createdAt, range),
+      );
+      const countByStatus = (status: LeaveRequestStatus) =>
+        submitted.filter((request) => request.status === status).length;
+      const approvedLeaves = countByStatus(LeaveRequestStatus.APPROVED);
+      const pendingLeaves = countByStatus(LeaveRequestStatus.PENDING);
+      const deniedLeaves = countByStatus(LeaveRequestStatus.REJECTED);
+      const approved = requests.filter(
+        (request) => request.status === LeaveRequestStatus.APPROVED,
+      );
 
+      // Balances are annual: only leave that touches this year counts.
+      const yearRequests = requests.filter(
+        (request) =>
+          new Date(request.startDate) <= new Date(year, 11, 31, 23, 59, 59) &&
+          new Date(request.endDate) >= new Date(year, 0, 1),
+      );
       const balanceMap = new Map(
         balances.map((balance) => [
-          this.balanceKey(balance.employeeId, balance.leaveCategoryId),
+          leaveBalanceKey(balance.employeeId, balance.leaveCategoryId),
           balance,
         ]),
       );
-
-      const categoryTotals = this.buildLeaveCategoryTotals(
-        categories,
-        filteredEmployees,
-        balanceMap,
-        requests,
-        leaveBalance,
-      );
-
-      const totals = this.buildLeaveTotals(
-        filteredEmployees,
-        categories,
-        balanceMap,
-        requests,
-        leaveBalance,
-      );
-
-      const today = this.startOfDay(new Date());
-      const onLeaveToday = new Set(
-        allRequests
-          .filter(
-            (request) =>
-              request.status === LeaveRequestStatus.APPROVED &&
-              this.startOfDay(request.startDate) <= today &&
-              this.startOfDay(request.endDate) >= today,
-          )
-          .map((request) => request.employeeId),
-      );
-
-      const monthBuckets = this.buildMonthBuckets(range.start, range.end);
-      const trend = monthBuckets.map((bucket) => {
-        const monthly = requests.filter((request) =>
-          this.isWithin(request.startDate, bucket),
-        );
-        const approved = monthly.filter(
-          (request) => request.status === LeaveRequestStatus.APPROVED,
-        );
-        const pending = monthly.filter(
-          (request) => request.status === LeaveRequestStatus.PENDING,
-        );
-        const rejected = monthly.filter(
-          (request) => request.status === LeaveRequestStatus.REJECTED,
-        );
-        const cancelled = monthly.filter(
-          (request) => request.status === LeaveRequestStatus.CANCELLED,
-        );
-
-        return {
-          month: bucket.key,
-          label: bucket.label,
-          requestCount: monthly.length,
-          approvedDays: this.roundDays(
-            approved.reduce(
-              (total, request) => total + request.durationDays,
-              0,
-            ),
-          ),
-          pendingDays: this.roundDays(
-            pending.reduce((total, request) => total + request.durationDays, 0),
-          ),
-          rejectedDays: this.roundDays(
-            rejected.reduce(
-              (total, request) => total + request.durationDays,
-              0,
-            ),
-          ),
-          cancelledDays: this.roundDays(
-            cancelled.reduce(
-              (total, request) => total + request.durationDays,
-              0,
-            ),
-          ),
-        };
-      });
-
-      const departmentTotals = this.buildLeaveDepartmentTotals(
-        filteredEmployees,
-        categories,
-        balanceMap,
-        requests,
-        departmentMap,
-        leaveBalance,
-      );
-
-      const topTakers = this.buildTopLeaveTakers(requests, 5);
-
-      const sortedEmployees = [...filteredEmployees].sort((a, b) =>
-        this.getEmployeeName(a).localeCompare(this.getEmployeeName(b)),
-      );
-
-      const { batch, limit } = this.resolvePagination(query);
-      const data = sortedEmployees
-        .slice((batch - 1) * limit, batch * limit)
-        .map((employee) =>
-          this.toLeaveEmployeeSummary(
-            employee,
-            categories,
-            balanceMap,
-            requests,
-            departmentMap,
-            jobTitleMap,
-            leaveBalance,
-          ),
-        );
+      const utilisation = employees.map((employee) => ({
+        employee,
+        ...buildEmployeeLeaveBalances(
+          String(employee._id),
+          categories,
+          balanceMap,
+          yearRequests,
+          leaveBalance,
+        ).totals,
+      }));
+      const totalDays = (pick: (row: (typeof utilisation)[number]) => number) =>
+        utilisation.reduce((sum, row) => sum + pick(row), 0);
 
       return {
-        generatedAt: new Date().toISOString(),
-        year,
         period: { startDate: range.startDate, endDate: range.endDate },
-        totals: {
-          totalEmployees: totals.totalEmployees,
-          entitledDays: totals.entitledDays,
-          usedDays: totals.usedDays,
-          pendingDays: totals.pendingDays,
-          remainingDays: totals.remainingDays,
-          utilizationRate: this.percent(totals.usedDays, totals.entitledDays),
-          totalRequests: requests.length,
-          approvedRequests: requests.filter(
-            (request) => request.status === LeaveRequestStatus.APPROVED,
-          ).length,
-          pendingRequests: requests.filter(
-            (request) => request.status === LeaveRequestStatus.PENDING,
-          ).length,
-          rejectedRequests: requests.filter(
-            (request) => request.status === LeaveRequestStatus.REJECTED,
-          ).length,
-          cancelledRequests: requests.filter(
-            (request) => request.status === LeaveRequestStatus.CANCELLED,
-          ).length,
-          onLeaveToday: onLeaveToday.size,
-          averageDurationDays: this.roundDays(
-            this.average(requests.map((request) => request.durationDays)),
+        totalLeaveRequests: approvedLeaves + pendingLeaves + deniedLeaves,
+        approvedLeaves,
+        pendingLeaves,
+        deniedLeaves,
+        leaveUtilisationRate: Math.min(
+          this.percent(
+            totalDays((row) => row.usedDays),
+            totalDays((row) => row.entitledDays),
           ),
-        },
-        byCategory: categoryTotals,
-        byDepartment: departmentTotals,
-        byMonth: trend,
-        topTakers,
-        upcomingLeaves: upcomingLeaves.map((request) =>
-          this.toLeaveRequestView(request),
+          100,
         ),
-        data,
-        count: filteredEmployees.length,
-        page: batch,
-        limit,
+        leaveTrend: this.buildMonthBuckets(range.start, range.end).map(
+          (bucket) => ({
+            month: bucket.key,
+            leaveTypes: categories.map((category) => ({
+              leaveCategoryId: category.id,
+              label: category.label,
+              count: approved.filter(
+                (request) =>
+                  request.leaveCategoryId === category.id &&
+                  this.isWithin(request.startDate, bucket),
+              ).length,
+            })),
+          }),
+        ),
+        topLeaveUtilisers: this.toTopLeaveUtilisers(utilisation),
+        leaveUsageByDepartment: this.toLeaveUsageByDepartment(
+          toLeaveDayUsage(approved, range.start, range.end),
+          employees,
+          new Map(
+            departments.map((department) => [department.code, department.name]),
+          ),
+        ),
       };
     } catch (error: unknown) {
       this.handleError(error, this.getLeaveAnalysis.name);
@@ -767,39 +634,6 @@ export class AnalyticsService {
         ? new Date(lastActivityAt).toISOString()
         : null,
     };
-  }
-
-  private filterEmployees(
-    employees: EmployeeDocument[],
-    query: {
-      search?: string;
-      departmentCode?: string;
-      jobTitleCode?: string;
-    },
-  ): EmployeeDocument[] {
-    const search = query.search?.trim().toLowerCase();
-
-    return employees
-      .filter(
-        (employee) =>
-          !query.departmentCode ||
-          employee.departmentCode === query.departmentCode,
-      )
-      .filter(
-        (employee) =>
-          !query.jobTitleCode || employee.jobTitleCode === query.jobTitleCode,
-      )
-      .filter((employee) => {
-        if (!search) return true;
-        return [
-          this.getEmployeeName(employee),
-          employee.email,
-          employee.employeeId,
-          employee.employeeUniqueId,
-          employee.departmentCode,
-          employee.jobTitleCode,
-        ].some((value) => value?.toLowerCase().includes(search));
-      });
   }
 
   private filterEmployeeAnalysis(
@@ -992,259 +826,65 @@ export class AnalyticsService {
       );
   }
 
-  private buildLeaveCategoryTotals(
-    categories: LeaveCategory[],
-    employees: EmployeeDocument[],
-    balanceMap: Map<string, LeaveBalanceDocument>,
-    requests: LeaveRequestDocument[],
-    leaveBalance: number,
-  ): LeaveCategoryTotals[] {
-    const employeeRows = employees.map(
-      (employee) =>
-        buildEmployeeLeaveBalances(
-          String(employee._id),
-          categories,
-          balanceMap,
-          requests,
-          leaveBalance,
-        ).leaveBalances,
-    );
-
-    return categories.map((category, index) => {
-      const total = (pick: (row: LeaveTypeBalance) => number) =>
-        this.roundDays(
-          employeeRows.reduce((sum, rows) => sum + pick(rows[index]), 0),
-        );
-      const entitledDays = total(
-        (row) => row.entitledDays + row.carriedOverDays + row.adjustmentDays,
-      );
-      const usedDays = total((row) => row.usedDays);
-
-      return {
-        leaveCategoryId: category.id,
-        label: category.label,
-        entitledDays,
+  private toTopLeaveUtilisers(
+    rows: {
+      employee: EmployeeDocument;
+      usedDays: number;
+      entitledDays: number;
+    }[],
+  ) {
+    return rows
+      .filter((row) => row.usedDays > 0 && row.entitledDays > 0)
+      .map(({ employee, usedDays, entitledDays }) => ({
+        employeeId: String(employee._id),
+        employeeName: this.getEmployeeName(employee),
+        avatarUrl: employee.avatarUrl ?? null,
         usedDays,
-        pendingDays: total((row) => row.pendingDays),
-        remainingDays: total((row) => row.remainingDays),
-        utilizationRate: this.percent(usedDays, entitledDays),
-      };
-    });
-  }
-
-  private buildLeaveTotals(
-    employees: EmployeeDocument[],
-    categories: LeaveCategory[],
-    balanceMap: Map<string, LeaveBalanceDocument>,
-    requests: LeaveRequestDocument[],
-    leaveBalance: number,
-  ) {
-    let entitledDays = 0;
-    let usedDays = 0;
-    let pendingDays = 0;
-
-    for (const employee of employees) {
-      entitledDays += buildEmployeeLeaveBalances(
-        String(employee._id),
-        categories,
-        balanceMap,
-        requests,
-        leaveBalance,
-      ).totals.entitledDays;
-    }
-
-    for (const request of requests) {
-      if (request.status === LeaveRequestStatus.APPROVED) {
-        usedDays += request.durationDays;
-      } else if (request.status === LeaveRequestStatus.PENDING) {
-        pendingDays += request.durationDays;
-      }
-    }
-
-    return {
-      totalEmployees: employees.length,
-      entitledDays: this.roundDays(entitledDays),
-      usedDays: this.roundDays(usedDays),
-      pendingDays: this.roundDays(pendingDays),
-      remainingDays: this.roundDays(entitledDays - usedDays - pendingDays),
-    };
-  }
-
-  private buildLeaveDepartmentTotals(
-    employees: EmployeeDocument[],
-    categories: LeaveCategory[],
-    balanceMap: Map<string, LeaveBalanceDocument>,
-    requests: LeaveRequestDocument[],
-    departmentMap: Map<string, string>,
-    leaveBalance: number,
-  ) {
-    const groups = new Map<
-      string,
-      {
-        employees: EmployeeDocument[];
-        entitledDays: number;
-        usedDays: number;
-        pendingDays: number;
-      }
-    >();
-
-    const requestByEmployee = new Map<string, LeaveRequestDocument[]>();
-    for (const request of requests) {
-      const list = requestByEmployee.get(request.employeeId) ?? [];
-      list.push(request);
-      requestByEmployee.set(request.employeeId, list);
-    }
-
-    for (const employee of employees) {
-      const key = employee.departmentCode ?? 'unspecified';
-      const group = groups.get(key) ?? {
-        employees: [],
-        entitledDays: 0,
-        usedDays: 0,
-        pendingDays: 0,
-      };
-      group.employees.push(employee);
-
-      group.entitledDays += buildEmployeeLeaveBalances(
-        String(employee._id),
-        categories,
-        balanceMap,
-        requests,
-        leaveBalance,
-      ).totals.entitledDays;
-
-      const employeeRequests =
-        requestByEmployee.get(String(employee._id)) ?? [];
-      group.usedDays += employeeRequests
-        .filter((request) => request.status === LeaveRequestStatus.APPROVED)
-        .reduce((total, request) => total + request.durationDays, 0);
-      group.pendingDays += employeeRequests
-        .filter((request) => request.status === LeaveRequestStatus.PENDING)
-        .reduce((total, request) => total + request.durationDays, 0);
-
-      groups.set(key, group);
-    }
-
-    return [...groups.entries()]
-      .map(([key, group]) => ({
-        key,
-        label:
-          departmentMap.get(key) ??
-          (key === 'unspecified' ? 'Unspecified' : key),
-        employees: group.employees.length,
-        entitledDays: this.roundDays(group.entitledDays),
-        usedDays: this.roundDays(group.usedDays),
-        pendingDays: this.roundDays(group.pendingDays),
-        remainingDays: this.roundDays(
-          group.entitledDays - group.usedDays - group.pendingDays,
-        ),
-        utilizationRate: this.percent(group.usedDays, group.entitledDays),
+        entitledDays,
+        percentage: Math.min(this.percent(usedDays, entitledDays), 100),
       }))
-      .sort((a, b) => b.employees - a.employees);
+      .sort(
+        (a, b) =>
+          b.percentage - a.percentage ||
+          b.usedDays - a.usedDays ||
+          a.employeeName.localeCompare(b.employeeName),
+      )
+      .slice(0, TOP_LEAVE_UTILISERS);
   }
 
-  private buildTopLeaveTakers(requests: LeaveRequestDocument[], limit: number) {
-    const totals = new Map<
-      string,
-      {
-        employeeId: string;
-        employeeName: string | null;
-        email: string | null;
-        department: string | null;
-        usedDays: number;
-        requests: number;
-      }
-    >();
-
-    for (const request of requests) {
-      if (request.status !== LeaveRequestStatus.APPROVED) {
-        continue;
-      }
-
-      const entry = totals.get(request.employeeId) ?? {
-        employeeId: request.employeeId,
-        employeeName: request.employee?.employeeName ?? null,
-        email: request.employee?.email ?? null,
-        department: request.employee?.department ?? null,
-        usedDays: 0,
-        requests: 0,
-      };
-      entry.usedDays += request.durationDays;
-      entry.requests += 1;
-      totals.set(request.employeeId, entry);
-    }
-
-    return [...totals.values()]
-      .map((entry) => ({
-        ...entry,
-        usedDays: this.roundDays(entry.usedDays),
-      }))
-      .sort((a, b) => b.usedDays - a.usedDays)
-      .slice(0, limit);
-  }
-
-  private toLeaveEmployeeSummary(
-    employee: EmployeeDocument,
-    categories: LeaveCategory[],
-    balanceMap: Map<string, LeaveBalanceDocument>,
-    requests: LeaveRequestDocument[],
-    departmentMap: Map<string, string>,
-    jobTitleMap: Map<string, string>,
-    leaveBalance: number,
+  /** Percentages are out of the days used by employees with a department. */
+  private toLeaveUsageByDepartment(
+    usage: LeaveDayUsage[],
+    employees: EmployeeDocument[],
+    departmentNames: Map<string, string>,
   ) {
-    const employeeId = String(employee._id);
-    const { leaveBalances, totals } = buildEmployeeLeaveBalances(
-      employeeId,
-      categories,
-      balanceMap,
-      requests,
-      leaveBalance,
+    const departmentOf = new Map(
+      employees.map((employee) => [
+        String(employee._id),
+        employee.departmentCode,
+      ]),
     );
+    const totals = new Map<string, number>();
 
-    return {
-      employeeId,
-      employeeUniqueId: employee.employeeId ?? null,
-      employeeName: this.getEmployeeName(employee),
-      email: employee.email,
-      avatarUrl: employee.avatarUrl ?? null,
-      jobTitle: employee.jobTitleCode
-        ? (jobTitleMap.get(employee.jobTitleCode) ?? null)
-        : null,
-      departmentCode: employee.departmentCode ?? null,
-      department: employee.departmentCode
-        ? (departmentMap.get(employee.departmentCode) ?? null)
-        : null,
-      status: employee.status,
-      leaveBalances,
-      totals,
-    };
-  }
+    for (const { employeeId, days } of usage) {
+      const code = departmentOf.get(employeeId);
+      if (!code || !departmentNames.has(code)) continue;
+      totals.set(code, (totals.get(code) ?? 0) + days);
+    }
 
-  private toLeaveRequestView(request: LeaveRequestDocument) {
-    return {
-      id: String(request._id),
-      status: request.status,
-      employee: {
-        employeeId: request.employeeId,
-        employeeUniqueId: request.employee?.employeeUniqueId ?? null,
-        employeeName: request.employee?.employeeName ?? null,
-        email: request.employee?.email ?? null,
-        avatarUrl: request.employee?.avatarUrl ?? null,
-        jobTitle: request.employee?.jobTitle ?? null,
-        departmentCode: request.employee?.departmentCode ?? null,
-        department: request.employee?.department ?? null,
-      },
-      leaveCategory: {
-        id: request.leaveCategoryId,
-        label: request.leaveCategory?.label ?? null,
-      },
-      startDate: this.formatDate(request.startDate),
-      endDate: this.formatDate(request.endDate),
-      durationDays: request.durationDays,
-      requestedAt: this.formatDateTime(
-        request.requestedAt ?? request.createdAt,
-      ),
-    };
+    const allDays = [...totals.values()].reduce((sum, days) => sum + days, 0);
+
+    return [...totals.entries()]
+      .map(([departmentCode, days]) => ({
+        departmentCode,
+        department: departmentNames.get(departmentCode) as string,
+        usedDays: roundDays(days),
+        percentage: this.percent(days, allDays),
+      }))
+      .sort(
+        (a, b) =>
+          b.usedDays - a.usedDays || a.department.localeCompare(b.department),
+      );
   }
 
   private toExitStatus(
@@ -1422,16 +1062,6 @@ export class AnalyticsService {
     );
   }
 
-  private resolvePagination(query: { batch?: number; limit?: number }): {
-    batch: number;
-    limit: number;
-  } {
-    return {
-      batch: query.batch ?? 1,
-      limit: query.limit ?? DEFAULT_PAGE_SIZE,
-    };
-  }
-
   private resolveDateRange(startDate?: string, endDate?: string): DateRange {
     const today = new Date();
     const fallbackEnd = new Date(
@@ -1471,30 +1101,6 @@ export class AnalyticsService {
         new Date(today.getFullYear(), today.getMonth() + 1, 0),
       ) as string,
     );
-  }
-
-  private resolveYearRange(
-    year: number,
-    startDate?: string,
-    endDate?: string,
-  ): DateRange {
-    const start = this.parseDate(startDate) ?? new Date(year, 0, 1, 0, 0, 0, 0);
-    const end =
-      this.parseDate(endDate, true) ?? new Date(year, 11, 31, 23, 59, 59, 999);
-
-    if (start.getTime() > end.getTime()) {
-      AppResponse.error({
-        message: 'Start date must be before end date',
-        status: HttpStatus.BAD_REQUEST,
-      });
-    }
-
-    return {
-      start,
-      end,
-      startDate: this.formatDate(start) as string,
-      endDate: this.formatDate(end) as string,
-    };
   }
 
   private buildMonthBuckets(start: Date, end: Date): AnalyticsMonthBucket[] {
@@ -1603,10 +1209,6 @@ export class AnalyticsService {
     return `${year}-${month}-${day}`;
   }
 
-  private formatDateTime(value?: Date | null): string | null {
-    return value ? new Date(value).toISOString() : null;
-  }
-
   private startOfDay(value: Date): Date {
     return new Date(
       value.getFullYear(),
@@ -1617,12 +1219,6 @@ export class AnalyticsService {
       0,
       0,
     );
-  }
-
-  private addDays(value: Date, days: number): Date {
-    const date = new Date(value);
-    date.setDate(date.getDate() + days);
-    return date;
   }
 
   private minDate(values: Date[]): Date | null {
@@ -1660,10 +1256,6 @@ export class AnalyticsService {
     return Math.round((value / total) * 1000) / 10;
   }
 
-  private roundDays(value: number): number {
-    return Math.round((value + Number.EPSILON) * 100) / 100;
-  }
-
   private getEmployeeName(employee: {
     firstName?: string | null;
     lastName?: string | null;
@@ -1680,10 +1272,6 @@ export class AnalyticsService {
     return value
       .replace(/[_-]+/g, ' ')
       .replace(/\b\w/g, (character) => character.toUpperCase());
-  }
-
-  private balanceKey(employeeId: string, leaveCategoryId: string): string {
-    return `${employeeId}:${leaveCategoryId}`;
   }
 
   private handleError(error: unknown, method: string): never {

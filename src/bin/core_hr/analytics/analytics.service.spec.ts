@@ -28,7 +28,6 @@ describe('AnalyticsService.getEmployeeAnalysis', () => {
     {} as never,
     {} as never,
     {} as never,
-    {} as never,
     requestRepository as never,
     {} as never,
   );
@@ -173,7 +172,6 @@ describe('AnalyticsService.getOffboardingAnalysis', () => {
     } as never,
     {} as never,
     {} as never,
-    {} as never,
     {
       findAll: jest.fn().mockResolvedValue([
         exit('a', 'resignation', 'relocation', '2026-03-10'),
@@ -315,7 +313,6 @@ describe('AnalyticsService.getOnboardingAnalysis', () => {
     {} as never,
     {} as never,
     {} as never,
-    {} as never,
     {
       getEmployeeWorkflow: jest
         .fn()
@@ -355,6 +352,116 @@ describe('AnalyticsService.getOnboardingAnalysis', () => {
         departmentCode: 'LEGAL',
         department: 'Legal',
         count: 1,
+        percentage: 100,
+      },
+    ]);
+  });
+});
+
+describe('AnalyticsService.getLeaveAnalysis', () => {
+  const leave = (
+    employeeId: string,
+    status: string,
+    start: Date,
+    durationDays: number,
+    leaveCategoryId = 'annual',
+  ) => ({
+    _id: `${employeeId}-${status}-${start.getTime()}`,
+    employeeId,
+    status,
+    leaveCategoryId,
+    startDate: start,
+    endDate: new Date(
+      start.getFullYear(),
+      start.getMonth(),
+      start.getDate() + durationDays - 1,
+    ),
+    durationDays,
+    requestedAt: start,
+  });
+
+  const service = new AnalyticsService(
+    {
+      findByOrganization: jest
+        .fn()
+        .mockResolvedValue([
+          employee('a', { departmentCode: 'LEGAL' }),
+          employee('b'),
+          employee('c'),
+          employee('draft', { status: EmployeeStatus.DRAFT }),
+        ]),
+    } as never,
+    {
+      findOrg: jest.fn().mockResolvedValue({
+        leaveManagement: {
+          leaveCategories: [
+            { id: 'annual', label: 'Annual leave' },
+            { id: 'sick', label: 'Sick leave' },
+          ],
+        },
+        leaveEntitlement: { leaveBalance: 10 },
+      }),
+    } as never,
+    {
+      findByOrganization: jest
+        .fn()
+        .mockResolvedValue([{ code: 'LEGAL', name: 'Legal' }]),
+    } as never,
+    {
+      findAll: jest.fn().mockResolvedValue([
+        leave('a', 'approved', new Date(2026, 2, 2), 5),
+        leave('b', 'approved', new Date(2026, 2, 9), 2, 'removed'),
+        leave('b', 'pending', new Date(2026, 3, 6), 1),
+        leave('b', 'rejected', new Date(2026, 4, 4), 1),
+        // Outside both the period and the leave year.
+        leave('c', 'approved', new Date(2025, 5, 2), 3),
+      ]),
+    } as never,
+    { findForEmployeesYear: jest.fn().mockResolvedValue([]) } as never,
+    {} as never,
+    {} as never,
+    {} as never,
+  );
+
+  beforeEach(() =>
+    jest.useFakeTimers().setSystemTime(new Date(2026, 11, 7, 12)),
+  );
+  afterEach(() => jest.useRealTimers());
+
+  it('builds every section from the matching leave', async () => {
+    const result = await service.getLeaveAnalysis('org', {});
+
+    expect(result).toMatchObject({
+      totalLeaveRequests: 4,
+      approvedLeaves: 2,
+      pendingLeaves: 1,
+      deniedLeaves: 1,
+      // 5 used of 30 entitled; leave of a removed type uses no balance.
+      leaveUtilisationRate: 16.7,
+    });
+    expect(result.leaveTrend).toHaveLength(12);
+    expect(result.leaveTrend[2]).toEqual({
+      month: '2026-03',
+      leaveTypes: [
+        { leaveCategoryId: 'annual', label: 'Annual leave', count: 1 },
+        { leaveCategoryId: 'sick', label: 'Sick leave', count: 0 },
+      ],
+    });
+    expect(result.topLeaveUtilisers).toEqual([
+      {
+        employeeId: 'a',
+        employeeName: 'Ada a',
+        avatarUrl: null,
+        usedDays: 5,
+        entitledDays: 10,
+        percentage: 50,
+      },
+    ]);
+    expect(result.leaveUsageByDepartment).toEqual([
+      {
+        departmentCode: 'LEGAL',
+        department: 'Legal',
+        usedDays: 5,
         percentage: 100,
       },
     ]);

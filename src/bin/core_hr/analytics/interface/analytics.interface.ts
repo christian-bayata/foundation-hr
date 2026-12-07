@@ -3,12 +3,6 @@ export interface AnalyticsPeriod {
   endDate: string;
 }
 
-export interface AnalyticsPagination {
-  count: number;
-  page: number;
-  limit: number;
-}
-
 export interface AnalyticsMonthBucket {
   key: string;
   label: string;
