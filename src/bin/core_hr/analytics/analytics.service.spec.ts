@@ -249,3 +249,114 @@ describe('AnalyticsService.getOffboardingAnalysis', () => {
     });
   });
 });
+
+describe('AnalyticsService.getOnboardingAnalysis', () => {
+  const workflow = [
+    {
+      id: 'invite',
+      stepName: 'Adding and inviting new employee',
+      isSystem: true,
+    },
+    { id: 'medical', stepName: 'Medical checks', isSystem: false },
+    { id: 'assets', stepName: 'Branded assets', isSystem: false },
+  ];
+  const at = (hour: number) => new Date(2026, 2, 10, hour);
+  const step = (
+    stepId: string,
+    stepName: string,
+    isSystem: boolean,
+    completedAt: Date | null,
+    startedAt: Date | null = null,
+  ) => ({
+    stepId,
+    stepName,
+    isSystem,
+    isCompleted: completedAt != null,
+    startedAt,
+    completedAt,
+  });
+  // Each copy of a system step carries a different id.
+  const invite = (copyId: string, completedAt: Date | null) =>
+    step(copyId, workflow[0].stepName, true, completedAt, at(9));
+
+  const service = new AnalyticsService(
+    {
+      findByOrganization: jest.fn().mockResolvedValue([
+        employee('a', {
+          departmentCode: 'LEGAL',
+          employeeOnboardingSteps: [
+            invite('copy-1', at(10)),
+            step('medical', 'Old name', false, null),
+          ],
+        }),
+        employee('b', {
+          employeeOnboardingSteps: [
+            invite('copy-2', at(11)),
+            step('medical', 'Medical checks', false, at(13)),
+          ],
+        }),
+        // Waiting on a step that has since been removed from the workflow.
+        employee('c', {
+          employeeOnboardingSteps: [
+            invite('copy-3', at(12)),
+            step('removed', 'Removed step', false, null),
+          ],
+        }),
+        employee('d'),
+      ]),
+    } as never,
+    {} as never,
+    {
+      findByOrganization: jest
+        .fn()
+        .mockResolvedValue([{ code: 'LEGAL', name: 'Legal' }]),
+    } as never,
+    {} as never,
+    {} as never,
+    {} as never,
+    {} as never,
+    {} as never,
+    {
+      getEmployeeWorkflow: jest
+        .fn()
+        .mockResolvedValue({ onboarding: workflow }),
+    } as never,
+  );
+
+  beforeEach(() =>
+    jest.useFakeTimers().setSystemTime(new Date(2026, 11, 7, 12)),
+  );
+  afterEach(() => jest.useRealTimers());
+
+  it('counts every copy of a step as the current workflow step', async () => {
+    const result = await service.getOnboardingAnalysis('org', {});
+
+    expect(result.totalOnboarding).toBe(3);
+    expect(result.stageSummary.map((item) => item.employees)).toEqual([
+      0, 1, 0,
+    ]);
+    expect(result.onboardingTrend).toHaveLength(12);
+    expect(
+      result.onboardingTrend[2].steps.map((item) => item.completed),
+    ).toEqual([3, 1, 0]);
+    // Measured from the start of onboarding at 09:00.
+    expect(
+      result.averageStageCompletionTime.map((item) => [
+        item.averageMinutes,
+        item.completions,
+      ]),
+    ).toEqual([
+      [120, 3],
+      [240, 1],
+      [null, 0],
+    ]);
+    expect(result.onboardingByDepartment).toEqual([
+      {
+        departmentCode: 'LEGAL',
+        department: 'Legal',
+        count: 1,
+        percentage: 100,
+      },
+    ]);
+  });
+});

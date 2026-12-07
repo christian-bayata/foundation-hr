@@ -11,7 +11,6 @@ import {
   Min,
 } from 'class-validator';
 import { EmployeeType, Religion } from '../../employee/enum/employee.enum';
-import { OnboardingStatus } from '../../onboarding/enum/onboarding-status.enum';
 import { LeaveRequestStatus } from '../../leave/enum/leave.enum';
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -87,11 +86,7 @@ export class EmployeeAnalysisQueryDto {
   jobTitleCode?: string;
 }
 
-export class OnboardingAnalysisQueryDto extends AnalyticsDateRangeQueryDto {
-  @IsOptional()
-  @IsEnum(OnboardingStatus, { message: 'Status is not valid.' })
-  status?: OnboardingStatus;
-}
+export class OnboardingAnalysisQueryDto extends EmployeeAnalysisQueryDto {}
 
 export class LeaveAnalysisQueryDto extends AnalyticsDateRangeQueryDto {
   @IsOptional()

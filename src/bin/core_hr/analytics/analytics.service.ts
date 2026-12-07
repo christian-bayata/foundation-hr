@@ -20,7 +20,6 @@ import {
 import { ExitTrackingDocument } from '../offboarding/entity/exit-tracking.schema';
 import { ExitRequestStatus } from '../offboarding/enum/offboarding.enum';
 import { ExitTrackingRepository } from '../offboarding/repository/exit-tracking.repository';
-import { OnboardingStatus } from '../onboarding/enum/onboarding-status.enum';
 import { LeaveCategory } from '../organization/entity/organization.schema';
 import { JobTitleRepository } from '../organization/repository/job-title.repository';
 import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
@@ -28,8 +27,8 @@ import { OrganizationRepository } from '../organization/repository/organization.
 import { EmployeeRequestDocument } from '../request/entity/request.schema';
 import { EmployeeRequestStatus } from '../request/enum/request.enum';
 import { RequestRepository } from '../request/repository/request.repository';
-import { DueDate } from '../../generic/setting/employee-profiles/enum/employee-profile.enum';
 import { RequestType } from '../../generic/setting/request-management/enum/request-management.enum';
+import { SettingsDomainOrganisationService } from '../../generic/setting/domain/settings.domain.organisation.service';
 import {
   EmployeeAnalysisQueryDto,
   LeaveAnalysisQueryDto,
@@ -37,12 +36,10 @@ import {
   OnboardingAnalysisQueryDto,
 } from './dto/analytics.dto';
 import {
-  AnalyticsCountItem,
   AnalyticsMonthBucket,
   AnalyticsOverview,
   AnalyticsOverviewSection,
   AnalyticsPeriod,
-  OnboardingAnalysisRecord,
 } from './interface/analytics.interface';
 import {
   AGE_GROUPS,
@@ -61,14 +58,6 @@ const TOP_EXIT_REASONS = 6;
 interface DateRange extends AnalyticsPeriod {
   start: Date;
   end: Date;
-}
-
-interface OnboardingRecord extends OnboardingAnalysisRecord {
-  employmentDateValue: Date | null;
-  startedAtValue: Date | null;
-  completedAtValue: Date | null;
-  dueDateValue: Date | null;
-  steps: EmployeeOnboardingStep[];
 }
 
 interface LeaveCategoryTotals {
@@ -102,6 +91,8 @@ export class AnalyticsService {
     private readonly requestRepository: RequestRepository,
     @Inject(ExitTrackingRepository)
     private readonly exitTrackingRepository: ExitTrackingRepository,
+    @Inject(SettingsDomainOrganisationService)
+    private readonly settingsDomainOrganisationService: SettingsDomainOrganisationService,
   ) {}
 
   /**
@@ -255,198 +246,120 @@ export class AnalyticsService {
   }
 
   /**
-   * @Responsibility: Onboarding pipeline analysis: status mix, completion rate
-   * and duration, overdue load, step bottlenecks, department breakdown, monthly
-   * starts/completions, upcoming due dates and the paginated employee list.
+   * @Responsibility: Onboarding report built from the organisation's current
+   * workflow: employees per current step, 12 months of step completions,
+   * average time to complete each step and onboardings by department. Every
+   * filter applies to every section.
    */
   async getOnboardingAnalysis(
     organizationId: string,
     query: OnboardingAnalysisQueryDto,
   ) {
     try {
-      const range = this.resolveDateRange(query.startDate, query.endDate);
-      const [employees, departments, jobTitles] = await Promise.all([
+      const [workflow, employees, departments] = await Promise.all([
+        this.settingsDomainOrganisationService.getEmployeeWorkflow(
+          organizationId,
+        ),
         this.employeeRepository.findByOrganization(organizationId),
         this.organizationDepartmentRepository.findByOrganization(
           organizationId,
           'code name',
         ),
-        this.jobTitleRepository.findByOrganization(organizationId, 'code name'),
       ]);
+      const workflowSteps = workflow.onboarding;
 
-      const departmentMap = new Map(
-        departments.map((department) => [department.code, department.name]),
-      );
-      const jobTitleMap = new Map(
-        jobTitles.map((jobTitle) => [jobTitle.code, jobTitle.name]),
-      );
-
-      const records = employees
+      const records = this.filterEmployeeAnalysis(employees, query)
         .filter(
           (employee) => (employee.employeeOnboardingSteps ?? []).length > 0,
         )
-        .map((employee) =>
-          this.toOnboardingRecord(employee, departmentMap, jobTitleMap),
-        )
-        .filter((record) => this.matchesOnboardingFilters(record, query))
-        .filter((record) => !query.status || record.status === query.status);
-
-      const total = records.length;
-      const statusCounts = new Map<string, number>();
-      const departmentCounts = new Map<
-        string,
-        { total: number; onboarded: number; overdue: number }
-      >();
-      const jobTitleCounts = new Map<string, number>();
-      const stepCounts = new Map<
-        string,
-        {
-          stepId: string;
-          stepName: string;
-          total: number;
-          completed: number;
-          overdue: number;
-        }
-      >();
-
-      for (const record of records) {
-        this.increment(statusCounts, record.status);
-
-        const departmentKey = record.departmentCode ?? 'unspecified';
-        const departmentEntry = departmentCounts.get(departmentKey) ?? {
-          total: 0,
-          onboarded: 0,
-          overdue: 0,
-        };
-        departmentEntry.total += 1;
-        if (record.status === OnboardingStatus.ONBOARDED) {
-          departmentEntry.onboarded += 1;
-        }
-        if (record.status === OnboardingStatus.OVERDUE) {
-          departmentEntry.overdue += 1;
-        }
-        departmentCounts.set(departmentKey, departmentEntry);
-
-        this.increment(
-          jobTitleCounts,
-          record.jobTitleCode ?? record.jobTitle ?? 'unspecified',
-        );
-
-        for (const step of record.steps) {
-          const stepEntry = stepCounts.get(step.stepId) ?? {
-            stepId: step.stepId,
-            stepName: step.stepName,
-            total: 0,
-            completed: 0,
-            overdue: 0,
+        .map((employee) => {
+          const steps = employee.employeeOnboardingSteps;
+          return {
+            employee,
+            startedAt: this.minDate(
+              steps.flatMap((step) =>
+                step.startedAt ? [new Date(step.startedAt)] : [],
+              ),
+            ),
+            steps: steps.map((step) => ({
+              workflowStepId: this.findWorkflowStepId(workflowSteps, step),
+              isCompleted: step.isCompleted,
+              completedAt:
+                step.isCompleted && step.completedAt
+                  ? new Date(step.completedAt)
+                  : null,
+            })),
           };
-          stepEntry.total += 1;
-          if (step.isCompleted) {
-            stepEntry.completed += 1;
-          } else if (
-            this.isOnboardingStepOverdue(step, record.employmentDateValue)
-          ) {
-            stepEntry.overdue += 1;
-          }
-          stepCounts.set(step.stepId, stepEntry);
-        }
-      }
+        });
 
-      const monthBuckets = this.buildMonthBuckets(range.start, range.end);
-      const trend = monthBuckets.map((bucket) => ({
-        month: bucket.key,
-        label: bucket.label,
-        started: records.filter((record) =>
-          this.isWithin(record.startedAtValue, bucket),
-        ).length,
-        completed: records.filter((record) =>
-          this.isWithin(record.completedAtValue, bucket),
-        ).length,
-      }));
-
-      const today = this.startOfDay(new Date());
-      const upcomingDue = records
+      const currentStepIds = records
         .filter(
+          (record) => record.employee.status !== EmployeeStatus.TERMINATED,
+        )
+        .map(
           (record) =>
-            record.status !== OnboardingStatus.ONBOARDED &&
-            record.dueDateValue != null &&
-            record.dueDateValue >= today &&
-            record.dueDateValue <= this.addDays(today, 30),
-        )
-        .sort(
-          (a, b) =>
-            (a.dueDateValue?.getTime() ?? 0) - (b.dueDateValue?.getTime() ?? 0),
-        )
-        .slice(0, 10);
-
-      const sortedRecords = [...records].sort((a, b) => {
-        const priority =
-          this.onboardingStatusPriority(a.status) -
-          this.onboardingStatusPriority(b.status);
-        if (priority !== 0) return priority;
-        return (
-          (a.dueDateValue?.getTime() ?? Number.MAX_SAFE_INTEGER) -
-          (b.dueDateValue?.getTime() ?? Number.MAX_SAFE_INTEGER)
+            record.steps.find((step) => !step.isCompleted)?.workflowStepId,
         );
-      });
+      const completions = records.flatMap(({ startedAt, steps }) =>
+        steps.map((step) => ({ ...step, startedAt })),
+      );
 
-      const { batch, limit } = this.resolvePagination(query);
-      const data = sortedRecords
-        .slice((batch - 1) * limit, batch * limit)
-        .map((record) => this.toOnboardingView(record));
-
-      const onboarded = statusCounts.get(OnboardingStatus.ONBOARDED) ?? 0;
-      const overdue = statusCounts.get(OnboardingStatus.OVERDUE) ?? 0;
+      const range = this.resolveLastTwelveMonths();
 
       return {
-        generatedAt: new Date().toISOString(),
         period: { startDate: range.startDate, endDate: range.endDate },
-        totals: {
-          total,
-          draft: statusCounts.get(OnboardingStatus.DRAFT) ?? 0,
-          incomplete: statusCounts.get(OnboardingStatus.INCOMPLETE) ?? 0,
-          overdue,
-          onboarded,
-          completionRate: this.percent(onboarded, total),
-          overdueRate: this.percent(overdue, total),
-          averageCompletionDays: this.average(
-            records
-              .map((record) => record.completionDays)
-              .filter((value): value is number => value != null),
-          ),
-        },
-        byStatus: this.toCountItems(statusCounts, total),
-        byDepartment: [...departmentCounts.entries()]
-          .map(([key, value]) => ({
-            key,
-            label:
-              departmentMap.get(key) ??
-              (key === 'unspecified' ? 'Unspecified' : key),
-            total: value.total,
-            onboarded: value.onboarded,
-            overdue: value.overdue,
-            completionRate: this.percent(value.onboarded, value.total),
-          }))
-          .sort((a, b) => b.total - a.total),
-        byJobTitle: this.toCountItems(jobTitleCounts, total),
-        byStep: [...stepCounts.values()]
-          .map((step) => ({
-            ...step,
-            completionRate: this.percent(step.completed, step.total),
-            overdueRate: this.percent(step.overdue, step.total),
-          }))
-          .sort((a, b) => b.overdue - a.overdue || b.total - a.total),
-        trend,
-        upcomingDue: upcomingDue.map((record) => ({
-          ...this.toOnboardingView(record),
-          daysUntilDue: record.dueDateValue
-            ? this.daysBetween(today, record.dueDateValue)
-            : null,
+        totalOnboarding: records.length,
+        stageSummary: workflowSteps.map((step) => ({
+          stepId: step.id,
+          stepName: step.stepName,
+          isSystem: step.isSystem,
+          employees: currentStepIds.filter((id) => id === step.id).length,
         })),
-        data,
-        count: total,
-        page: batch,
-        limit,
+        onboardingTrend: this.buildMonthBuckets(range.start, range.end).map(
+          (bucket) => ({
+            month: bucket.key,
+            steps: workflowSteps.map((step) => ({
+              stepId: step.id,
+              stepName: step.stepName,
+              completed: completions.filter(
+                (completion) =>
+                  completion.workflowStepId === step.id &&
+                  this.isWithin(completion.completedAt, bucket),
+              ).length,
+            })),
+          }),
+        ),
+        averageStageCompletionTime: workflowSteps.map((step) => {
+          const minutes = completions.flatMap((completion) =>
+            completion.workflowStepId === step.id &&
+            completion.startedAt &&
+            completion.completedAt &&
+            this.isWithin(completion.completedAt, range)
+              ? [
+                  (completion.completedAt.getTime() -
+                    completion.startedAt.getTime()) /
+                    60_000,
+                ]
+              : [],
+          );
+
+          return {
+            stepId: step.id,
+            stepName: step.stepName,
+            averageMinutes: minutes.length
+              ? Math.round(this.average(minutes))
+              : null,
+            completions: minutes.length,
+          };
+        }),
+        onboardingByDepartment: this.toOnboardingByDepartment(
+          records
+            .filter((record) => this.isWithin(record.startedAt, range))
+            .map((record) => record.employee.departmentCode),
+          new Map(
+            departments.map((department) => [department.code, department.name]),
+          ),
+        ),
       };
     } catch (error: unknown) {
       this.handleError(error, this.getOnboardingAnalysis.name);
@@ -1034,217 +947,49 @@ export class AnalyticsService {
     return exitDates;
   }
 
-  private toOnboardingRecord(
-    employee: EmployeeDocument,
-    departmentMap: Map<string, string>,
-    jobTitleMap: Map<string, string>,
-  ): OnboardingRecord {
-    const steps = employee.employeeOnboardingSteps ?? [];
-    const totalSteps = steps.length;
-    const completedSteps = steps.filter((step) => step.isCompleted).length;
-    const overallProgress =
-      totalSteps === 0 ? 0 : Math.round((completedSteps / totalSteps) * 100);
-    const status = this.getOnboardingStatus(
-      steps,
-      employee.employmentDate,
-      overallProgress,
+  /**
+   * Links a step copied onto an employee to the current workflow. Custom steps
+   * keep their settings id. System step ids differ between copies but the
+   * steps cannot be renamed, so they match on name, which is also the fallback.
+   */
+  private findWorkflowStepId(
+    workflowSteps: { id: string; stepName: string; isSystem: boolean }[],
+    copy: EmployeeOnboardingStep,
+  ): string | null {
+    const sameName = (value: string) => value.trim().toLowerCase();
+    const match =
+      workflowSteps.find((step) => step.id === copy.stepId) ??
+      workflowSteps.find(
+        (step) =>
+          step.isSystem === (copy.isSystem ?? false) &&
+          sameName(step.stepName) === sameName(copy.stepName),
+      );
+
+    return match?.id ?? null;
+  }
+
+  /** Percentages are out of the employees that have a department. */
+  private toOnboardingByDepartment(
+    departmentCodes: (string | null)[],
+    departmentNames: Map<string, string>,
+  ) {
+    const known = departmentCodes.filter(
+      (code): code is string => code != null && departmentNames.has(code),
     );
 
-    const startedAtValue = this.minDate(
-      steps
-        .map((step) => step.startedAt)
-        .filter((value): value is Date => value != null),
-    );
-    const completedAtValue =
-      status === OnboardingStatus.ONBOARDED
-        ? this.maxDate(
-            steps
-              .map((step) => step.completedAt)
-              .filter((value): value is Date => value != null),
-          )
-        : null;
-
-    const nextDueDate = this.minDate(
-      steps
-        .filter(
-          (step): step is EmployeeOnboardingStep & { dueDate: DueDate } =>
-            !step.isCompleted && step.dueDate != null,
-        )
-        .map((step) =>
-          this.resolveStepDueDate(employee.employmentDate, step.dueDate),
-        )
-        .filter((value): value is Date => value != null),
-    );
-
-    const completionDays =
-      startedAtValue && completedAtValue
-        ? this.daysBetween(startedAtValue, completedAtValue)
-        : null;
-
-    return {
-      employeeId: String(employee._id),
-      employeeUniqueId: employee.employeeUniqueId ?? null,
-      employeeName: this.getEmployeeName(employee),
-      email: employee.email,
-      avatarUrl: employee.avatarUrl ?? null,
-      departmentCode: employee.departmentCode ?? null,
-      department: employee.departmentCode
-        ? (departmentMap.get(employee.departmentCode) ?? null)
-        : null,
-      jobTitleCode: employee.jobTitleCode ?? null,
-      jobTitle: employee.jobTitleCode
-        ? (jobTitleMap.get(employee.jobTitleCode) ?? null)
-        : null,
-      employmentDate: this.formatDate(employee.employmentDate),
-      startedAt: this.formatDate(startedAtValue),
-      completedAt: this.formatDate(completedAtValue),
-      status,
-      overallProgress,
-      completedSteps,
-      totalSteps,
-      dueDate: this.formatDate(nextDueDate),
-      completionDays,
-      employmentDateValue: employee.employmentDate
-        ? new Date(employee.employmentDate)
-        : null,
-      startedAtValue,
-      completedAtValue,
-      dueDateValue: nextDueDate,
-      steps,
-    };
-  }
-
-  private toOnboardingView(record: OnboardingRecord): OnboardingAnalysisRecord {
-    return {
-      employeeId: record.employeeId,
-      employeeUniqueId: record.employeeUniqueId,
-      employeeName: record.employeeName,
-      email: record.email,
-      avatarUrl: record.avatarUrl,
-      departmentCode: record.departmentCode,
-      department: record.department,
-      jobTitleCode: record.jobTitleCode,
-      jobTitle: record.jobTitle,
-      employmentDate: record.employmentDate,
-      startedAt: record.startedAt,
-      completedAt: record.completedAt,
-      status: record.status,
-      overallProgress: record.overallProgress,
-      completedSteps: record.completedSteps,
-      totalSteps: record.totalSteps,
-      dueDate: record.dueDate,
-      completionDays: record.completionDays,
-    };
-  }
-
-  private matchesOnboardingFilters(
-    record: OnboardingRecord,
-    query: OnboardingAnalysisQueryDto,
-  ): boolean {
-    const search = query.search?.trim().toLowerCase();
-
-    if (
-      query.departmentCode &&
-      record.departmentCode !== query.departmentCode
-    ) {
-      return false;
-    }
-
-    if (query.jobTitleCode && record.jobTitleCode !== query.jobTitleCode) {
-      return false;
-    }
-
-    if (!search) {
-      return true;
-    }
-
-    return [
-      record.employeeName,
-      record.email,
-      record.employeeUniqueId,
-      record.departmentCode,
-      record.jobTitle,
-    ].some((value) => value?.toLowerCase().includes(search));
-  }
-
-  private getOnboardingStatus(
-    steps: EmployeeOnboardingStep[],
-    employmentDate: Date | null | undefined,
-    overallProgress: number,
-  ): OnboardingStatus {
-    if (overallProgress === 100) {
-      return OnboardingStatus.ONBOARDED;
-    }
-
-    const now = new Date();
-    const hasOverdueStep = steps.some((step) =>
-      this.isOnboardingStepOverdue(step, employmentDate, now),
-    );
-
-    if (hasOverdueStep) {
-      return OnboardingStatus.OVERDUE;
-    }
-
-    if (overallProgress === 0) {
-      return OnboardingStatus.DRAFT;
-    }
-
-    return OnboardingStatus.INCOMPLETE;
-  }
-
-  private isOnboardingStepOverdue(
-    step: EmployeeOnboardingStep,
-    employmentDate: Date | null | undefined,
-    now: Date = new Date(),
-  ): boolean {
-    if (step.isCompleted || !step.dueDate || !employmentDate) {
-      return false;
-    }
-
-    const dueDate = this.resolveStepDueDate(employmentDate, step.dueDate);
-
-    if (!dueDate) {
-      return false;
-    }
-
-    dueDate.setHours(23, 59, 59, 999);
-
-    return dueDate.getTime() < now.getTime();
-  }
-
-  private onboardingStatusPriority(status: string): number {
-    switch (status) {
-      case OnboardingStatus.OVERDUE:
-        return 0;
-      case OnboardingStatus.INCOMPLETE:
-        return 1;
-      case OnboardingStatus.DRAFT:
-        return 2;
-      case OnboardingStatus.ONBOARDED:
-        return 3;
-      default:
-        return 4;
-    }
-  }
-
-  private resolveStepDueDate(
-    employmentDate: Date | null | undefined,
-    dueDate: DueDate,
-  ): Date | null {
-    if (!employmentDate) {
-      return null;
-    }
-
-    const daysAfterJoining = Number.parseInt(dueDate, 10);
-
-    if (Number.isNaN(daysAfterJoining)) {
-      return null;
-    }
-
-    const resolved = new Date(employmentDate);
-    resolved.setDate(resolved.getDate() + daysAfterJoining);
-
-    return resolved;
+    return [...new Set(known)]
+      .map((departmentCode) => {
+        const count = known.filter((code) => code === departmentCode).length;
+        return {
+          departmentCode,
+          department: departmentNames.get(departmentCode) as string,
+          count,
+          percentage: this.percent(count, known.length),
+        };
+      })
+      .sort(
+        (a, b) => b.count - a.count || a.department.localeCompare(b.department),
+      );
   }
 
   private buildLeaveCategoryTotals(
@@ -1677,27 +1422,6 @@ export class AnalyticsService {
     );
   }
 
-  private toCountItems(
-    counts: Map<string, number>,
-    total: number,
-    labels?: Record<string, string>,
-  ): AnalyticsCountItem[] {
-    return [...counts.entries()]
-      .map(([key, count]) => ({
-        key,
-        label:
-          labels?.[key] ??
-          (key === 'unspecified' ? 'Unspecified' : this.humanize(key)),
-        count,
-        percentage: this.percent(count, total),
-      }))
-      .sort((a, b) => b.count - a.count);
-  }
-
-  private increment(map: Map<string, number>, key: string, by = 1): void {
-    map.set(key, (map.get(key) ?? 0) + by);
-  }
-
   private resolvePagination(query: { batch?: number; limit?: number }): {
     batch: number;
     limit: number;
@@ -1899,14 +1623,6 @@ export class AnalyticsService {
     const date = new Date(value);
     date.setDate(date.getDate() + days);
     return date;
-  }
-
-  private daysBetween(from: Date, to: Date): number {
-    const millisecondsPerDay = 24 * 60 * 60 * 1000;
-    return Math.round(
-      (this.startOfDay(to).getTime() - this.startOfDay(from).getTime()) /
-        millisecondsPerDay,
-    );
   }
 
   private minDate(values: Date[]): Date | null {

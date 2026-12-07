@@ -27,6 +27,7 @@ import {
   UserRoleSchema,
 } from '../../generic/setting/access-control/entity/user-role.schema';
 import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
+import { SettingModule } from '../../generic/setting/setting.module';
 import { AnalyticsController } from './analytics.controller';
 import { AnalyticsService } from './analytics.service';
 
@@ -41,6 +42,7 @@ import { AnalyticsService } from './analytics.service';
     ]),
     EmployeeModule,
     OrganizationModule,
+    SettingModule,
   ],
   controllers: [AnalyticsController],
   providers: [
