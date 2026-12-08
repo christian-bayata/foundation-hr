@@ -13,7 +13,8 @@ export type TimestampedUserRole = UserRoleDocument & { createdAt?: Date };
 export interface ListCompanyAdminQuery {
   q?: string;
   status?: AdminStatus;
-  role?: SystemRole;
+  /** A system role key or a role id. */
+  role?: string;
   job_title?: string;
   added_by?: string;
   date_created?: string;
@@ -49,6 +50,8 @@ export interface CompanyAdminActorView {
 export interface CompanyAdminRow {
   id: string;
   userId: string;
+  /** The admin's employee _id; null for external admins. */
+  employeeId: string | null;
   firstName: string | null;
   lastName: string | null;
   name: string;

@@ -194,6 +194,20 @@ export class SettingService {
    * @param organizationId - The organization to scope the removal to
    * @returns {Promise<void>}
    */
+  moveAdminsToRole(
+    organizationId: string,
+    actorId: string,
+    roleId: string,
+    userIds: string[],
+  ): Promise<CompanyAdminRow[]> {
+    return this.accessControlDomainService.moveAdminsToRole(
+      organizationId,
+      actorId,
+      roleId,
+      userIds,
+    );
+  }
+
   removeRole(
     userId: string,
     roleId: string,

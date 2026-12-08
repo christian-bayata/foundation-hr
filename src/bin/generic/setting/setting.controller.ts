@@ -22,6 +22,7 @@ import { SettingService } from './setting.service';
 import { CreateRoleDto } from './access-control/dto/create-role.dto';
 import {
   AssignRoleDto,
+  MoveAdminsToRoleDto,
   RemoveRoleDto,
 } from './access-control/dto/assign-role.dto';
 import {
@@ -112,6 +113,23 @@ export class SettingController {
       user.organizationId!,
     );
     return AppResponse.success('Role assigned successfully', 200);
+  }
+
+  @Post('access-control/role/:roleId/users')
+  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
+  @HttpCode(HttpStatus.OK)
+  async moveAdminsToRole(
+    @CurrentUser() user: ICurrentUser,
+    @Param('roleId') roleId: string,
+    @Body() moveAdminsToRoleDto: MoveAdminsToRoleDto,
+  ) {
+    const data = await this.settingService.moveAdminsToRole(
+      user.organizationId!,
+      user.userId,
+      roleId,
+      moveAdminsToRoleDto.userIds,
+    );
+    return AppResponse.success('Role updated successfully', 200, data);
   }
 
   @Post('access-control/role/remove')

@@ -93,6 +93,7 @@ describe('SettingsDomainAccessControlService company admin', () => {
       findByOrganizationAndParentSystemRoles: jest.fn(),
     };
     userRoleRepository = {
+      remove: jest.fn(),
       findByUser: jest.fn(),
       findByUserAndOrganization: jest.fn(),
       findByOrganization: jest.fn(),
@@ -1361,6 +1362,58 @@ describe('SettingsDomainAccessControlService company admin', () => {
         String(admin._id),
         'e3',
       ]);
+    });
+  });
+
+  describe('moveAdminsToRole', () => {
+    const ACTOR = '64f1b2c3d4e5f6789010a001';
+    const ADMIN = '64f1b2c3d4e5f6789010a002';
+    const target = {
+      _id: oid(HR_ROLE_ID),
+      organizationId: ORG_ID,
+      name: 'Recruiters',
+      parentSystemRole: SystemRole.HR_OPS,
+    };
+    const held = (parentSystemRole: SystemRole, id: string) => ({
+      _id: oid(id),
+      userId: ADMIN,
+      isCompanyAdmin: false,
+      roleId: { _id: oid(id), name: 'Old', parentSystemRole },
+    });
+
+    beforeEach(() => {
+      roleRepository.findById.mockResolvedValue(target);
+    });
+
+    it('replaces every role the admin held with the new one', async () => {
+      userRoleRepository.findByUserAndOrganization.mockResolvedValue([
+        held(SystemRole.HR_ADMIN, '64f1b2c3d4e5f6789010a0b1'),
+        held(SystemRole.EMPLOYEE, '64f1b2c3d4e5f6789010a0b2'),
+      ]);
+      userRoleRepository.updateById.mockResolvedValue(null);
+
+      await service.moveAdminsToRole(ORG_ID, ACTOR, HR_ROLE_ID, [ADMIN]);
+
+      expect(userRoleRepository.remove).toHaveBeenCalledTimes(1);
+      expect(userRoleRepository.updateById).toHaveBeenCalledWith(
+        '64f1b2c3d4e5f6789010a0b1',
+        expect.objectContaining({ isCompanyAdmin: true }),
+      );
+    });
+
+    it.each([
+      ['the owner', SystemRole.COMPANY_OWNER, ADMIN, 403],
+      ['a non-admin', SystemRole.EMPLOYEE, ADMIN, 404],
+      ['yourself', SystemRole.HR_ADMIN, ACTOR, 403],
+    ])('refuses to move %s', async (_label, systemRole, userId, status) => {
+      userRoleRepository.findByUserAndOrganization.mockResolvedValue([
+        held(systemRole, '64f1b2c3d4e5f6789010a0b1'),
+      ]);
+
+      await expect(
+        service.moveAdminsToRole(ORG_ID, ACTOR, HR_ROLE_ID, [userId]),
+      ).rejects.toMatchObject({ status });
+      expect(userRoleRepository.updateById).not.toHaveBeenCalled();
     });
   });
 });
