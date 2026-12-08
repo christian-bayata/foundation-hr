@@ -76,6 +76,20 @@ describe('CalendarReminderService', () => {
     expect(email.brevoEmailDispatcher).toHaveBeenCalledTimes(1);
   });
 
+  it('should remind for weekday meetings on weekdays only', async () => {
+    repository.findAll.mockResolvedValue([meeting({ recurrence: 'weekdays' })]);
+
+    await service.sendDueReminders(new Date('2026-12-05T07:40:00.000Z'));
+    expect(repository.claimReminder).not.toHaveBeenCalled();
+
+    await service.sendDueReminders(new Date('2026-12-07T07:40:00.000Z'));
+    expect(repository.claimReminder).toHaveBeenCalledWith(
+      'event-1',
+      new Date('2026-12-01T08:00:00.000Z'),
+      new Date('2026-12-07T08:00:00.000Z'),
+    );
+  });
+
   it('should not remind early or twice', async () => {
     repository.findAll.mockResolvedValue([
       meeting({ reminderSentFor: new Date('2026-12-08T08:00:00.000Z') }),

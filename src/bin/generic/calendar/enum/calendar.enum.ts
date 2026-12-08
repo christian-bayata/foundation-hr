@@ -34,7 +34,13 @@ export const CALENDAR_VIEWS: CalendarView[] = Object.values(CalendarView);
 export enum CalendarRecurrence {
   NONE = 'none',
   DAILY = 'daily',
+  WEEKDAYS = 'weekdays',
 }
+
+export const REPEATING_RECURRENCES = [
+  CalendarRecurrence.DAILY,
+  CalendarRecurrence.WEEKDAYS,
+];
 
 export enum CalendarRsvp {
   YES = 'yes',

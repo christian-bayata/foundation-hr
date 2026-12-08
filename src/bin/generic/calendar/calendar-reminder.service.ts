@@ -24,9 +24,9 @@ import {
 } from './calendar.utility';
 import { CalendarEventDocument } from './entity/calendar-event.schema';
 import {
-  CalendarRecurrence,
   CalendarRsvp,
   REMINDER_LEAD_MINUTES,
+  REPEATING_RECURRENCES,
 } from './enum/calendar.enum';
 import { CalendarPerson } from './interface/calendar.interface';
 import { CalendarEventRepository } from './repository/calendar-event.repository';
@@ -83,7 +83,7 @@ export class CalendarReminderService implements OnModuleInit, OnModuleDestroy {
         {
           startDateTime: { $lte: horizon },
           $or: [
-            { recurrence: CalendarRecurrence.DAILY },
+            { recurrence: { $in: REPEATING_RECURRENCES } },
             { startDateTime: { $gt: now } },
           ],
         },

@@ -34,7 +34,7 @@ const MEETING_LINK_OPTIONS = {
   require_protocol: true,
 };
 const MEETING_LINK_MESSAGE = 'Meeting link must be a valid http or https URL.';
-const RECURRENCE_MESSAGE = 'Recurrence must be none or daily.';
+const RECURRENCE_MESSAGE = 'Recurrence must be none, daily or weekdays.';
 
 export class CreateCalendarEventDto {
   @IsString({ message: 'Event title must be a string.' })

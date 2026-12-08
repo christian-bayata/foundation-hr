@@ -1,5 +1,9 @@
 import { CalendarEventCategory } from './enum/calendar.enum';
-import { CALENDAR_CATEGORY_COLORS } from './enum/calendar.enum';
+import {
+  CALENDAR_CATEGORY_COLORS,
+  CalendarRecurrence,
+  REPEATING_RECURRENCES,
+} from './enum/calendar.enum';
 
 export const WEEKDAYS_SHORT = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 export const MONTHS_SHORT = [
@@ -236,6 +240,32 @@ export function dayBoundaryAt(
   return new Date(utc - offsetMinutes * MINUTE_MS);
 }
 
+function isRepeating(recurrence?: string | null): boolean {
+  return REPEATING_RECURRENCES.includes(recurrence as CalendarRecurrence);
+}
+
+/** Saturday or Sunday as read at the event's offset, not the server's. */
+function isWeekendAt(value: Date, offsetMinutes: number): boolean {
+  const day = new Date(value.getTime() + offsetMinutes * MINUTE_MS).getUTCDay();
+  return day === 0 || day === 6;
+}
+
+function isSkipped(event: TimedEvent, start: Date): boolean {
+  return (
+    event.recurrence === CalendarRecurrence.WEEKDAYS &&
+    isWeekendAt(start, eventOffset(event))
+  );
+}
+
+/** Days to push a weekend start forward so a weekday series begins on Monday. */
+export function msUntilWeekday(value: Date, offsetMinutes: number): number {
+  let shift = 0;
+  while (isWeekendAt(new Date(value.getTime() + shift), offsetMinutes)) {
+    shift += DAY_MS;
+  }
+  return shift;
+}
+
 /** Occurrences of an event that touch any day between two YYYY-MM-DD keys. */
 export function occurrencesBetween(
   event: TimedEvent,
@@ -245,11 +275,11 @@ export function occurrencesBetween(
   const offset = eventOffset(event);
   const first = event.startDateTime.getTime();
   const duration = event.endDateTime.getTime() - first;
-  const isDaily = event.recurrence === 'daily';
+  const repeats = isRepeating(event.recurrence);
   const occurrences: Occurrence[] = [];
 
   const from = Date.parse(`${fromKey}T00:00:00.000Z`) - offset * MINUTE_MS;
-  let index = isDaily
+  let index = repeats
     ? Math.max(0, Math.floor((from - first - duration) / DAY_MS))
     : 0;
 
@@ -261,11 +291,11 @@ export function occurrencesBetween(
 
     // An event ending exactly at midnight does not spill into the next day.
     const lastMoment = new Date(start.getTime() + Math.max(duration - 1, 0));
-    if (dateKeyAt(lastMoment, offset) >= fromKey) {
+    if (dateKeyAt(lastMoment, offset) >= fromKey && !isSkipped(event, start)) {
       occurrences.push({ start, end: new Date(start.getTime() + duration) });
     }
 
-    if (!isDaily) {
+    if (!repeats) {
       break;
     }
   }
@@ -279,15 +309,19 @@ export function nextOccurrenceStart(
   after: Date,
 ): Date | null {
   const first = event.startDateTime.getTime();
+  const isUpcoming = first > after.getTime();
 
-  if (first > after.getTime()) {
-    return event.startDateTime;
+  if (!isRepeating(event.recurrence)) {
+    return isUpcoming ? event.startDateTime : null;
   }
 
-  if (event.recurrence !== 'daily') {
-    return null;
+  let index = isUpcoming
+    ? 0
+    : Math.floor((after.getTime() - first) / DAY_MS) + 1;
+
+  while (isSkipped(event, new Date(first + index * DAY_MS))) {
+    index++;
   }
 
-  const elapsedDays = Math.floor((after.getTime() - first) / DAY_MS) + 1;
-  return new Date(first + elapsedDays * DAY_MS);
+  return new Date(first + index * DAY_MS);
 }

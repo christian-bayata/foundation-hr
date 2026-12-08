@@ -274,6 +274,71 @@ describe('CalendarService', () => {
     });
   });
 
+  it('should skip weekends by the day in the meeting own offset', async () => {
+    // 00:30 in Lagos is still the previous day in UTC.
+    calendarEventRepository.findAll.mockResolvedValue([
+      buildEventDocument({
+        recurrence: 'weekdays',
+        utcOffsetMinutes: 60,
+        startDateTime: new Date('2026-12-03T23:30:00.000Z'),
+        endDateTime: new Date('2026-12-04T00:00:00.000Z'),
+      }),
+    ]);
+
+    const result = await service.listEvents(ORG_ID, {
+      startDate: '2026-12-04',
+      endDate: '2026-12-08',
+    } as any);
+
+    expect(result.data.map((item) => item.dateLabel)).toEqual([
+      '2026-12-04',
+      '2026-12-07',
+      '2026-12-08',
+    ]);
+  });
+
+  it('should start a weekday series on Monday when booked for a weekend', async () => {
+    calendarEventRepository.create.mockResolvedValue(buildEventDocument());
+
+    await service.addEvent(ORG_ID, user, {
+      ...addDto,
+      recurrence: 'weekdays',
+      startDateTime: '2026-12-05T09:00:00.000+01:00',
+      endDateTime: '2026-12-05T10:00:00.000+01:00',
+    } as any);
+
+    expect(calendarEventRepository.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        startDateTime: new Date('2026-12-07T08:00:00.000Z'),
+        endDateTime: new Date('2026-12-07T09:00:00.000Z'),
+      }),
+    );
+  });
+
+  it('should move a weekend start when a meeting becomes weekdays', async () => {
+    const saturday = withGuest({
+      utcOffsetMinutes: 60,
+      startDateTime: new Date('2026-12-05T08:00:00.000Z'),
+      endDateTime: new Date('2026-12-05T09:00:00.000Z'),
+    });
+    calendarEventRepository.findById.mockResolvedValue(saturday);
+    calendarEventRepository.updateById.mockResolvedValue(saturday);
+
+    await service.updateEvent(ORG_ID, user, {
+      eventId: EVENT_ID,
+      recurrence: 'weekdays',
+    } as any);
+
+    expect(calendarEventRepository.updateById).toHaveBeenCalledWith(
+      EVENT_ID,
+      expect.objectContaining({
+        recurrence: 'weekdays',
+        startDateTime: new Date('2026-12-07T08:00:00.000Z'),
+        endDateTime: new Date('2026-12-07T09:00:00.000Z'),
+      }),
+    );
+  });
+
   it('should add employee details to birthdays and skip former staff', async () => {
     calendarEventRepository.findAll.mockResolvedValue([]);
     const personalDetails = { dateOfBirth: new Date(1990, 0, 2) };

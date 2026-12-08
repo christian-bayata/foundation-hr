@@ -10,6 +10,7 @@ import {
   CalendarEventCategory,
   CalendarRecurrence,
   CalendarView,
+  REPEATING_RECURRENCES,
 } from './enum/calendar.enum';
 import {
   CalendarBirthdayListView,
@@ -53,6 +54,7 @@ import {
   dateKeyAt,
   dayBoundaryAt,
   eventOffset,
+  msUntilWeekday,
   occurrencesBetween,
   Occurrence,
   timeAt,
@@ -113,12 +115,13 @@ export class CalendarService {
         organizationId,
         title: dto.title.trim(),
         description: dto.description ?? null,
-        startDateTime: allDay
-          ? dayBoundaryAt(startDateTime, utcOffsetMinutes, 'start')
-          : startDateTime,
-        endDateTime: allDay
-          ? dayBoundaryAt(endDateTime, utcOffsetMinutes, 'end')
-          : endDateTime,
+        ...this.scheduleTimes(
+          startDateTime,
+          endDateTime,
+          utcOffsetMinutes,
+          allDay,
+          dto.recurrence,
+        ),
         utcOffsetMinutes,
         allDay,
         location: dto.location ?? null,
@@ -491,19 +494,28 @@ export class CalendarService {
     const changes: Record<string, unknown> = {};
     const allDay = dto.allDay ?? event.allDay;
 
-    if (dto.startDateTime || dto.endDateTime || dto.allDay != null) {
+    if (
+      dto.startDateTime ||
+      dto.endDateTime ||
+      dto.allDay != null ||
+      dto.recurrence === CalendarRecurrence.WEEKDAYS
+    ) {
       const offset = dto.startDateTime
         ? utcOffsetOf(dto.startDateTime, startDateTime)
         : eventOffset(event);
 
       changes.utcOffsetMinutes = offset;
       changes.allDay = allDay;
-      changes.startDateTime = allDay
-        ? dayBoundaryAt(startDateTime, offset, 'start')
-        : startDateTime;
-      changes.endDateTime = allDay
-        ? dayBoundaryAt(endDateTime, offset, 'end')
-        : endDateTime;
+      Object.assign(
+        changes,
+        this.scheduleTimes(
+          startDateTime,
+          endDateTime,
+          offset,
+          allDay,
+          dto.recurrence ?? event.recurrence,
+        ),
+      );
     }
 
     if (dto.title != null) {
@@ -551,6 +563,29 @@ export class CalendarService {
     }
 
     return changes;
+  }
+
+  /** The times to store: whole days if all-day, never starting on a weekend. */
+  private scheduleTimes(
+    start: Date,
+    end: Date,
+    offset: number,
+    allDay: boolean,
+    recurrence?: CalendarRecurrence,
+  ): { startDateTime: Date; endDateTime: Date } {
+    const shift =
+      recurrence === CalendarRecurrence.WEEKDAYS
+        ? msUntilWeekday(start, offset)
+        : 0;
+    const startDateTime = new Date(start.getTime() + shift);
+    const endDateTime = new Date(end.getTime() + shift);
+
+    return allDay
+      ? {
+          startDateTime: dayBoundaryAt(startDateTime, offset, 'start'),
+          endDateTime: dayBoundaryAt(endDateTime, offset, 'end'),
+        }
+      : { startDateTime, endDateTime };
   }
 
   private async assertValidInvitees(
@@ -613,7 +648,7 @@ export class CalendarService {
       $and: [
         {
           $or: [
-            { recurrence: CalendarRecurrence.DAILY },
+            { recurrence: { $in: REPEATING_RECURRENCES } },
             { endDateTime: { $gte: addDays(startDate, -1) } },
           ],
         },
