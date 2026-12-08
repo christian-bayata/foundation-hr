@@ -345,6 +345,9 @@ export class EmployeeRepository {
     if (filters.supervisorId) {
       conditions.push({ supervisorId: filters.supervisorId });
     }
+    if (filters.lineManagerId) {
+      conditions.push({ lineManagerId: filters.lineManagerId });
+    }
 
     const where: QueryFilter<EmployeeDocument> =
       conditions.length > 0 ? { $and: conditions } : {};

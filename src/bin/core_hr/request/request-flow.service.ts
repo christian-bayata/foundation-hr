@@ -2439,7 +2439,9 @@ export class RequestFlowService {
       jobTitle: this.normalise(employee!.jobTitleCode),
       departmentCode: this.normalise(employee!.departmentCode),
       department: this.normalise(employee!.departmentCode),
-      lineManagerId: this.normalise(employee!.supervisorId),
+      lineManagerId: this.normalise(
+        employee!.lineManagerId || employee!.supervisorId,
+      ),
       lineManager: null,
       employmentDate: employee!.employmentDate ?? null,
     };

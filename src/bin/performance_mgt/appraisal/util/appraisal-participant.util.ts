@@ -16,7 +16,8 @@ export interface ParticipantEmployeeLike {
   employeeId?: string | null;
   jobTitleCode?: string | null;
   departmentCode?: string | null;
-  supervisor?: string | null;
+  lineManagerId?: string | null;
+  supervisorId?: string | null;
   status?: string | null;
 }
 
@@ -118,9 +119,8 @@ export function buildAppraisalSnapshot(
     ? jobTitleMap.get(employee.jobTitleCode)
     : undefined;
 
-  const manager = employee.supervisor
-    ? employeeMap.get(String(employee.supervisor))
-    : undefined;
+  const managerId = employee.lineManagerId || employee.supervisorId || null;
+  const manager = managerId ? employeeMap.get(String(managerId)) : undefined;
 
   return {
     organizationId: input.organizationId,
@@ -134,7 +134,7 @@ export function buildAppraisalSnapshot(
     departmentId: department ? String(department._id ?? '') : null,
     departmentCode,
     departmentName: department?.name ?? null,
-    managerId: employee.supervisor ?? null,
+    managerId,
     managerName: manager ? getEmployeeDisplayName(manager) : null,
     managerEmail: manager?.email ?? null,
     createdBy: input.createdBy ?? null,

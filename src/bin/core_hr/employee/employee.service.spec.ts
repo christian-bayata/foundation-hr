@@ -229,7 +229,55 @@ describe('EmployeeService', () => {
 
       const result: any = await service.getEmployee(INVITE_ID);
 
-      expect(result).toEqual({ _id: INVITE_ID, supervisor: null });
+      expect(result).toEqual({
+        _id: INVITE_ID,
+        supervisor: null,
+        lineManager: null,
+      });
+    });
+
+    it('returns the line manager name and email', async () => {
+      const MANAGER_ID = '64f1b2c3d4e5f678901234ad';
+      employeeRepository.findById.mockImplementation((id: string) =>
+        Promise.resolve(
+          id === MANAGER_ID
+            ? {
+                _id: MANAGER_ID,
+                firstName: 'Ada',
+                lastName: 'Obi',
+                email: 'ada@example.com',
+                salary: 900000,
+                organizationId: 'org123',
+              }
+            : {
+                _id: INVITE_ID,
+                lineManagerId: MANAGER_ID,
+                organizationId: 'org123',
+              },
+        ),
+      );
+
+      const result: any = await service.getEmployee(INVITE_ID);
+
+      expect(result.lineManager).toEqual({
+        firstName: 'Ada',
+        lastName: 'Obi',
+        email: 'ada@example.com',
+      });
+    });
+
+    it('hides a line manager from another organization', async () => {
+      employeeRepository.findById.mockImplementation((id: string) =>
+        Promise.resolve(
+          id === INVITE_ID
+            ? { _id: id, lineManagerId: 'other', organizationId: 'org123' }
+            : { _id: id, email: 'x@other.com', organizationId: 'org999' },
+        ),
+      );
+
+      const result: any = await service.getEmployee(INVITE_ID);
+
+      expect(result.lineManager).toBeNull();
     });
 
     it('throws 404 when not found', async () => {
@@ -335,6 +383,23 @@ describe('EmployeeService', () => {
       email: 'admin@example.com',
       employeeId: INVITE_ID,
     };
+
+    it('stops an employee from choosing their own line manager', async () => {
+      employeeRepository.findOne.mockResolvedValue({
+        _id: INVITE_ID,
+        organizationId: 'org123',
+        toObject: () => ({ _id: INVITE_ID }),
+      });
+
+      await expect(
+        service.updateEmployeeDetails(
+          INVITE_ID,
+          { lineManagerId: '64f1b2c3d4e5f678901234ad' } as any,
+          { userId: INVITE_ID, email: 'a@b.com', employeeId: INVITE_ID },
+        ),
+      ).rejects.toMatchObject({ status: 403 });
+      expect(employeeRepository.updateById).not.toHaveBeenCalled();
+    });
 
     it('merges nested profile sections and replaces contacts', async () => {
       employeeRepository.findById.mockResolvedValue({

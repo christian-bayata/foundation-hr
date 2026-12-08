@@ -29,6 +29,7 @@ import {
   ListEmployeeFilters,
   ListEmployeeQuery,
   EmployeeDirectoryEntry,
+  LineManagerSummary,
   PaginatedResult,
 } from './interface/employee.interface';
 import { EmployeeUtility } from './repository/employee.utility';
@@ -111,6 +112,12 @@ export class EmployeeService {
 
     try {
       const payload = this.buildEmployeePayload(createEmployeeDto);
+
+      await this.assertLineManager(
+        payload.lineManagerId,
+        createEmployeeDto.req?.user?.organizationId,
+        inviteId,
+      );
 
       if (inviteId) {
         const invited =
@@ -196,6 +203,7 @@ export class EmployeeService {
       return {
         ...(employee.toObject ? employee.toObject() : { ...employee }),
         supervisor: await this.resolveSupervisor(employee),
+        lineManager: await this.resolveLineManager(employee),
       };
     } catch (error: any) {
       error.location = `EmployeeServices.${this.getEmployee.name} method`;
@@ -230,20 +238,74 @@ export class EmployeeService {
   }
 
   /**
+   * @Responsibility: The name and email of an employee's line manager. Null
+   * when none is assigned or the record is missing or in another organization.
+   */
+  private async resolveLineManager(
+    employee: EmployeeDocument,
+  ): Promise<LineManagerSummary | null> {
+    if (!employee.lineManagerId) return null;
+
+    const manager = await this.employeeRepository.findById(
+      employee.lineManagerId,
+    );
+    if (!manager || manager.organizationId !== employee.organizationId) {
+      return null;
+    }
+
+    return {
+      firstName: manager.firstName ?? null,
+      lastName: manager.lastName ?? null,
+      email: manager.email,
+    };
+  }
+
+  /**
+   * @Responsibility: Check that a line manager being assigned is another
+   * employee of the same organization. A blank value clears the assignment.
+   *
+   * @throws {400} The employee was named as their own line manager
+   * @throws {404} Line manager not found
+   */
+  private async assertLineManager(
+    lineManagerId: string | null | undefined,
+    organizationId: string | null | undefined,
+    employeeId?: string,
+  ): Promise<void> {
+    if (!lineManagerId) return;
+
+    if (lineManagerId === employeeId) {
+      AppResponse.error({
+        message: `An employee cannot be their own line manager`,
+        status: HttpStatus.BAD_REQUEST,
+      });
+    }
+
+    const manager = await this.employeeRepository.findById(lineManagerId);
+    if (!manager || manager.organizationId !== organizationId) {
+      AppResponse.error({
+        message: `Line manager not found`,
+        status: HttpStatus.NOT_FOUND,
+      });
+    }
+  }
+
+  /**
    * @Responsibility: Enrich a single employee document returned by the list
-   * endpoint with its supervisor resolved as an { id, name, avatar } object.
+   * endpoint with its supervisor and line manager.
    * Returns null supervisor when none is assigned or not found.
    *
    * @param employee - The employee document to enrich
    * @returns {Promise<Record<string, any>>}
    */
-  private async enrichEmployeeWithSupervisor(
+  private async enrichEmployee(
     employee: EmployeeDocument,
   ): Promise<Record<string, any>> {
     const obj = employee.toObject ? employee.toObject() : { ...employee };
     return {
       ...obj,
       supervisor: await this.resolveSupervisor(employee),
+      lineManager: await this.resolveLineManager(employee),
     };
   }
 
@@ -270,6 +332,12 @@ export class EmployeeService {
       const update: Record<string, any> = dto
         ? this.buildEmployeePayload(dto)
         : {};
+
+      await this.assertLineManager(
+        update.lineManagerId,
+        employee.organizationId ?? dto?.req?.user?.organizationId,
+        inviteId,
+      );
 
       if (employee.status !== EmployeeStatus.ACTIVE) {
         update.status = EmployeeStatus.DRAFT;
@@ -339,6 +407,25 @@ export class EmployeeService {
       const update: Record<string, any> = dto
         ? this.buildEmployeeUpdatePayload(dto, employee.toObject())
         : {};
+
+      if (
+        update.lineManagerId !== undefined &&
+        update.lineManagerId !== (employee.lineManagerId ?? null)
+      ) {
+        // The line manager approves requests, so employees cannot pick theirs.
+        if (!user.adminUserId) {
+          AppResponse.error({
+            message: `Only an administrator can change the line manager.`,
+            status: HttpStatus.FORBIDDEN,
+          });
+        }
+
+        await this.assertLineManager(
+          update.lineManagerId,
+          employee.organizationId ?? user.organizationId,
+          employeeId,
+        );
+      }
 
       await this.employeeRepository.updateById(employeeId, update);
 
@@ -722,7 +809,11 @@ export class EmployeeService {
     try {
       const employee = await this.resolveOnboardingEmployee(email);
 
-      return this.buildOnboardingPayload(employee);
+      return {
+        ...this.buildOnboardingPayload(employee),
+        lineManagerId: employee.lineManagerId ?? null,
+        lineManager: await this.resolveLineManager(employee),
+      };
     } catch (error: any) {
       error.location = `EmployeeServices.${this.getOnboarding.name} method`;
       AppResponse.error(error);
@@ -1268,6 +1359,7 @@ export class EmployeeService {
     pickString('probationPeriod', dto.probationPeriod);
     pickString('departmentCode', dto.departmentCode);
     pickString('jobTitleCode', dto.jobTitleCode);
+    pickString('lineManagerId', dto.lineManagerId);
 
     if (dto.supervisorId) {
       payload.supervisor = this.normalize(dto.supervisorId);
@@ -1517,6 +1609,7 @@ export class EmployeeService {
         status: query.status,
         location: query.location?.trim() || undefined,
         supervisorId: query.supervisorId?.trim() || undefined,
+        lineManagerId: query.lineManagerId?.trim() || undefined,
         organizationId: query.organizationId,
       };
 
@@ -1533,7 +1626,7 @@ export class EmployeeService {
       );
 
       const updatedItems = await Promise.all(
-        items.map((employee) => this.enrichEmployeeWithSupervisor(employee)),
+        items.map((employee) => this.enrichEmployee(employee)),
       );
 
       return { data: updatedItems, count: total };
@@ -1584,6 +1677,8 @@ export class EmployeeService {
         jobTitleCode: employee.jobTitleCode ?? null,
         supervisorId: employee.supervisorId ?? null,
         supervisor: employee.supervisor ?? null,
+        lineManagerId: employee.lineManagerId ?? null,
+        lineManager: employee.lineManager ?? null,
         location: employee.location ?? null,
         status: employee.status,
       })),

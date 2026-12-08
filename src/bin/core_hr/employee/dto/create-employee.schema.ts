@@ -74,6 +74,14 @@ export const createEmployeeSchema = Joi.object({
       }).allow(null),
     )
     .optional(),
+  lineManagerId: Joi.string()
+    .trim()
+    .pattern(/^[a-f\d]{24}$/i)
+    .optional()
+    .allow('', null)
+    .messages({
+      'string.pattern.base': 'Line manager id must be a valid MongoDB ID.',
+    }),
   salary: Joi.number().optional().allow('', null),
   salaryCurrency: Joi.string().trim().optional().allow('', null),
   personalEmail: Joi.string().trim().optional().allow('', null),

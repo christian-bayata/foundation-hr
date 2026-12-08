@@ -12,6 +12,7 @@ export interface ListEmployeeQuery {
   status?: EmployeeStatus;
   location?: string;
   supervisorId?: string;
+  lineManagerId?: string;
   organizationId?: string;
   sortBy?: string;
   sortDir?: 'asc' | 'desc';
@@ -27,7 +28,14 @@ export interface ListEmployeeFilters {
   status?: EmployeeStatus;
   location?: string;
   supervisorId?: string;
+  lineManagerId?: string;
   organizationId?: string;
+}
+
+export interface LineManagerSummary {
+  firstName: string | null;
+  lastName: string | null;
+  email: string;
 }
 
 export interface EmployeeDirectoryEntry {
@@ -42,6 +50,8 @@ export interface EmployeeDirectoryEntry {
   jobTitleCode: string | null;
   supervisorId: string | null;
   supervisor: { id: string; name: string; avatar: string | null } | null;
+  lineManagerId: string | null;
+  lineManager: LineManagerSummary | null;
   location: string | null;
   status: string;
 }

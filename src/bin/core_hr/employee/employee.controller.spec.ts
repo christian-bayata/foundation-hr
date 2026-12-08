@@ -152,6 +152,8 @@ describe('EmployeeController (integration)', () => {
           'firstName',
           'jobTitleCode',
           'lastName',
+          'lineManager',
+          'lineManagerId',
           'location',
           'middleName',
           'status',

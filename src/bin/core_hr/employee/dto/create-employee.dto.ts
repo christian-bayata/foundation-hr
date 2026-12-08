@@ -2,6 +2,7 @@ import {
   IsDateString,
   IsEmail,
   IsEnum,
+  IsMongoId,
   IsNumber,
   IsOptional,
   IsString,
@@ -92,6 +93,10 @@ export class CreateEmployeeDto {
 
   @IsOptional()
   supervisorId?: string;
+
+  @IsOptional()
+  @IsMongoId({ message: 'Line manager id must be a valid MongoDB ID.' })
+  lineManagerId?: string | null;
 
   @IsOptional()
   @IsNumber()

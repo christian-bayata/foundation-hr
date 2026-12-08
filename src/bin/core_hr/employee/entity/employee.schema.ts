@@ -325,6 +325,9 @@ export class Employee {
   supervisorId: string | null;
 
   @Prop({ type: String, default: null })
+  lineManagerId: string | null;
+
+  @Prop({ type: String, default: null })
   location: string | null;
 
   @Prop({ type: Number, default: null })

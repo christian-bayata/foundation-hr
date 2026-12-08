@@ -150,8 +150,10 @@ export class RequestService {
               employee!.departmentCode,
             )
           : Promise.resolve(null),
-        employee!.supervisorId
-          ? this.employeeRepository.findById(employee!.supervisorId)
+        employee!.lineManagerId || employee!.supervisorId
+          ? this.employeeRepository.findById(
+              (employee!.lineManagerId || employee!.supervisorId)!,
+            )
           : Promise.resolve(null),
       ]);
 

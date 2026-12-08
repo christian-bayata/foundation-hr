@@ -68,6 +68,10 @@ export class ListEmployeesQueryDto {
   supervisorId?: string;
 
   @IsOptional()
+  @IsMongoId({ message: 'Line manager id must be a valid MongoDB ID.' })
+  lineManagerId?: string;
+
+  @IsOptional()
   @IsString({ message: 'Location must be a string.' })
   @MaxLength(120, { message: 'Location must be at most 120 characters.' })
   location?: string;

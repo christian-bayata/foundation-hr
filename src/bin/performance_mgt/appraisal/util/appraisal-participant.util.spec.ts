@@ -19,7 +19,7 @@ const employee = {
   employeeId: 'FHR2024',
   jobTitleCode: 'product_designer',
   departmentCode: 'design',
-  supervisor: 'emp-2',
+  lineManagerId: 'emp-2',
   status: 'active',
 };
 
@@ -31,7 +31,7 @@ const manager = {
   employeeId: 'FHR1001',
   jobTitleCode: 'hr_manager',
   departmentCode: 'hr',
-  supervisor: null,
+  lineManagerId: null,
   status: 'active',
 };
 
