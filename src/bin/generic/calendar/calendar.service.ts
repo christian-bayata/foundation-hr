@@ -148,11 +148,12 @@ export class CalendarService {
 
   async listEvents(
     organizationId: string,
+    user: ICurrentUser,
     query: ListCalendarEventQueryDto,
   ): Promise<CalendarEventListView> {
     try {
       const range = this.resolveRange(query);
-      const filters: QueryFilter<CalendarEventDocument>[] = [];
+      const filters = await this.visibilityFilters(organizationId, user);
 
       if (query.category) {
         filters.push({ category: query.category });
@@ -204,10 +205,25 @@ export class CalendarService {
 
   async retrieveEvent(
     organizationId: string,
+    user: ICurrentUser,
     dto: RetrieveCalendarEventDto,
   ): Promise<CalendarEventView> {
     try {
       const event = await this.findEventOrFail(organizationId, dto.eventId);
+      const ownIds = this.identitiesOf(user);
+      const isInvolved =
+        this.isCreatorOrHost(event, ownIds) ||
+        event.invitees.some((invitee) => ownIds.includes(invitee.inviteeId));
+
+      if (
+        !isInvolved &&
+        !(await this.directory.isCalendarAdmin(organizationId, user.userId))
+      ) {
+        AppResponse.error({
+          message: 'Calendar event not found',
+          status: HttpStatus.NOT_FOUND,
+        });
+      }
 
       return await this.toSingleView(organizationId, event);
     } catch (error: unknown) {
@@ -225,11 +241,7 @@ export class CalendarService {
 
       const event = await this.findEventOrFail(organizationId, dto.eventId);
       const ownIds = this.identitiesOf(user);
-      const canEdit =
-        ownIds.includes(event.createdByUserId) ||
-        event.invitees.some(
-          (invitee) => invitee.isHost && ownIds.includes(invitee.inviteeId),
-        );
+      const canEdit = this.isCreatorOrHost(event, ownIds);
       const hasEdits = Object.entries(dto).some(
         ([field, value]) =>
           field !== 'eventId' && field !== 'rsvp' && value !== undefined,
@@ -282,12 +294,23 @@ export class CalendarService {
 
   async deleteEvent(
     organizationId: string,
+    user: ICurrentUser,
     dto: RetrieveCalendarEventDto,
   ): Promise<{ id: string }> {
     try {
       this.assertNotBirthday(dto.eventId);
 
       const event = await this.findEventOrFail(organizationId, dto.eventId);
+
+      if (
+        !this.isCreatorOrHost(event, this.identitiesOf(user)) &&
+        !(await this.directory.isCalendarAdmin(organizationId, user.userId))
+      ) {
+        AppResponse.error({
+          message: 'Only the host or an HR admin can remove this meeting.',
+          status: HttpStatus.FORBIDDEN,
+        });
+      }
 
       await this.calendarEventRepository.deleteById(String(event._id));
 
@@ -303,6 +326,7 @@ export class CalendarService {
 
   async retrieveWidget(
     organizationId: string,
+    user: ICurrentUser,
     query: CalendarWidgetQueryDto,
   ): Promise<CalendarWidgetView> {
     try {
@@ -316,6 +340,7 @@ export class CalendarService {
       const tomorrowEnd = endOfDay(tomorrowStart);
 
       const employees = await this.getActiveEmployeesWithDob(organizationId);
+      const filters = await this.visibilityFilters(organizationId, user);
 
       const today = await this.buildDayView(
         organizationId,
@@ -323,6 +348,7 @@ export class CalendarService {
         todayEnd,
         employees,
         formatWeekdayMonthDay(anchor),
+        filters,
       );
       const tomorrow = await this.buildDayView(
         organizationId,
@@ -330,6 +356,7 @@ export class CalendarService {
         tomorrowEnd,
         employees,
         'TOMORROW',
+        filters,
       );
 
       return {
@@ -634,6 +661,39 @@ export class CalendarService {
     );
   }
 
+  private isCreatorOrHost(
+    event: CalendarEventDocument,
+    ownIds: string[],
+  ): boolean {
+    return (
+      ownIds.includes(event.createdByUserId) ||
+      event.invitees.some(
+        (invitee) => invitee.isHost && ownIds.includes(invitee.inviteeId),
+      )
+    );
+  }
+
+  /** Everyone but an admin sees only meetings they created or are invited to. */
+  private async visibilityFilters(
+    organizationId: string,
+    user: ICurrentUser,
+  ): Promise<QueryFilter<CalendarEventDocument>[]> {
+    if (await this.directory.isCalendarAdmin(organizationId, user.userId)) {
+      return [];
+    }
+
+    const ownIds = this.identitiesOf(user);
+
+    return [
+      {
+        $or: [
+          { createdByUserId: { $in: ownIds } },
+          { 'invitees.inviteeId': { $in: ownIds } },
+        ],
+      },
+    ];
+  }
+
   /** One entry per occurrence that falls between the two dates. */
   private async findMeetings(
     organizationId: string,
@@ -871,6 +931,7 @@ export class CalendarService {
     end: Date,
     employees: EmployeeDocument[],
     label: string,
+    filters: QueryFilter<CalendarEventDocument>[],
   ): Promise<{
     date: string;
     label: string;
@@ -880,7 +941,7 @@ export class CalendarService {
     return {
       date: formatDate(start) as string,
       label,
-      events: await this.findMeetings(organizationId, start, end),
+      events: await this.findMeetings(organizationId, start, end, filters),
       birthdays: this.getBirthdaysInRange(employees, start, end),
     };
   }

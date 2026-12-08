@@ -1,6 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { isValidObjectId } from 'mongoose';
 import { EmployeeStatus } from '../../core_hr/employee/enum/employee.enum';
+import { SystemRole } from '../auth/enum/role.enum';
+import { RoleDocument } from '../setting/access-control/entity/role.schema';
 import { EmployeeRepository } from '../../core_hr/employee/repository/employee.repository';
 import { JobTitleRepository } from '../../core_hr/organization/repository/job-title.repository';
 import { OrganizationRepository } from '../../core_hr/organization/repository/organization.repository';
@@ -22,6 +24,30 @@ export class CalendarDirectoryService {
     @Inject(UserRoleRepository)
     private readonly userRoleRepository: UserRoleRepository,
   ) {}
+
+  /** Owners and HR admins oversee every meeting in the organization. */
+  async isCalendarAdmin(
+    organizationId: string,
+    userId: string,
+  ): Promise<boolean> {
+    if (await this.organizationRepository.isOwner(organizationId, userId)) {
+      return true;
+    }
+
+    const assignments = await this.userRoleRepository.findByUserAndOrganization(
+      userId,
+      organizationId,
+    );
+
+    return assignments.some((assignment) => {
+      const role = assignment.roleId as unknown as RoleDocument;
+
+      return (
+        role?.parentSystemRole === SystemRole.COMPANY_OWNER ||
+        role?.parentSystemRole === SystemRole.HR_ADMIN
+      );
+    });
+  }
 
   async jobTitleNames(organizationId: string): Promise<Map<string, string>> {
     const jobTitles = await this.jobTitleRepository.findByOrganization(

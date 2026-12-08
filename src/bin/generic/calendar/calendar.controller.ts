@@ -13,7 +13,6 @@ import {
 import { AppResponse, Roles } from '../../../common';
 import type { CurrentUser as ICurrentUser } from '../../../common';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
-import { RequiresSystemSettings } from '../../../common/decorators/requires-system-settings.decorator';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { RoleGuard } from '../../../common/guards/role.guard';
 import { SystemRole } from '../auth/enum/role.enum';
@@ -26,14 +25,14 @@ import {
   CalendarBirthdaysQueryDto,
 } from './dto/calendar.dto';
 import { CalendarService } from './calendar.service';
+// Open to every role; the service limits what each person can see and change.
 @Controller('calendar')
 @UseGuards(JwtAuthGuard, RoleGuard)
+@Roles(...Object.values(SystemRole))
 export class CalendarController {
   constructor(private readonly calendarService: CalendarService) {}
 
   @Post('events/add')
-  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
-  @RequiresSystemSettings()
   @HttpCode(HttpStatus.CREATED)
   async addEvent(
     @CurrentUser() user: ICurrentUser,
@@ -53,14 +52,13 @@ export class CalendarController {
   }
 
   @Get('events/retrieve/all')
-  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
-  @RequiresSystemSettings()
   async retrieveEvents(
     @CurrentUser() user: ICurrentUser,
     @Query() query: ListCalendarEventQueryDto,
   ) {
     const data = await this.calendarService.listEvents(
       user.organizationId!,
+      user,
       query,
     );
 
@@ -72,14 +70,13 @@ export class CalendarController {
   }
 
   @Get('events/retrieve/single')
-  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
-  @RequiresSystemSettings()
   async retrieveEvent(
     @CurrentUser() user: ICurrentUser,
     @Query() dto: RetrieveCalendarEventDto,
   ) {
     const data = await this.calendarService.retrieveEvent(
       user.organizationId!,
+      user,
       dto,
     );
 
@@ -90,9 +87,7 @@ export class CalendarController {
     );
   }
 
-  // Open to everyone so invitees can RSVP; the service limits who can edit.
   @Patch('events/update')
-  @Roles(...Object.values(SystemRole))
   @HttpCode(HttpStatus.OK)
   async updateEvent(
     @CurrentUser() user: ICurrentUser,
@@ -113,8 +108,6 @@ export class CalendarController {
   }
 
   @Delete('events/remove')
-  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
-  @RequiresSystemSettings()
   @HttpCode(HttpStatus.OK)
   async deleteEvent(
     @CurrentUser() user: ICurrentUser,
@@ -122,6 +115,7 @@ export class CalendarController {
   ) {
     const data = await this.calendarService.deleteEvent(
       user.organizationId!,
+      user,
       dto,
     );
 
@@ -133,14 +127,13 @@ export class CalendarController {
   }
 
   @Get('widget/retrieve')
-  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
-  @RequiresSystemSettings()
   async retrieveWidget(
     @CurrentUser() user: ICurrentUser,
     @Query() query: CalendarWidgetQueryDto,
   ) {
     const data = await this.calendarService.retrieveWidget(
       user.organizationId!,
+      user,
       query,
     );
 
@@ -152,8 +145,6 @@ export class CalendarController {
   }
 
   @Get('birthdays/retrieve')
-  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
-  @RequiresSystemSettings()
   async retrieveBirthdays(
     @CurrentUser() user: ICurrentUser,
     @Query() query: CalendarBirthdaysQueryDto,

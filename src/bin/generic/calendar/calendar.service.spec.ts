@@ -130,11 +130,17 @@ describe('CalendarService', () => {
         },
         {
           provide: OrganizationRepository,
-          useValue: { isOwner: jest.fn() },
+          useValue: {
+            isOwner: jest.fn(async (_: string, id: string) => id === 'usr123'),
+          },
         },
         {
           provide: UserRoleRepository,
-          useValue: { findByUserAndOrganization: jest.fn() },
+          useValue: {
+            findByUserAndOrganization: jest
+              .fn<AnyPromiseFn>()
+              .mockResolvedValue([]),
+          },
         },
         { provide: CalendarEventRepository, useValue: calendarEventRepository },
         { provide: EmployeeRepository, useValue: employeeRepository },
@@ -253,7 +259,7 @@ describe('CalendarService', () => {
       }),
     ]);
 
-    const result = await service.listEvents(ORG_ID, {
+    const result = await service.listEvents(ORG_ID, user, {
       startDate: '2026-12-01',
       endDate: '2026-12-04',
     } as any);
@@ -285,7 +291,7 @@ describe('CalendarService', () => {
       }),
     ]);
 
-    const result = await service.listEvents(ORG_ID, {
+    const result = await service.listEvents(ORG_ID, user, {
       startDate: '2026-12-04',
       endDate: '2026-12-08',
     } as any);
@@ -351,7 +357,7 @@ describe('CalendarService', () => {
       }),
     ]);
 
-    const result = await service.listEvents(ORG_ID, {
+    const result = await service.listEvents(ORG_ID, user, {
       view: CalendarView.YEAR,
       date: '2026-01-01',
       includeBirthdays: 'true',
@@ -372,7 +378,9 @@ describe('CalendarService', () => {
     const event = buildEventDocument();
     calendarEventRepository.findById.mockResolvedValue(event);
 
-    const result = await service.retrieveEvent(ORG_ID, { eventId: EVENT_ID });
+    const result = await service.retrieveEvent(ORG_ID, user, {
+      eventId: EVENT_ID,
+    });
 
     expect(result.id).toBe(EVENT_ID);
     expect(calendarEventRepository.findById).toHaveBeenCalledWith(
@@ -385,7 +393,7 @@ describe('CalendarService', () => {
     calendarEventRepository.findById.mockResolvedValue(null);
 
     await expect(
-      service.retrieveEvent(ORG_ID, { eventId: EVENT_ID }),
+      service.retrieveEvent(ORG_ID, user, { eventId: EVENT_ID }),
     ).rejects.toBeInstanceOf(AppException);
   });
 
@@ -451,6 +459,46 @@ describe('CalendarService', () => {
     expect(calendarEventRepository.setRsvp).not.toHaveBeenCalled();
   });
 
+  it('should show an employee only meetings they are part of', async () => {
+    calendarEventRepository.findAll.mockResolvedValue([]);
+
+    await service.listEvents(ORG_ID, asGuest, {} as any);
+
+    expect(calendarEventRepository.findAll).toHaveBeenCalledWith(
+      expect.objectContaining({
+        $and: expect.arrayContaining([
+          {
+            $or: [
+              { createdByUserId: { $in: [GUEST_ID, GUEST_ID] } },
+              { 'invitees.inviteeId': { $in: [GUEST_ID, GUEST_ID] } },
+            ],
+          },
+        ]),
+      }),
+      { startDateTime: 1 },
+    );
+  });
+
+  it('should stop employees opening or removing other meetings', async () => {
+    calendarEventRepository.findById.mockResolvedValue(withGuest());
+    const stranger = { userId: 'x', email: 'x@example.com' };
+
+    const statuses = [
+      await statusOf(
+        service.retrieveEvent(ORG_ID, stranger, { eventId: EVENT_ID }),
+      ),
+      await statusOf(
+        service.deleteEvent(ORG_ID, stranger, { eventId: EVENT_ID }),
+      ),
+      await statusOf(
+        service.deleteEvent(ORG_ID, asGuest, { eventId: EVENT_ID }),
+      ),
+    ];
+
+    expect(statuses).toEqual([404, 403, 403]);
+    expect(calendarEventRepository.deleteById).not.toHaveBeenCalled();
+  });
+
   it('should treat birthdays as read-only', async () => {
     const eventId = `birthday:${EMPLOYEE_ID}:2026-01-02`;
 
@@ -458,7 +506,7 @@ describe('CalendarService', () => {
       statusOf(
         service.updateEvent(ORG_ID, user, { eventId, rsvp: 'yes' } as any),
       ),
-      statusOf(service.deleteEvent(ORG_ID, { eventId })),
+      statusOf(service.deleteEvent(ORG_ID, user, { eventId })),
     ]);
 
     expect(statuses).toEqual([400, 400]);
@@ -469,7 +517,9 @@ describe('CalendarService', () => {
     calendarEventRepository.findById.mockResolvedValue(existing);
     calendarEventRepository.deleteById.mockResolvedValue(existing);
 
-    const result = await service.deleteEvent(ORG_ID, { eventId: EVENT_ID });
+    const result = await service.deleteEvent(ORG_ID, user, {
+      eventId: EVENT_ID,
+    });
 
     expect(result).toEqual({ id: EVENT_ID });
     expect(calendarEventRepository.deleteById).toHaveBeenCalledWith(EVENT_ID);
@@ -486,7 +536,7 @@ describe('CalendarService', () => {
       }),
     ]);
 
-    const result = await service.retrieveWidget(ORG_ID, {
+    const result = await service.retrieveWidget(ORG_ID, user, {
       date: formatDate(TODAY),
     } as any);
 

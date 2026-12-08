@@ -13,6 +13,9 @@ import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { RoleGuard } from '../../../common/guards/role.guard';
 import { CalendarController } from './calendar.controller';
 import { CalendarService } from './calendar.service';
+import { ROLES_KEY } from '../../../common/decorators/roles.decorator';
+import { REQUIRES_SYSTEM_SETTINGS_KEY } from '../../../common/decorators/requires-system-settings.decorator';
+import { SystemRole } from '../auth/enum/role.enum';
 const ORG_ID = '64f1b2c3d4e5f678901234ab';
 const EVENT_ID = '64f1b2c3d4e5f678901234ac';
 
@@ -133,7 +136,7 @@ describe('CalendarController (integration)', () => {
 
       expect(response.status).toBe(200);
       expect(response.body.data).toEqual(data);
-      expect(calendarService.listEvents).toHaveBeenCalledWith(ORG_ID, {
+      expect(calendarService.listEvents).toHaveBeenCalledWith(ORG_ID, user, {
         view: 'day',
         date: '2026-06-07',
       });
@@ -150,7 +153,7 @@ describe('CalendarController (integration)', () => {
 
       expect(response.status).toBe(200);
       expect(response.body.data).toEqual(event);
-      expect(calendarService.retrieveEvent).toHaveBeenCalledWith(ORG_ID, {
+      expect(calendarService.retrieveEvent).toHaveBeenCalledWith(ORG_ID, user, {
         eventId: EVENT_ID,
       });
     });
@@ -197,6 +200,21 @@ describe('CalendarController (integration)', () => {
     });
   });
 
+  it('is open to employees without system settings access', () => {
+    const handlers = Object.getOwnPropertyNames(CalendarController.prototype)
+      .map((name) => (CalendarController.prototype as any)[name])
+      .concat(CalendarController);
+
+    expect(Reflect.getMetadata(ROLES_KEY, CalendarController)).toContain(
+      SystemRole.EMPLOYEE,
+    );
+    for (const target of handlers) {
+      expect(
+        Reflect.getMetadata(REQUIRES_SYSTEM_SETTINGS_KEY, target),
+      ).toBeUndefined();
+    }
+  });
+
   describe('meeting field validation', () => {
     it.each(['meet.google.com/abc', 'ftp://example.com/x', 'not a link'])(
       'rejects the meeting link %s',
@@ -235,7 +253,7 @@ describe('CalendarController (integration)', () => {
 
       expect(response.status).toBe(200);
       expect(response.body.data).toEqual({ id: EVENT_ID });
-      expect(calendarService.deleteEvent).toHaveBeenCalledWith(ORG_ID, {
+      expect(calendarService.deleteEvent).toHaveBeenCalledWith(ORG_ID, user, {
         eventId: EVENT_ID,
       });
     });
@@ -267,9 +285,13 @@ describe('CalendarController (integration)', () => {
 
       expect(response.status).toBe(200);
       expect(response.body.data).toEqual(data);
-      expect(calendarService.retrieveWidget).toHaveBeenCalledWith(ORG_ID, {
-        date: '2026-06-07',
-      });
+      expect(calendarService.retrieveWidget).toHaveBeenCalledWith(
+        ORG_ID,
+        user,
+        {
+          date: '2026-06-07',
+        },
+      );
     });
   });
 
