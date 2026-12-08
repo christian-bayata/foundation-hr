@@ -683,6 +683,7 @@ export class CalendarService {
             jobTitle: employee.jobTitleCode
               ? (jobTitles.get(employee.jobTitleCode) ?? null)
               : null,
+            email: birthday.email,
           },
         };
       },

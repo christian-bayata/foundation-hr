@@ -100,6 +100,7 @@ export interface CalendarBirthdayItem {
     lastName: string | null;
     avatar: string | null;
     jobTitle: string | null;
+    email: string | null;
   };
 }
 

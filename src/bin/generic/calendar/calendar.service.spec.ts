@@ -299,6 +299,7 @@ describe('CalendarService', () => {
       lastName: 'Doe',
       avatar: null,
       jobTitle: 'Head of Department',
+      email: 'john.doe@example.com',
     });
   });
 
