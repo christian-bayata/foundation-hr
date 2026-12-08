@@ -1041,7 +1041,7 @@ export class AppraisalCyclesService {
   ): Promise<ParticipantEmployeeLike[]> {
     return (await this.employeeRepository.findByOrganization(
       organizationId,
-      'firstName lastName email employeeId jobTitleCode departmentCode lineManagerId supervisorId status',
+      'firstName lastName email employeeId jobTitleCode departmentCode lineManagerId status',
     )) as unknown as ParticipantEmployeeLike[];
   }
 

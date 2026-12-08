@@ -17,7 +17,6 @@ export interface ParticipantEmployeeLike {
   jobTitleCode?: string | null;
   departmentCode?: string | null;
   lineManagerId?: string | null;
-  supervisorId?: string | null;
   status?: string | null;
 }
 
@@ -119,7 +118,7 @@ export function buildAppraisalSnapshot(
     ? jobTitleMap.get(employee.jobTitleCode)
     : undefined;
 
-  const managerId = employee.lineManagerId || employee.supervisorId || null;
+  const managerId = employee.lineManagerId || null;
   const manager = managerId ? employeeMap.get(String(managerId)) : undefined;
 
   return {

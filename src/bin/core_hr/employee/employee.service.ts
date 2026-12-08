@@ -38,6 +38,8 @@ import { SystemRole } from '../../generic/auth/enum/role.enum';
 import { EmployeeAcceptInviteDto } from './dto/invite-employees.dto';
 import { EmployeeSetPasswordDto } from './dto/set-password.dto';
 import { UserRepository } from '../../generic/auth/repository/user.repository';
+import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
+import { RoleDocument } from '../../generic/setting/access-control/entity/role.schema';
 import { hash } from 'bcryptjs';
 import moment from 'moment';
 import type { CurrentUser as ICurrentUser } from '../../../common';
@@ -89,6 +91,8 @@ export class EmployeeService {
     private readonly configService: ConfigService,
     @Inject(UserRepository)
     private readonly userRepository: UserRepository,
+    @Inject(UserRoleRepository)
+    private readonly userRoleRepository: UserRoleRepository,
     @Inject(NotificationService)
     private readonly notificationService: NotificationService,
   ) {}
@@ -113,6 +117,10 @@ export class EmployeeService {
     try {
       const payload = this.buildEmployeePayload(createEmployeeDto);
 
+      await this.assertSupervisor(
+        payload.supervisorId,
+        createEmployeeDto.req?.user?.organizationId,
+      );
       await this.assertLineManager(
         payload.lineManagerId,
         createEmployeeDto.req?.user?.organizationId,
@@ -213,9 +221,9 @@ export class EmployeeService {
   }
 
   /**
-   * @Responsibility: Resolve the persisted supervisor id into a supervisor
-   * object { id, name, avatar } for the employee summary screen. Returns null
-   * when no supervisor is assigned or the supervisor record cannot be found.
+   * @Responsibility: Resolve the supervisor, a company admin, into
+   * { id, name, avatar }. The avatar comes from the admin's employee record
+   * when they have one. Null when unassigned or the user no longer exists.
    *
    * @param employee - The employee whose supervisor to resolve
    * @returns {Promise<{ id: string; name: string; avatar: string | null } | null>}
@@ -225,16 +233,59 @@ export class EmployeeService {
   ): Promise<{ id: string; name: string; avatar: string | null } | null> {
     if (!employee.supervisorId) return null;
 
-    const supervisor = await this.employeeRepository.findById(
-      employee.supervisorId,
+    const admin = await this.userRepository.findUser(
+      { _id: employee.supervisorId },
+      'firstName lastName email',
     );
-    if (!supervisor) return null;
+    if (!admin) return null;
+
+    const record = await this.employeeRepository.findOne({
+      email: admin.email,
+      organizationId: employee.organizationId,
+    });
 
     return {
-      id: supervisor._id?.toString() ?? '',
-      name: this.getEmployeeDisplayName(supervisor) ?? null,
-      avatar: supervisor.avatarUrl ?? null,
+      id: String(admin._id),
+      name:
+        [admin.firstName, admin.lastName].filter(Boolean).join(' ') ||
+        admin.email,
+      avatar: record?.avatarUrl ?? null,
     };
+  }
+
+  /**
+   * @Responsibility: Check that a supervisor being assigned is a company admin
+   * of the organization. A blank value clears the assignment.
+   *
+   * @throws {404} Supervisor not found
+   */
+  private async assertSupervisor(
+    supervisorId: string | null | undefined,
+    organizationId: string | null | undefined,
+  ): Promise<void> {
+    if (!supervisorId) return;
+
+    const assignments = organizationId
+      ? await this.userRoleRepository.findByUserAndOrganization(
+          supervisorId,
+          organizationId,
+        )
+      : [];
+    const isAdmin = assignments.some((assignment) => {
+      const role = assignment.roleId as unknown as RoleDocument;
+      return (
+        assignment.isCompanyAdmin ||
+        role?.parentSystemRole === SystemRole.COMPANY_OWNER ||
+        role?.parentSystemRole === SystemRole.HR_ADMIN
+      );
+    });
+
+    if (!isAdmin) {
+      AppResponse.error({
+        message: `Supervisor not found`,
+        status: HttpStatus.NOT_FOUND,
+      });
+    }
   }
 
   /**
@@ -339,6 +390,10 @@ export class EmployeeService {
         ? this.buildEmployeePayload(dto)
         : {};
 
+      await this.assertSupervisor(
+        update.supervisorId,
+        employee.organizationId ?? dto?.req?.user?.organizationId,
+      );
       await this.assertLineManager(
         update.lineManagerId,
         employee.organizationId ?? dto?.req?.user?.organizationId,
@@ -413,6 +468,23 @@ export class EmployeeService {
       const update: Record<string, any> = dto
         ? this.buildEmployeeUpdatePayload(dto, employee.toObject())
         : {};
+
+      if (
+        update.supervisorId !== undefined &&
+        update.supervisorId !== (employee.supervisorId ?? null)
+      ) {
+        if (!user.adminUserId) {
+          AppResponse.error({
+            message: `Only an administrator can change the supervisor.`,
+            status: HttpStatus.FORBIDDEN,
+          });
+        }
+
+        await this.assertSupervisor(
+          update.supervisorId,
+          employee.organizationId ?? user.organizationId,
+        );
+      }
 
       if (
         update.lineManagerId !== undefined &&
@@ -1365,11 +1437,8 @@ export class EmployeeService {
     pickString('probationPeriod', dto.probationPeriod);
     pickString('departmentCode', dto.departmentCode);
     pickString('jobTitleCode', dto.jobTitleCode);
+    pickString('supervisorId', dto.supervisorId);
     pickString('lineManagerId', dto.lineManagerId);
-
-    if (dto.supervisorId) {
-      payload.supervisor = this.normalize(dto.supervisorId);
-    }
 
     if (
       dto.employmentDate !== undefined &&
@@ -1704,7 +1773,7 @@ export class EmployeeService {
     try {
       const employees = await this.employeeRepository.findByOrganization(
         organizationId,
-        '_id firstName lastName employeeUniqueId department jobTitle supervisor',
+        '_id firstName lastName employeeUniqueId department jobTitle lineManagerId',
       );
 
       return employees.map((employee) => {
@@ -1716,7 +1785,7 @@ export class EmployeeService {
           employeeUniqueId: obj.employeeUniqueId,
           department: obj.department ?? null,
           jobTitle: obj.jobTitle ?? null,
-          supervisorId: obj.supervisor ?? null,
+          supervisorId: obj.lineManagerId ?? null,
         };
       });
     } catch (error: any) {
@@ -1727,21 +1796,21 @@ export class EmployeeService {
   }
 
   /**
-   * @Responsibility: Reassign an employee's supervisor (reporting line).
-   * The supervisor is referenced by employee Mongo id. Passing a null
-   * supervisorId makes the employee the root of the hierarchy (e.g. the CEO).
+   * @Responsibility: Reassign an employee's line manager (reporting line).
+   * The manager is referenced by employee Mongo id. Passing a null
+   * lineManagerId makes the employee the root of the hierarchy (e.g. the CEO).
    *
    * @param employeeId - Mongo id of the employee being reassigned
-   * @param supervisorId - Mongo id of the new supervisor, or null to unassign
+   * @param lineManagerId - Mongo id of the new line manager, or null to unassign
    * @param organizationId - Organization scope for the assignment
    * @returns The updated employee
    *
    * @throws {400} Self-assignment or circular reporting line
-   * @throws {404} Employee or supervisor not found
+   * @throws {404} Employee or line manager not found
    */
-  async updateSupervisor(
+  async updateLineManager(
     employeeId: string,
-    supervisorId: string | null,
+    lineManagerId: string | null,
     organizationId: string,
   ): Promise<EmployeeDocument> {
     try {
@@ -1759,65 +1828,65 @@ export class EmployeeService {
         });
       }
 
-      if (!supervisorId) {
+      if (!lineManagerId) {
         const updated = await this.employeeRepository.updateById(employeeId, {
-          supervisorId: null,
+          lineManagerId: null,
         });
         this.logger.log(
-          `Unassigned supervisor for employee ${employeeId} (org ${organizationId})`,
+          `Unassigned line manager for employee ${employeeId} (org ${organizationId})`,
         );
         return updated!;
       }
 
-      if (supervisorId === employeeId) {
+      if (lineManagerId === employeeId) {
         AppResponse.error({
-          message: `An employee cannot be their own supervisor`,
+          message: `An employee cannot be their own line manager`,
           status: HttpStatus.BAD_REQUEST,
         });
       }
 
-      const supervisor = await this.employeeRepository.findOne({
-        _id: supervisorId,
+      const manager = await this.employeeRepository.findOne({
+        _id: lineManagerId,
         ...(organizationId ? { organizationId } : {}),
       });
 
-      if (!supervisor) {
+      if (!manager) {
         AppResponse.error({
-          message: `Supervisor not found`,
+          message: `Line manager not found`,
           status: HttpStatus.NOT_FOUND,
         });
       }
 
       const cycleDetected = await this.hasCycle(
-        supervisorId,
+        lineManagerId,
         employeeId,
         organizationId,
       );
 
       if (cycleDetected) {
         AppResponse.error({
-          message: `Reassigning this supervisor would create a circular reporting line`,
+          message: `Reassigning this line manager would create a circular reporting line`,
           status: HttpStatus.BAD_REQUEST,
         });
       }
 
       const updated = await this.employeeRepository.updateById(employeeId, {
-        supervisorId,
+        lineManagerId,
       });
 
       this.logger.log(
-        `Reassigned supervisor of employee ${employeeId} to ${supervisorId}`,
+        `Reassigned line manager of employee ${employeeId} to ${lineManagerId}`,
       );
       return updated!;
     } catch (error: any) {
-      error.location = `EmployeeServices.${this.updateSupervisor.name} method`;
+      error.location = `EmployeeServices.${this.updateLineManager.name} method`;
       AppResponse.error(error);
       throw error;
     }
   }
 
   /**
-   * @Responsibility: Walk the supervisor chain starting at the given employee
+   * @Responsibility: Walk the line manager chain starting at the given employee
    * and report whether it would loop back to the employee being reassigned
    */
   private async hasCycle(
@@ -1839,13 +1908,13 @@ export class EmployeeService {
       ...(organizationId ? { organizationId } : {}),
     });
 
-    const nextSupervisorId = employee?.supervisorId ?? null;
+    const nextManagerId = employee?.lineManagerId ?? null;
 
-    if (!nextSupervisorId) {
+    if (!nextManagerId) {
       return false;
     }
 
-    return this.hasCycle(nextSupervisorId, targetEmployeeId, organizationId, [
+    return this.hasCycle(nextManagerId, targetEmployeeId, organizationId, [
       ...visited,
       startEmployeeId,
     ]);

@@ -1,3 +1,4 @@
+import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
 import { describe, it, expect, beforeEach, jest } from '@jest/globals';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -93,6 +94,10 @@ describe('EmployeeController (integration)', () => {
           useValue: { get: () => 'http://localhost:3000' },
         },
         { provide: UserRepository, useValue: userRepository },
+        {
+          provide: UserRoleRepository,
+          useValue: { findByUserAndOrganization: async () => [] },
+        },
         { provide: NotificationService, useValue: notificationService },
       ],
     })

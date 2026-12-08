@@ -92,7 +92,8 @@ export class CreateEmployeeDto {
   personalEmail?: string;
 
   @IsOptional()
-  supervisorId?: string;
+  @IsMongoId({ message: 'Supervisor id must be a valid MongoDB ID.' })
+  supervisorId?: string | null;
 
   @IsOptional()
   @IsMongoId({ message: 'Line manager id must be a valid MongoDB ID.' })

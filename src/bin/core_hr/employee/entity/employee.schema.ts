@@ -321,10 +321,12 @@ export class Employee {
   @Prop({ type: String, default: null })
   jobTitleCode: string | null;
 
-  @Prop({ type: String, default: null })
+  /** A company admin: the _id of a User. */
+  @Prop({ type: String, ref: 'User', default: null })
   supervisorId: string | null;
 
-  @Prop({ type: String, default: null })
+  /** The _id of another Employee. */
+  @Prop({ type: String, ref: 'Employee', default: null })
   lineManagerId: string | null;
 
   @Prop({ type: String, default: null })

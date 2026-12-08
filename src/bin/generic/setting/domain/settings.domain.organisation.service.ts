@@ -620,7 +620,7 @@ export class SettingsDomainOrganisationService {
       const updated: any[] = [];
 
       for (const dto of dtos) {
-        const result = await this.employeeService.updateSupervisor(
+        const result = await this.employeeService.updateLineManager(
           dto.employeeId,
           dto.supervisorId ?? null,
           organizationId,

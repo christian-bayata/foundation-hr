@@ -1,3 +1,4 @@
+import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
 import { describe, it, expect, beforeEach, jest } from '@jest/globals';
 import { ConfigService } from '@nestjs/config';
 import { AppException } from '../../../common/response/app-exception';
@@ -99,6 +100,10 @@ describe('EmployeeService', () => {
         { provide: EmailService, useValue: emailService },
         { provide: ConfigService, useValue: configService },
         { provide: UserRepository, useValue: userRepository },
+        {
+          provide: UserRoleRepository,
+          useValue: { findByUserAndOrganization: async () => [] },
+        },
         { provide: NotificationService, useValue: notificationService },
       ],
     }).compile();
@@ -263,6 +268,29 @@ describe('EmployeeService', () => {
         firstName: 'Ada',
         lastName: 'Obi',
         email: 'ada@example.com',
+      });
+    });
+
+    it('resolves the supervisor from the admin user record', async () => {
+      employeeRepository.findById.mockResolvedValue({
+        _id: INVITE_ID,
+        supervisorId: 'admin1',
+        organizationId: 'org123',
+      });
+      userRepository.findUser.mockResolvedValue({
+        _id: 'admin1',
+        firstName: 'Mike',
+        lastName: 'Ross',
+        email: 'mike@example.com',
+      });
+      employeeRepository.findOne.mockResolvedValue(null);
+
+      const result: any = await service.getEmployee(INVITE_ID);
+
+      expect(result.supervisor).toEqual({
+        id: 'admin1',
+        name: 'Mike Ross',
+        avatar: null,
       });
     });
 
@@ -1297,7 +1325,7 @@ describe('EmployeeService', () => {
           lastName: 'Jobi',
           jobTitle: 'Art director',
           department: 'Engineering',
-          supervisor: null,
+          lineManagerId: null,
         }),
         toDoc({
           _id: 'emp2',
@@ -1305,7 +1333,7 @@ describe('EmployeeService', () => {
           lastName: 'Smith',
           jobTitle: 'Designer',
           department: 'Design',
-          supervisor: 'emp1',
+          lineManagerId: 'emp1',
         }),
         toDoc({
           _id: 'emp3',
@@ -1313,7 +1341,7 @@ describe('EmployeeService', () => {
           lastName: 'Jones',
           jobTitle: 'Junior designer',
           department: 'Design',
-          supervisor: 'emp2',
+          lineManagerId: 'emp2',
         }),
       ]);
 
@@ -1321,7 +1349,7 @@ describe('EmployeeService', () => {
 
       expect(employeeRepository.findByOrganization).toHaveBeenCalledWith(
         ORG_ID,
-        '_id firstName lastName employeeUniqueId department jobTitle supervisor',
+        '_id firstName lastName employeeUniqueId department jobTitle lineManagerId',
       );
       expect(result).toEqual([
         {
@@ -1353,7 +1381,7 @@ describe('EmployeeService', () => {
 
     it('returns supervisorId as null for root employees', async () => {
       employeeRepository.findByOrganization.mockResolvedValue([
-        toDoc({ _id: 'emp1', supervisor: null }),
+        toDoc({ _id: 'emp1', lineManagerId: null }),
       ]);
 
       const result: any = await service.getOrganisationHierarchy(ORG_ID);

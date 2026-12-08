@@ -14,6 +14,15 @@ import {
 import { OrganizationRepository } from '../organization/repository/organization.repository';
 import { User, UserSchema } from '../../generic/auth/entity/user.schema';
 import { UserRepository } from '../../generic/auth/repository/user.repository';
+import {
+  Role,
+  RoleSchema,
+} from '../../generic/setting/access-control/entity/role.schema';
+import {
+  UserRole,
+  UserRoleSchema,
+} from '../../generic/setting/access-control/entity/user-role.schema';
+import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
 
 @Module({
   imports: [
@@ -21,6 +30,8 @@ import { UserRepository } from '../../generic/auth/repository/user.repository';
       { name: Employee.name, schema: EmployeeSchema },
       { name: Organization.name, schema: OrganizationSchema },
       { name: User.name, schema: UserSchema },
+      { name: Role.name, schema: RoleSchema },
+      { name: UserRole.name, schema: UserRoleSchema },
     ]),
     EmailModule,
     NotificationModule,
@@ -32,6 +43,7 @@ import { UserRepository } from '../../generic/auth/repository/user.repository';
     EmployeeUtility,
     OrganizationRepository,
     UserRepository,
+    UserRoleRepository,
   ],
   exports: [EmployeeService, EmployeeRepository],
 })
