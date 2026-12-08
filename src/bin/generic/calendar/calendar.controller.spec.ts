@@ -119,37 +119,24 @@ describe('CalendarController (integration)', () => {
   });
 
   describe('GET /calendar/events/retrieve/all', () => {
-    it('retrieves paginated calendar events', async () => {
+    it('retrieves every calendar item in the range', async () => {
       const data = {
         data: [event],
         count: 1,
-        page: 1,
-        limit: 10,
         range: { view: 'day', startDate: '2026-06-07', endDate: '2026-06-07' },
       };
       calendarService.listEvents.mockResolvedValue(data);
 
       const response = await request(app.getHttpServer()).get(
-        '/calendar/events/retrieve/all?batch=1&limit=10&view=day&date=2026-06-07',
+        '/calendar/events/retrieve/all?view=day&date=2026-06-07',
       );
 
       expect(response.status).toBe(200);
       expect(response.body.data).toEqual(data);
       expect(calendarService.listEvents).toHaveBeenCalledWith(ORG_ID, {
-        batch: 1,
-        limit: 10,
         view: 'day',
         date: '2026-06-07',
       });
-    });
-
-    it('rejects an out-of-range limit', async () => {
-      const response = await request(app.getHttpServer()).get(
-        '/calendar/events/retrieve/all?limit=500',
-      );
-
-      expect(response.status).toBe(400);
-      expect(calendarService.listEvents).not.toHaveBeenCalled();
     });
   });
 
@@ -192,6 +179,7 @@ describe('CalendarController (integration)', () => {
       expect(response.body.data).toEqual(updated);
       expect(calendarService.updateEvent).toHaveBeenCalledWith(
         ORG_ID,
+        user,
         expect.objectContaining({
           eventId: EVENT_ID,
           title: 'Updated Prep',
@@ -207,6 +195,34 @@ describe('CalendarController (integration)', () => {
       expect(response.status).toBe(400);
       expect(calendarService.updateEvent).not.toHaveBeenCalled();
     });
+  });
+
+  describe('meeting field validation', () => {
+    it.each(['meet.google.com/abc', 'ftp://example.com/x', 'not a link'])(
+      'rejects the meeting link %s',
+      async (meetingLink) => {
+        const response = await request(app.getHttpServer())
+          .patch('/calendar/events/update')
+          .query({ eventId: EVENT_ID })
+          .send({ meetingLink });
+
+        expect(response.status).toBe(400);
+        expect(calendarService.updateEvent).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([{ rsvp: 'perhaps' }, { rsvp: null }, { recurrence: 'weekly' }])(
+      'rejects %j',
+      async (body) => {
+        const response = await request(app.getHttpServer())
+          .patch('/calendar/events/update')
+          .query({ eventId: EVENT_ID })
+          .send(body);
+
+        expect(response.status).toBe(400);
+        expect(calendarService.updateEvent).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe('DELETE /calendar/events/remove', () => {

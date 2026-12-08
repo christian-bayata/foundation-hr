@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, QueryFilter, Types } from 'mongoose';
-import { CalendarEvent, CalendarEventDocument } from '../entity/calendar-event.schema';
+import {
+  CalendarEvent,
+  CalendarEventDocument,
+} from '../entity/calendar-event.schema';
 
 @Injectable()
 export class CalendarEventRepository {
@@ -39,29 +42,43 @@ export class CalendarEventRepository {
     );
   }
 
-  async deleteById(eventId: string): Promise<CalendarEventDocument | null> {
-    return this.calendarEventModel.findByIdAndDelete(eventId).exec();
+  /** Changes only the caller's reply, so two replies never overwrite each other. */
+  async setRsvp(
+    eventId: string,
+    inviteeIds: string[],
+    rsvp: string,
+  ): Promise<CalendarEventDocument | null> {
+    return this.calendarEventModel.findByIdAndUpdate(
+      eventId,
+      { $set: { 'invitees.$[own].rsvp': rsvp } },
+      { new: true, arrayFilters: [{ 'own.inviteeId': { $in: inviteeIds } }] },
+    );
   }
 
-  async paginatedQuery(
-    where: QueryFilter<CalendarEventDocument>,
-    sort: Record<string, 1 | -1>,
-    page: number,
-    pageSize: number,
-  ): Promise<{ items: CalendarEventDocument[]; total: number }> {
-    const skip = (page - 1) * pageSize;
+  /**
+   * Marks an occurrence as reminded. Returns false when another run got there
+   * first or the meeting has since moved.
+   */
+  async claimReminder(
+    eventId: string,
+    startDateTime: Date,
+    occurrenceStart: Date,
+  ): Promise<boolean> {
+    const result = await this.calendarEventModel.updateOne(
+      {
+        _id: eventId,
+        startDateTime,
+        reminderSentFor: { $ne: occurrenceStart },
+      },
+      { $set: { reminderSentFor: occurrenceStart } },
+      { timestamps: false },
+    );
 
-    const [items, total] = await Promise.all([
-      this.calendarEventModel
-        .find(where)
-        .sort(sort)
-        .skip(skip)
-        .limit(pageSize)
-        .exec(),
-      this.calendarEventModel.countDocuments(where).exec(),
-    ]);
+    return result.modifiedCount === 1;
+  }
 
-    return { items, total };
+  async deleteById(eventId: string): Promise<CalendarEventDocument | null> {
+    return this.calendarEventModel.findByIdAndDelete(eventId).exec();
   }
 
   async findAll(

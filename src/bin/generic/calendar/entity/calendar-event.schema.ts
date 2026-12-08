@@ -1,6 +1,10 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
-import { CalendarEventCategory } from '../enum/calendar.enum';
+import {
+  CalendarEventCategory,
+  CalendarRecurrence,
+  CalendarRsvp,
+} from '../enum/calendar.enum';
 
 export type CalendarEventDocument = CalendarEvent & Document;
 
@@ -27,6 +31,24 @@ export class CalendarEvent {
   @Prop({ type: String, trim: true, default: null })
   location: string | null;
 
+  @Prop({ type: String, trim: true, default: null })
+  meetingLink: string | null;
+
+  @Prop({
+    type: String,
+    enum: Object.values(CalendarRecurrence),
+    default: CalendarRecurrence.NONE,
+  })
+  recurrence: CalendarRecurrence;
+
+  /** Offset the meeting was booked in, so its day and time read as intended. */
+  @Prop({ type: Number, default: null })
+  utcOffsetMinutes: number | null;
+
+  /** Start of the last occurrence a reminder was sent for. */
+  @Prop({ type: Date, default: null })
+  reminderSentFor: Date | null;
+
   @Prop({
     type: String,
     enum: Object.values(CalendarEventCategory),
@@ -42,11 +64,20 @@ export class CalendarEvent {
       {
         isHost: { type: Boolean, required: true },
         inviteeId: { type: String, required: true },
+        rsvp: {
+          type: String,
+          enum: [...Object.values(CalendarRsvp), null],
+          default: null,
+        },
       },
     ],
     default: [],
   })
-  invitees: { isHost: boolean; inviteeId: string }[];
+  invitees: {
+    isHost: boolean;
+    inviteeId: string;
+    rsvp?: CalendarRsvp | null;
+  }[];
 
   @Prop({ type: String, required: true })
   createdByUserId: string;
@@ -61,8 +92,7 @@ export class CalendarEvent {
   updatedAt?: Date;
 }
 
-export const CalendarEventSchema =
-  SchemaFactory.createForClass(CalendarEvent);
+export const CalendarEventSchema = SchemaFactory.createForClass(CalendarEvent);
 
 CalendarEventSchema.index(
   { organizationId: 1, startDateTime: 1, endDateTime: 1 },

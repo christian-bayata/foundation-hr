@@ -7,22 +7,34 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUrl,
   Matches,
   Max,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import {
   CalendarEventCategory,
   CALENDAR_CATEGORIES,
 } from '../enum/calendar.enum';
-import { CalendarView } from '../enum/calendar.enum';
+import {
+  CalendarRecurrence,
+  CalendarRsvp,
+  CalendarView,
+} from '../enum/calendar.enum';
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const DATETIME_REGEX =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/;
 const HEX_REGEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+const MEETING_LINK_OPTIONS = {
+  protocols: ['http', 'https'],
+  require_protocol: true,
+};
+const MEETING_LINK_MESSAGE = 'Meeting link must be a valid http or https URL.';
+const RECURRENCE_MESSAGE = 'Recurrence must be none or daily.';
 
 export class CreateCalendarEventDto {
   @IsString({ message: 'Event title must be a string.' })
@@ -57,6 +69,15 @@ export class CreateCalendarEventDto {
   @IsOptional()
   @MaxLength(200, { message: 'Location must be at most 200 characters.' })
   location?: string | null;
+
+  @IsOptional()
+  @IsUrl(MEETING_LINK_OPTIONS, { message: MEETING_LINK_MESSAGE })
+  @MaxLength(2000, { message: 'Meeting link must be at most 2000 characters.' })
+  meetingLink?: string | null;
+
+  @IsOptional()
+  @IsEnum(CalendarRecurrence, { message: RECURRENCE_MESSAGE })
+  recurrence?: CalendarRecurrence;
 
   @IsOptional()
   @IsEnum(CalendarEventCategory, {
@@ -125,6 +146,15 @@ export class UpdateCalendarEventDto {
   location?: string | null;
 
   @IsOptional()
+  @IsUrl(MEETING_LINK_OPTIONS, { message: MEETING_LINK_MESSAGE })
+  @MaxLength(2000, { message: 'Meeting link must be at most 2000 characters.' })
+  meetingLink?: string | null;
+
+  @IsOptional()
+  @IsEnum(CalendarRecurrence, { message: RECURRENCE_MESSAGE })
+  recurrence?: CalendarRecurrence;
+
+  @IsOptional()
   @IsEnum(CalendarEventCategory, {
     message: `Category must be one of ${CALENDAR_CATEGORIES.join(', ')}.`,
   })
@@ -140,6 +170,11 @@ export class UpdateCalendarEventDto {
   @ValidateNested({ each: true })
   @Type(() => CalendarEventInviteeDto)
   invitees?: CalendarEventInviteeDto[] | null;
+
+  /** The logged-in user's own reply. */
+  @ValidateIf((_, value) => value !== undefined)
+  @IsEnum(CalendarRsvp, { message: 'RSVP must be yes, no or maybe.' })
+  rsvp?: CalendarRsvp;
 }
 
 export class RetrieveCalendarEventDto {
@@ -149,19 +184,6 @@ export class RetrieveCalendarEventDto {
 }
 
 export class ListCalendarEventQueryDto {
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt({ message: 'Batch must be an integer.' })
-  @Min(1, { message: 'Batch must be at least 1.' })
-  batch?: number;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt({ message: 'Limit must be an integer.' })
-  @Min(1, { message: 'Limit must be at least 1.' })
-  @Max(100, { message: 'Limit must be at most 100.' })
-  limit?: number;
-
   @IsOptional()
   @IsEnum(CalendarView, { message: 'View is not valid.' })
   view?: CalendarView;

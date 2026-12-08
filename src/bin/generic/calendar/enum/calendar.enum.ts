@@ -30,3 +30,16 @@ export enum CalendarView {
 }
 
 export const CALENDAR_VIEWS: CalendarView[] = Object.values(CalendarView);
+
+export enum CalendarRecurrence {
+  NONE = 'none',
+  DAILY = 'daily',
+}
+
+export enum CalendarRsvp {
+  YES = 'yes',
+  NO = 'no',
+  MAYBE = 'maybe',
+}
+
+export const REMINDER_LEAD_MINUTES = 30;

@@ -113,15 +113,7 @@ export function startOfYear(value: Date): Date {
 }
 
 export function endOfYear(value: Date): Date {
-  const result = new Date(
-    value.getFullYear(),
-    11,
-    31,
-    23,
-    59,
-    59,
-    999,
-  );
+  const result = new Date(value.getFullYear(), 11, 31, 23, 59, 59, 999);
   return result;
 }
 
@@ -173,12 +165,129 @@ export function initialsFromName(
   return '??';
 }
 
-export function defaultColorForCategory(
-  category?: string | null,
-): string {
+export function defaultColorForCategory(category?: string | null): string {
   if (category && category in CALENDAR_CATEGORY_COLORS) {
     return CALENDAR_CATEGORY_COLORS[category as CalendarEventCategory];
   }
 
   return CALENDAR_CATEGORY_COLORS.other;
+}
+
+const MINUTE_MS = 60 * 1000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+
+interface TimedEvent {
+  startDateTime: Date;
+  endDateTime: Date;
+  recurrence?: string | null;
+  utcOffsetMinutes?: number | null;
+}
+
+export interface Occurrence {
+  start: Date;
+  end: Date;
+}
+
+/** Offset written on an ISO date-time, falling back to the server's own. */
+export function utcOffsetOf(value: string, parsed: Date): number {
+  if (value.endsWith('Z')) {
+    return 0;
+  }
+
+  const match = /([+-])(\d{2}):?(\d{2})$/.exec(value);
+  if (!match) {
+    return -parsed.getTimezoneOffset();
+  }
+
+  const minutes = Number(match[2]) * 60 + Number(match[3]);
+  return match[1] === '-' ? -minutes : minutes;
+}
+
+export function eventOffset(event: TimedEvent): number {
+  return event.utcOffsetMinutes ?? -event.startDateTime.getTimezoneOffset();
+}
+
+/** YYYY-MM-DD of an instant as read at the given offset. */
+export function dateKeyAt(value: Date, offsetMinutes: number): string {
+  return new Date(value.getTime() + offsetMinutes * MINUTE_MS)
+    .toISOString()
+    .slice(0, 10);
+}
+
+export function timeAt(value: Date, offsetMinutes: number): string {
+  return new Date(value.getTime() + offsetMinutes * MINUTE_MS)
+    .toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+      timeZone: 'UTC',
+    })
+    .replace(/\s/g, '');
+}
+
+/** Stretches an instant to the first or last moment of its day at the offset. */
+export function dayBoundaryAt(
+  value: Date,
+  offsetMinutes: number,
+  boundary: 'start' | 'end',
+): Date {
+  const time = boundary === 'start' ? '00:00:00.000' : '23:59:59.999';
+  const utc = Date.parse(`${dateKeyAt(value, offsetMinutes)}T${time}Z`);
+  return new Date(utc - offsetMinutes * MINUTE_MS);
+}
+
+/** Occurrences of an event that touch any day between two YYYY-MM-DD keys. */
+export function occurrencesBetween(
+  event: TimedEvent,
+  fromKey: string,
+  toKey: string,
+): Occurrence[] {
+  const offset = eventOffset(event);
+  const first = event.startDateTime.getTime();
+  const duration = event.endDateTime.getTime() - first;
+  const isDaily = event.recurrence === 'daily';
+  const occurrences: Occurrence[] = [];
+
+  const from = Date.parse(`${fromKey}T00:00:00.000Z`) - offset * MINUTE_MS;
+  let index = isDaily
+    ? Math.max(0, Math.floor((from - first - duration) / DAY_MS))
+    : 0;
+
+  for (; ; index++) {
+    const start = new Date(first + index * DAY_MS);
+    if (dateKeyAt(start, offset) > toKey) {
+      break;
+    }
+
+    // An event ending exactly at midnight does not spill into the next day.
+    const lastMoment = new Date(start.getTime() + Math.max(duration - 1, 0));
+    if (dateKeyAt(lastMoment, offset) >= fromKey) {
+      occurrences.push({ start, end: new Date(start.getTime() + duration) });
+    }
+
+    if (!isDaily) {
+      break;
+    }
+  }
+
+  return occurrences;
+}
+
+/** Start of the first occurrence after the given moment, if there is one. */
+export function nextOccurrenceStart(
+  event: TimedEvent,
+  after: Date,
+): Date | null {
+  const first = event.startDateTime.getTime();
+
+  if (first > after.getTime()) {
+    return event.startDateTime;
+  }
+
+  if (event.recurrence !== 'daily') {
+    return null;
+  }
+
+  const elapsedDays = Math.floor((after.getTime() - first) / DAY_MS) + 1;
+  return new Date(first + elapsedDays * DAY_MS);
 }

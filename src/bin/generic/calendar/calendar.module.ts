@@ -20,6 +20,15 @@ import {
 import { OrganizationRepository } from '../../core_hr/organization/repository/organization.repository';
 import { UserRepository } from '../auth/repository/user.repository';
 import { User, UserSchema } from '../auth/entity/user.schema';
+import {
+  JobTitle,
+  JobTitleSchema,
+} from '../../core_hr/organization/entity/job-title.schema';
+import { JobTitleRepository } from '../../core_hr/organization/repository/job-title.repository';
+import { EmailModule } from '../../../email/email.module';
+import { NotificationModule } from '../notification/notification.module';
+import { CalendarDirectoryService } from './calendar-directory.service';
+import { CalendarReminderService } from './calendar-reminder.service';
 
 @Module({
   imports: [
@@ -28,8 +37,11 @@ import { User, UserSchema } from '../auth/entity/user.schema';
       { name: UserRole.name, schema: UserRoleSchema },
       { name: Organization.name, schema: OrganizationSchema },
       { name: User.name, schema: UserSchema },
+      { name: JobTitle.name, schema: JobTitleSchema },
     ]),
     EmployeeModule,
+    EmailModule,
+    NotificationModule,
   ],
   controllers: [CalendarController],
   providers: [
@@ -38,6 +50,9 @@ import { User, UserSchema } from '../auth/entity/user.schema';
     UserRoleRepository,
     OrganizationRepository,
     UserRepository,
+    JobTitleRepository,
+    CalendarDirectoryService,
+    CalendarReminderService,
   ],
   exports: [CalendarService],
 })

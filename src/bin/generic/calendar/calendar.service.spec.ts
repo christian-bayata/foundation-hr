@@ -2,6 +2,10 @@ import { describe, it, expect, beforeEach, jest } from '@jest/globals';
 import { AppException } from '../../../common/response/app-exception';
 import { Test } from '@nestjs/testing';
 import { CalendarService } from './calendar.service';
+import { CalendarDirectoryService } from './calendar-directory.service';
+import { JobTitleRepository } from '../../core_hr/organization/repository/job-title.repository';
+import { OrganizationRepository } from '../../core_hr/organization/repository/organization.repository';
+import { UserRoleRepository } from '../setting/access-control/repository/user-role.repository';
 import { CalendarEventRepository } from './repository/calendar-event.repository';
 import { EmployeeRepository } from '../../core_hr/employee/repository/employee.repository';
 import { UserRepository } from '../auth/repository/user.repository';
@@ -12,6 +16,7 @@ import { formatWeekdayMonthDay } from './calendar.utility';
 const ORG_ID = '64f1b2c3d4e5f678901234ab';
 const EVENT_ID = '64f1b2c3d4e5f678901234ac';
 const EMPLOYEE_ID = '64f1b2c3d4e5f678901234ad';
+const GUEST_ID = '64f1b2c3d4e5f678901234ae';
 const TODAY = new Date();
 TODAY.setHours(0, 0, 0, 0);
 
@@ -71,7 +76,7 @@ describe('CalendarService', () => {
     findById: jest.Mock<AnyPromiseFn>;
     updateById: jest.Mock<AnyPromiseFn>;
     deleteById: jest.Mock<AnyPromiseFn>;
-    paginatedQuery: jest.Mock<AnyPromiseFn>;
+    setRsvp: jest.Mock<AnyPromiseFn>;
     findAll: jest.Mock<AnyPromiseFn>;
   };
   let userRepository: {
@@ -91,12 +96,21 @@ describe('CalendarService', () => {
       findById: jest.fn(),
       updateById: jest.fn(),
       deleteById: jest.fn(),
-      paginatedQuery: jest.fn(),
+      setRsvp: jest.fn(),
       findAll: jest.fn(),
     };
     employeeRepository = {
       findById: jest.fn<AnyPromiseFn>().mockResolvedValue(buildEmployee()),
-      findByOrganization: jest.fn(),
+      findByOrganization: jest.fn<AnyPromiseFn>().mockResolvedValue([
+        buildEmployee(),
+        buildEmployee({
+          _id: GUEST_ID,
+          firstName: 'Ada',
+          email: 'ada@example.com',
+          avatarUrl: 'https://cdn/ada.png',
+          jobTitleCode: 'HOD',
+        }),
+      ]),
     };
     userRepository = {
       findUser: jest.fn(),
@@ -105,6 +119,23 @@ describe('CalendarService', () => {
     const module = await Test.createTestingModule({
       providers: [
         CalendarService,
+        CalendarDirectoryService,
+        {
+          provide: JobTitleRepository,
+          useValue: {
+            findByOrganization: jest
+              .fn<AnyPromiseFn>()
+              .mockResolvedValue([{ code: 'HOD', name: 'Head of Department' }]),
+          },
+        },
+        {
+          provide: OrganizationRepository,
+          useValue: { isOwner: jest.fn() },
+        },
+        {
+          provide: UserRoleRepository,
+          useValue: { findByUserAndOrganization: jest.fn() },
+        },
         { provide: CalendarEventRepository, useValue: calendarEventRepository },
         { provide: EmployeeRepository, useValue: employeeRepository },
         { provide: UserRepository, useValue: userRepository },
@@ -114,69 +145,161 @@ describe('CalendarService', () => {
     service = module.get(CalendarService);
   });
 
-  it('should create a calendar event', async () => {
-    const dto = {
-      title: 'Weekly Prep',
-      startDateTime: new Date(TODAY).toISOString(),
-      endDateTime: new Date(TODAY.getTime() + 2 * 60 * 60 * 1000).toISOString(),
-    };
+  const addDto = {
+    title: 'Weekly Prep',
+    startDateTime: '2026-12-08T09:00:00.000+01:00',
+    endDateTime: '2026-12-08T10:00:00.000+01:00',
+    invitees: [{ inviteeId: EMPLOYEE_ID, isHost: true }],
+  };
+
+  const asGuest = {
+    userId: GUEST_ID,
+    email: 'guest@example.com',
+    employeeId: GUEST_ID,
+    organizationId: ORG_ID,
+  };
+
+  const withGuest = (overrides: Record<string, any> = {}) =>
+    buildEventDocument({
+      invitees: [
+        { inviteeId: EMPLOYEE_ID, isHost: true, rsvp: null },
+        { inviteeId: GUEST_ID, isHost: false, rsvp: 'maybe' },
+      ],
+      ...overrides,
+    });
+
+  const statusOf = async (promise: Promise<unknown>) => {
+    try {
+      await promise;
+    } catch (error) {
+      return (error as AppException).getStatus();
+    }
+    return 200;
+  };
+
+  it('should always create a meeting with no replies yet', async () => {
     calendarEventRepository.create.mockResolvedValue(buildEventDocument());
 
-    const result = await service.addEvent(ORG_ID, user, dto as any);
+    await service.addEvent(ORG_ID, user, {
+      ...addDto,
+      category: CalendarEventCategory.TRAINING,
+    } as any);
 
-    expect(result.id).toBe(EVENT_ID);
-    expect(result.title).toBe('Weekly Prep');
-    expect(result.category).toBe(CalendarEventCategory.MEETING);
-    expect(result.color).toBe('#2196F3');
     expect(calendarEventRepository.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        organizationId: ORG_ID,
-        title: 'Weekly Prep',
-        category: CalendarEventCategory.OTHER,
-        createdByUserId: user.userId,
-        createdByEmail: user.email,
+        category: CalendarEventCategory.MEETING,
+        recurrence: 'none',
+        meetingLink: null,
+        utcOffsetMinutes: 60,
+        invitees: [{ inviteeId: EMPLOYEE_ID, isHost: true, rsvp: null }],
         createdByName: 'John Doe',
       }),
     );
   });
 
-  it('should reject end date time before start date time', async () => {
-    const dto = {
-      title: 'Bad Event',
-      startDateTime: new Date(
-        TODAY.getTime() + 2 * 60 * 60 * 1000,
-      ).toISOString(),
-      endDateTime: new Date(TODAY).toISOString(),
-    };
+  it('should keep an all-day meeting on the day it was booked for', async () => {
+    calendarEventRepository.create.mockResolvedValue(buildEventDocument());
 
+    await service.addEvent(ORG_ID, user, {
+      ...addDto,
+      allDay: true,
+      startDateTime: '2026-12-08T00:00:00.000+01:00',
+      endDateTime: '2026-12-08T23:59:59.999+01:00',
+    } as any);
+
+    expect(calendarEventRepository.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        startDateTime: new Date('2026-12-07T23:00:00.000Z'),
+        endDateTime: new Date('2026-12-08T22:59:59.999Z'),
+      }),
+    );
+  });
+
+  it.each([
+    ['no host', [{ inviteeId: EMPLOYEE_ID, isHost: false }]],
+    [
+      'two hosts',
+      [
+        { inviteeId: EMPLOYEE_ID, isHost: true },
+        { inviteeId: GUEST_ID, isHost: true },
+      ],
+    ],
+    ['an outsider', [{ inviteeId: 'someone-else', isHost: true }]],
+  ])('should reject invitees with %s', async (_, invitees) => {
+    const status = await statusOf(
+      service.addEvent(ORG_ID, user, { ...addDto, invitees } as any),
+    );
+
+    expect(status).toBe(400);
+    expect(calendarEventRepository.create).not.toHaveBeenCalled();
+  });
+
+  it('should reject end date time before start date time', async () => {
     await expect(
-      service.addEvent(ORG_ID, user, dto as any),
+      service.addEvent(ORG_ID, user, {
+        ...addDto,
+        endDateTime: '2026-12-08T08:00:00.000+01:00',
+      } as any),
     ).rejects.toBeInstanceOf(AppException);
   });
 
-  it('should list events with pagination', async () => {
-    const event = buildEventDocument();
-    calendarEventRepository.paginatedQuery.mockResolvedValue({
-      items: [event],
-      total: 1,
-    });
+  it('should return one entry per day of a daily meeting', async () => {
+    calendarEventRepository.findAll.mockResolvedValue([
+      withGuest({
+        recurrence: 'daily',
+        utcOffsetMinutes: 60,
+        startDateTime: new Date('2026-12-02T08:00:00.000Z'),
+        endDateTime: new Date('2026-12-02T09:00:00.000Z'),
+      }),
+    ]);
 
     const result = await service.listEvents(ORG_ID, {
-      batch: 1,
-      limit: 10,
-      view: CalendarView.DAY,
-      date: formatDate(TODAY),
+      startDate: '2026-12-01',
+      endDate: '2026-12-04',
     } as any);
 
-    expect(result.data.length).toBe(1);
+    expect(result.count).toBe(3);
+    expect(result.data.map((item) => item.dateLabel)).toEqual([
+      '2026-12-02',
+      '2026-12-03',
+      '2026-12-04',
+    ]);
+    expect(result.data.every((item) => item.id === EVENT_ID)).toBe(true);
+    expect((result.data[0] as any).invitees[1]).toMatchObject({
+      firstName: 'Ada',
+      avatar: 'https://cdn/ada.png',
+      jobTitle: 'Head of Department',
+      email: 'ada@example.com',
+      rsvp: 'maybe',
+    });
+  });
+
+  it('should add employee details to birthdays and skip former staff', async () => {
+    calendarEventRepository.findAll.mockResolvedValue([]);
+    const personalDetails = { dateOfBirth: new Date(1990, 0, 2) };
+    employeeRepository.findByOrganization.mockResolvedValue([
+      buildEmployee({ personalDetails, jobTitleCode: 'HOD' }),
+      buildEmployee({
+        _id: GUEST_ID,
+        personalDetails,
+        status: 'terminated',
+      }),
+    ]);
+
+    const result = await service.listEvents(ORG_ID, {
+      view: CalendarView.YEAR,
+      date: '2026-01-01',
+      includeBirthdays: 'true',
+    } as any);
+
     expect(result.count).toBe(1);
-    expect(result.data[0].id).toBe(EVENT_ID);
-    expect(calendarEventRepository.paginatedQuery).toHaveBeenCalledWith(
-      expect.objectContaining({ organizationId: ORG_ID }),
-      { startDateTime: 1 },
-      1,
-      10,
-    );
+    expect((result.data[0] as any).employee).toEqual({
+      employeeId: EMPLOYEE_ID,
+      firstName: 'John',
+      lastName: 'Doe',
+      avatar: null,
+      jobTitle: 'Head of Department',
+    });
   });
 
   it('should retrieve a single event', async () => {
@@ -200,22 +323,79 @@ describe('CalendarService', () => {
     ).rejects.toBeInstanceOf(AppException);
   });
 
-  it('should update an event', async () => {
-    const existing = buildEventDocument();
-    const updated = { ...existing, title: 'Updated Prep' };
-    calendarEventRepository.findById.mockResolvedValue(existing);
-    calendarEventRepository.updateById.mockResolvedValue(updated);
+  it('should let the host edit and keep existing replies', async () => {
+    calendarEventRepository.findById.mockResolvedValue(withGuest());
+    calendarEventRepository.updateById.mockResolvedValue(withGuest());
 
-    const result = await service.updateEvent(ORG_ID, {
+    await service.updateEvent(ORG_ID, user, {
       eventId: EVENT_ID,
-      title: 'Updated Prep',
+      meetingLink: 'https://meet.google.com/abc',
+      invitees: [
+        { inviteeId: EMPLOYEE_ID, isHost: true },
+        { inviteeId: GUEST_ID, isHost: false },
+      ],
     } as any);
 
-    expect(result.title).toBe('Updated Prep');
-    expect(calendarEventRepository.updateById).toHaveBeenCalledWith(
+    expect(calendarEventRepository.updateById).toHaveBeenCalledWith(EVENT_ID, {
+      meetingLink: 'https://meet.google.com/abc',
+      location: null,
+      invitees: [
+        { inviteeId: EMPLOYEE_ID, isHost: true, rsvp: null },
+        { inviteeId: GUEST_ID, isHost: false, rsvp: 'maybe' },
+      ],
+    });
+  });
+
+  it('should let an invitee set only their own reply', async () => {
+    calendarEventRepository.findById.mockResolvedValue(withGuest());
+    calendarEventRepository.setRsvp.mockResolvedValue(withGuest());
+
+    await service.updateEvent(ORG_ID, asGuest, {
+      eventId: EVENT_ID,
+      rsvp: 'yes',
+    } as any);
+
+    expect(calendarEventRepository.setRsvp).toHaveBeenCalledWith(
       EVENT_ID,
-      expect.objectContaining({ title: 'Updated Prep' }),
+      [GUEST_ID, GUEST_ID],
+      'yes',
     );
+    expect(calendarEventRepository.updateById).not.toHaveBeenCalled();
+  });
+
+  it('should refuse edits from a guest and replies from outsiders', async () => {
+    calendarEventRepository.findById.mockResolvedValue(withGuest());
+
+    const edit = await statusOf(
+      service.updateEvent(ORG_ID, asGuest, {
+        eventId: EVENT_ID,
+        title: 'Mine now',
+        rsvp: 'yes',
+      } as any),
+    );
+    const outsider = await statusOf(
+      service.updateEvent(ORG_ID, { userId: 'x', email: 'x@example.com' }, {
+        eventId: EVENT_ID,
+        rsvp: 'yes',
+      } as any),
+    );
+
+    expect([edit, outsider]).toEqual([403, 403]);
+    expect(calendarEventRepository.updateById).not.toHaveBeenCalled();
+    expect(calendarEventRepository.setRsvp).not.toHaveBeenCalled();
+  });
+
+  it('should treat birthdays as read-only', async () => {
+    const eventId = `birthday:${EMPLOYEE_ID}:2026-01-02`;
+
+    const statuses = await Promise.all([
+      statusOf(
+        service.updateEvent(ORG_ID, user, { eventId, rsvp: 'yes' } as any),
+      ),
+      statusOf(service.deleteEvent(ORG_ID, { eventId })),
+    ]);
+
+    expect(statuses).toEqual([400, 400]);
   });
 
   it('should delete an event', async () => {

@@ -17,6 +17,7 @@ export enum NotificationType {
   ONBOARDING_NUDGED = 'onboarding_nudged',
   ONBOARDING_PROFILE_UPDATED = 'onboarding_profile_updated',
   EMPLOYEE_INVITED = 'employee_invited',
+  MEETING_REMINDER = 'meeting_reminder',
   BROADCAST = 'broadcast',
 }
 
@@ -26,6 +27,7 @@ export enum NotificationCategory {
   OFFBOARDING = 'offboarding',
   ONBOARDING = 'onboarding',
   EMPLOYEE = 'employee',
+  CALENDAR = 'calendar',
   SYSTEM = 'system',
 }
 
@@ -48,6 +50,7 @@ export enum NotificationEntityType {
   OFFBOARDING = 'offboarding',
   ONBOARDING = 'onboarding',
   EMPLOYEE = 'employee',
+  CALENDAR_EVENT = 'calendar_event',
   BROADCAST = 'broadcast',
   SYSTEM = 'system',
 }

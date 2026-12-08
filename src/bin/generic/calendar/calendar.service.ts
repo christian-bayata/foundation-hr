@@ -6,19 +6,25 @@ import { EmployeeDocument } from '../../core_hr/employee/entity/employee.schema'
 import { EmployeeStatus } from '../../core_hr/employee/enum/employee.enum';
 import { EmployeeRepository } from '../../core_hr/employee/repository/employee.repository';
 import { CalendarEventDocument } from './entity/calendar-event.schema';
-import { CalendarEventCategory } from './enum/calendar.enum';
-import { CalendarView } from './enum/calendar.enum';
+import {
+  CalendarEventCategory,
+  CalendarRecurrence,
+  CalendarView,
+} from './enum/calendar.enum';
 import {
   CalendarBirthdayListView,
   CalendarBirthdayView,
+  CalendarBirthdayItem,
   CalendarEventInvitee,
   CalendarEventListView,
   CalendarEventView,
+  CalendarPerson,
   CalendarTimelineItem,
   CalendarWidgetView,
 } from './interface/calendar.interface';
 import { CalendarEventRepository } from './repository/calendar-event.repository';
 import { UserRepository } from '../auth/repository/user.repository';
+import { CalendarDirectoryService } from './calendar-directory.service';
 import {
   CreateCalendarEventDto,
   ListCalendarEventQueryDto,
@@ -36,7 +42,6 @@ import {
   endOfYear,
   formatDate,
   formatDateTime,
-  formatTime,
   formatWeekdayMonthDay,
   initialsFromName,
   parseDate,
@@ -45,10 +50,18 @@ import {
   startOfMonth,
   startOfWeek,
   startOfYear,
+  dateKeyAt,
+  dayBoundaryAt,
+  eventOffset,
+  occurrencesBetween,
+  Occurrence,
+  timeAt,
+  utcOffsetOf,
 } from './calendar.utility';
 
 const DEFAULT_BATCH = 1;
 const DEFAULT_LIMIT = 10;
+const BIRTHDAY_ID_PREFIX = 'birthday:';
 
 @Injectable()
 export class CalendarService {
@@ -61,6 +74,8 @@ export class CalendarService {
     private readonly employeeRepository: EmployeeRepository,
     @Inject(UserRepository)
     private readonly userRepository: UserRepository,
+    @Inject(CalendarDirectoryService)
+    private readonly directory: CalendarDirectoryService,
   ) {}
 
   async addEvent(
@@ -86,46 +101,43 @@ export class CalendarService {
         });
       }
 
-      const category = dto.category ?? CalendarEventCategory.OTHER;
-      const color = dto.color ?? defaultColorForCategory(category);
       const allDay = dto.allDay ?? false;
+      const utcOffsetMinutes = utcOffsetOf(dto.startDateTime, startDateTime);
+      const invitees = dto.invitees ?? [];
 
-      let finalStart = startDateTime;
-      let finalEnd = endDateTime;
-
-      if (allDay) {
-        finalStart = startOfDay(startDateTime);
-        finalEnd = endOfDay(endDateTime);
-      }
+      await this.assertValidInvitees(organizationId, invitees);
 
       const createdBy = await this.resolveCreator(organizationId, user);
-      const invitees = dto.invitees ?? [];
 
       const event = await this.calendarEventRepository.create({
         organizationId,
         title: dto.title.trim(),
         description: dto.description ?? null,
-        startDateTime: finalStart,
-        endDateTime: finalEnd,
+        startDateTime: allDay
+          ? dayBoundaryAt(startDateTime, utcOffsetMinutes, 'start')
+          : startDateTime,
+        endDateTime: allDay
+          ? dayBoundaryAt(endDateTime, utcOffsetMinutes, 'end')
+          : endDateTime,
+        utcOffsetMinutes,
         allDay,
         location: dto.location ?? null,
-        category,
-        color,
+        meetingLink: dto.meetingLink ?? null,
+        recurrence: dto.recurrence ?? CalendarRecurrence.NONE,
+        category: CalendarEventCategory.MEETING,
+        color:
+          dto.color ?? defaultColorForCategory(CalendarEventCategory.MEETING),
         invitees: invitees.map((invitee) => ({
           isHost: invitee.isHost,
           inviteeId: invitee.inviteeId,
+          rsvp: null,
         })),
         createdByUserId: createdBy.userId,
         createdByEmail: createdBy.email,
         createdByName: createdBy.name,
       });
 
-      const inviteeViewMap = await this.buildInviteeViewMap(
-        organizationId,
-        event.invitees.map((invitee) => invitee.inviteeId),
-      );
-
-      return this.toEventView(event, inviteeViewMap);
+      return await this.toSingleView(organizationId, event);
     } catch (error: unknown) {
       this.handleError(error, this.addEvent.name);
     }
@@ -136,112 +148,46 @@ export class CalendarService {
     query: ListCalendarEventQueryDto,
   ): Promise<CalendarEventListView> {
     try {
-      const batch = query.batch ?? DEFAULT_BATCH;
-      const limit = query.limit ?? DEFAULT_LIMIT;
-
       const range = this.resolveRange(query);
-
-      const where: QueryFilter<CalendarEventDocument> = {
-        organizationId,
-        startDateTime: { $lte: range.endDate },
-        endDateTime: { $gte: range.startDate },
-      };
+      const filters: QueryFilter<CalendarEventDocument>[] = [];
 
       if (query.category) {
-        where.category = query.category;
+        filters.push({ category: query.category });
       }
 
       if (query.search?.trim()) {
         const search = this.escapeRegex(query.search.trim());
-        where.$or = [
-          { title: { $regex: search, $options: 'i' } },
-          { description: { $regex: search, $options: 'i' } },
-          { location: { $regex: search, $options: 'i' } },
-        ];
-      }
-
-      const includeBirthdays = query.includeBirthdays === 'true';
-
-      if (includeBirthdays) {
-        const events = await this.calendarEventRepository.findAll(where, {
-          startDateTime: 1,
+        filters.push({
+          $or: [
+            { title: { $regex: search, $options: 'i' } },
+            { description: { $regex: search, $options: 'i' } },
+            { location: { $regex: search, $options: 'i' } },
+          ],
         });
-        const employees = await this.getActiveEmployeesWithDob(organizationId);
-        const birthdays = this.getBirthdaysInRange(
-          employees,
-          range.startDate,
-          range.endDate,
-          query.search,
-        );
-
-        const allInviteeIds = events
-          .map((event) => event.invitees ?? [])
-          .flatMap((invitees) => invitees.map((invitee) => invitee.inviteeId));
-        const inviteeViewMap = await this.buildInviteeViewMap(
-          organizationId,
-          allInviteeIds,
-        );
-
-        const merged: CalendarTimelineItem[] = [
-          ...events.map((event) => this.toEventView(event, inviteeViewMap)),
-          ...birthdays,
-        ];
-        merged.sort(
-          (a, b) =>
-            new Date(
-              a.source === 'event'
-                ? a.startDateTime
-                : `${a.date}T00:00:00.000Z`,
-            ).getTime() -
-            new Date(
-              b.source === 'event'
-                ? b.startDateTime
-                : `${b.date}T00:00:00.000Z`,
-            ).getTime(),
-        );
-
-        const count = merged.length;
-        const start = (batch - 1) * limit;
-        const data = merged
-          .slice(start, start + limit)
-          .map((item) =>
-            item.source === 'event' ? item : this.birthdayToTimeline(item),
-          );
-
-        return {
-          data,
-          count,
-          page: batch,
-          limit,
-          range: {
-            view: range.view,
-            startDate: formatDate(range.startDate) as string,
-            endDate: formatDate(range.endDate) as string,
-          },
-        };
       }
 
-      const { items, total } =
-        await this.calendarEventRepository.paginatedQuery(
-          where,
-          { startDateTime: 1 },
-          batch,
-          limit,
-        );
-
-      const allInviteeIds = items
-        .map((item) => item.invitees ?? [])
-        .flatMap((invitees) => invitees.map((invitee) => invitee.inviteeId));
-      const inviteeViewMap = await this.buildInviteeViewMap(
+      const data: CalendarTimelineItem[] = await this.findMeetings(
         organizationId,
-        allInviteeIds,
+        range.startDate,
+        range.endDate,
+        filters,
       );
 
+      if (query.includeBirthdays === 'true') {
+        data.push(
+          ...(await this.findBirthdayItems(
+            organizationId,
+            range.startDate,
+            range.endDate,
+            query.search,
+          )),
+        );
+        data.sort((a, b) => a.startDateTime.localeCompare(b.startDateTime));
+      }
+
       return {
-        data: items.map((event) => this.toEventView(event, inviteeViewMap)),
-        count: total,
-        page: batch,
-        limit,
+        data,
+        count: data.length,
         range: {
           view: range.view,
           startDate: formatDate(range.startDate) as string,
@@ -260,12 +206,7 @@ export class CalendarService {
     try {
       const event = await this.findEventOrFail(organizationId, dto.eventId);
 
-      const inviteeViewMap = await this.buildInviteeViewMap(
-        organizationId,
-        event.invitees.map((invitee) => invitee.inviteeId),
-      );
-
-      return this.toEventView(event, inviteeViewMap);
+      return await this.toSingleView(organizationId, event);
     } catch (error: unknown) {
       this.handleError(error, this.retrieveEvent.name);
     }
@@ -273,99 +214,64 @@ export class CalendarService {
 
   async updateEvent(
     organizationId: string,
+    user: ICurrentUser,
     dto: RetrieveCalendarEventDto & UpdateCalendarEventDto,
   ): Promise<CalendarEventView> {
     try {
+      this.assertNotBirthday(dto.eventId);
+
       const event = await this.findEventOrFail(organizationId, dto.eventId);
+      const ownIds = this.identitiesOf(user);
+      const canEdit =
+        ownIds.includes(event.createdByUserId) ||
+        event.invitees.some(
+          (invitee) => invitee.isHost && ownIds.includes(invitee.inviteeId),
+        );
+      const hasEdits = Object.entries(dto).some(
+        ([field, value]) =>
+          field !== 'eventId' && field !== 'rsvp' && value !== undefined,
+      );
 
-      const startDateTime = dto.startDateTime
-        ? (parseDateTime(dto.startDateTime) as Date)
-        : event.startDateTime;
-      const endDateTime = dto.endDateTime
-        ? (parseDateTime(dto.endDateTime) as Date)
-        : event.endDateTime;
-
-      if (!startDateTime || !endDateTime) {
+      if (!canEdit && (hasEdits || dto.rsvp === undefined)) {
         AppResponse.error({
-          message: 'Start and end date time must be valid.',
-          status: HttpStatus.BAD_REQUEST,
+          message: 'Only the host can edit this meeting.',
+          status: HttpStatus.FORBIDDEN,
         });
       }
 
-      if (endDateTime.getTime() <= startDateTime.getTime()) {
+      const invitees = dto.invitees ?? event.invitees;
+
+      if (
+        dto.rsvp !== undefined &&
+        !invitees.some((invitee) => ownIds.includes(invitee.inviteeId))
+      ) {
         AppResponse.error({
-          message: 'End date time must be after start date time.',
-          status: HttpStatus.BAD_REQUEST,
+          message: 'Only an invitee can RSVP to this meeting.',
+          status: HttpStatus.FORBIDDEN,
         });
       }
 
-      let finalStart = startDateTime;
-      let finalEnd = endDateTime;
-      let allDay = dto.allDay ?? event.allDay;
+      let updated = event;
 
-      if (allDay) {
-        finalStart = startOfDay(startDateTime);
-        finalEnd = endOfDay(endDateTime);
+      if (hasEdits) {
+        const changes = await this.buildChanges(organizationId, event, dto);
+        updated =
+          (await this.calendarEventRepository.updateById(
+            String(event._id),
+            changes,
+          )) ?? event;
       }
 
-      const category = dto.category ?? event.category;
-      const color =
-        dto.color !== undefined
-          ? dto.color
-          : dto.category !== undefined
-            ? defaultColorForCategory(category)
-            : (event.color ?? defaultColorForCategory(category));
-
-      const updateData: Record<string, unknown> = {};
-
-      if (dto.title !== undefined) {
-        updateData.title = dto.title.trim();
+      if (dto.rsvp !== undefined) {
+        updated =
+          (await this.calendarEventRepository.setRsvp(
+            String(event._id),
+            ownIds,
+            dto.rsvp,
+          )) ?? updated;
       }
 
-      if (dto.description !== undefined) {
-        updateData.description = dto.description;
-      }
-
-      if (dto.startDateTime !== undefined || dto.endDateTime !== undefined) {
-        updateData.startDateTime = finalStart;
-        updateData.endDateTime = finalEnd;
-      }
-
-      if (dto.allDay !== undefined) {
-        updateData.allDay = allDay;
-      }
-
-      if (dto.location !== undefined) {
-        updateData.location = dto.location;
-      }
-
-      if (dto.category !== undefined) {
-        updateData.category = category;
-      }
-
-      if (dto.color !== undefined || dto.category !== undefined) {
-        updateData.color = color;
-      }
-
-      if (dto.invitees) {
-        updateData.invitees = dto.invitees.map((invitee) => ({
-          isHost: invitee.isHost,
-          inviteeId: invitee.inviteeId,
-        }));
-      }
-
-      const updated = await this.calendarEventRepository.updateById(
-        String(event._id),
-        updateData,
-      );
-
-      const finalEvent = updated ?? event;
-      const inviteeViewMap = await this.buildInviteeViewMap(
-        organizationId,
-        finalEvent.invitees.map((invitee) => invitee.inviteeId),
-      );
-
-      return this.toEventView(finalEvent, inviteeViewMap);
+      return await this.toSingleView(organizationId, updated);
     } catch (error: unknown) {
       this.handleError(error, this.updateEvent.name);
     }
@@ -376,6 +282,8 @@ export class CalendarService {
     dto: RetrieveCalendarEventDto,
   ): Promise<{ id: string }> {
     try {
+      this.assertNotBirthday(dto.eventId);
+
       const event = await this.findEventOrFail(organizationId, dto.eventId);
 
       await this.calendarEventRepository.deleteById(String(event._id));
@@ -554,6 +462,233 @@ export class CalendarService {
     }
   }
 
+  private async buildChanges(
+    organizationId: string,
+    event: CalendarEventDocument,
+    dto: UpdateCalendarEventDto,
+  ): Promise<Record<string, unknown>> {
+    const startDateTime = dto.startDateTime
+      ? (parseDateTime(dto.startDateTime) as Date)
+      : event.startDateTime;
+    const endDateTime = dto.endDateTime
+      ? (parseDateTime(dto.endDateTime) as Date)
+      : event.endDateTime;
+
+    if (!startDateTime || !endDateTime) {
+      AppResponse.error({
+        message: 'Start and end date time must be valid.',
+        status: HttpStatus.BAD_REQUEST,
+      });
+    }
+
+    if (endDateTime.getTime() <= startDateTime.getTime()) {
+      AppResponse.error({
+        message: 'End date time must be after start date time.',
+        status: HttpStatus.BAD_REQUEST,
+      });
+    }
+
+    const changes: Record<string, unknown> = {};
+    const allDay = dto.allDay ?? event.allDay;
+
+    if (dto.startDateTime || dto.endDateTime || dto.allDay != null) {
+      const offset = dto.startDateTime
+        ? utcOffsetOf(dto.startDateTime, startDateTime)
+        : eventOffset(event);
+
+      changes.utcOffsetMinutes = offset;
+      changes.allDay = allDay;
+      changes.startDateTime = allDay
+        ? dayBoundaryAt(startDateTime, offset, 'start')
+        : startDateTime;
+      changes.endDateTime = allDay
+        ? dayBoundaryAt(endDateTime, offset, 'end')
+        : endDateTime;
+    }
+
+    if (dto.title != null) {
+      changes.title = dto.title.trim();
+    }
+
+    if (dto.description !== undefined) {
+      changes.description = dto.description;
+    }
+
+    // A meeting is moved between a venue and a call by sending just the new one.
+    if (dto.location !== undefined) {
+      changes.location = dto.location;
+      if (dto.location && dto.meetingLink === undefined) {
+        changes.meetingLink = null;
+      }
+    }
+
+    if (dto.meetingLink !== undefined) {
+      changes.meetingLink = dto.meetingLink;
+      if (dto.meetingLink && dto.location === undefined) {
+        changes.location = null;
+      }
+    }
+
+    if (dto.recurrence != null) {
+      changes.recurrence = dto.recurrence;
+    }
+
+    if (dto.color !== undefined) {
+      changes.color = dto.color;
+    }
+
+    if (dto.invitees) {
+      await this.assertValidInvitees(organizationId, dto.invitees);
+
+      const replies = new Map(
+        event.invitees.map((invitee) => [invitee.inviteeId, invitee.rsvp]),
+      );
+      changes.invitees = dto.invitees.map((invitee) => ({
+        isHost: invitee.isHost,
+        inviteeId: invitee.inviteeId,
+        rsvp: replies.get(invitee.inviteeId) ?? null,
+      }));
+    }
+
+    return changes;
+  }
+
+  private async assertValidInvitees(
+    organizationId: string,
+    invitees: { isHost: boolean; inviteeId: string }[],
+  ): Promise<void> {
+    if (invitees.filter((invitee) => invitee.isHost).length !== 1) {
+      AppResponse.error({
+        message: 'Exactly one invitee must be the host.',
+        status: HttpStatus.BAD_REQUEST,
+      });
+    }
+
+    const ids = invitees.map((invitee) => invitee.inviteeId);
+
+    if (new Set(ids).size !== ids.length) {
+      AppResponse.error({
+        message: 'Each invitee can only be added once.',
+        status: HttpStatus.BAD_REQUEST,
+      });
+    }
+
+    const people = await this.directory.resolve(organizationId, ids);
+
+    if (people.size !== ids.length) {
+      AppResponse.error({
+        message: 'Every invitee must belong to your organization.',
+        status: HttpStatus.BAD_REQUEST,
+      });
+    }
+  }
+
+  private assertNotBirthday(eventId: string): void {
+    if (eventId.startsWith(BIRTHDAY_ID_PREFIX)) {
+      AppResponse.error({
+        message: 'Birthdays are read-only.',
+        status: HttpStatus.BAD_REQUEST,
+      });
+    }
+  }
+
+  /** Ids the logged-in person may appear under on a meeting. */
+  private identitiesOf(user: ICurrentUser): string[] {
+    return [user.userId, user.employeeId, user.adminUserId].filter(
+      (id): id is string => Boolean(id),
+    );
+  }
+
+  /** One entry per occurrence that falls between the two dates. */
+  private async findMeetings(
+    organizationId: string,
+    startDate: Date,
+    endDate: Date,
+    filters: QueryFilter<CalendarEventDocument>[] = [],
+  ): Promise<CalendarEventView[]> {
+    // Padded by a day each side: the exact day is decided per event below.
+    const where: QueryFilter<CalendarEventDocument> = {
+      organizationId,
+      startDateTime: { $lte: addDays(endDate, 1) },
+      $and: [
+        {
+          $or: [
+            { recurrence: CalendarRecurrence.DAILY },
+            { endDateTime: { $gte: addDays(startDate, -1) } },
+          ],
+        },
+        ...filters,
+      ],
+    };
+
+    const events = await this.calendarEventRepository.findAll(where, {
+      startDateTime: 1,
+    });
+    const fromKey = formatDate(startDate) as string;
+    const toKey = formatDate(endDate) as string;
+    const people = await this.resolvePeople(organizationId, events);
+
+    return events
+      .flatMap((event) =>
+        occurrencesBetween(event, fromKey, toKey).map((occurrence) =>
+          this.toEventView(event, people, occurrence),
+        ),
+      )
+      .sort((a, b) => a.startDateTime.localeCompare(b.startDateTime));
+  }
+
+  private async findBirthdayItems(
+    organizationId: string,
+    startDate: Date,
+    endDate: Date,
+    search?: string,
+  ): Promise<CalendarBirthdayItem[]> {
+    const [employees, jobTitles] = await Promise.all([
+      this.getActiveEmployeesWithDob(organizationId),
+      this.directory.jobTitleNames(organizationId),
+    ]);
+    const byId = new Map(
+      employees.map((employee) => [String(employee._id), employee]),
+    );
+
+    return this.getBirthdaysInRange(employees, startDate, endDate, search).map(
+      (birthday) => {
+        const employee = byId.get(birthday.employeeId) as EmployeeDocument;
+        const createdAt = formatDateTime(new Date(birthday.date)) as string;
+
+        return {
+          id: birthday.id,
+          source: 'birthday',
+          title: birthday.label,
+          description: null,
+          startDateTime: `${birthday.date}T00:00:00.000Z`,
+          endDateTime: `${birthday.date}T23:59:59.999Z`,
+          allDay: true,
+          location: null,
+          meetingLink: null,
+          recurrence: null,
+          category: CalendarEventCategory.OTHER,
+          color: defaultColorForCategory(CalendarEventCategory.OTHER),
+          startTime: null,
+          endTime: null,
+          dateLabel: birthday.date,
+          createdBy: null,
+          createdAt,
+          updatedAt: createdAt,
+          employee: {
+            employeeId: birthday.employeeId,
+            firstName: employee.firstName ?? null,
+            lastName: employee.lastName ?? null,
+            avatar: birthday.avatar,
+            jobTitle: employee.jobTitleCode
+              ? (jobTitles.get(employee.jobTitleCode) ?? null)
+              : null,
+          },
+        };
+      },
+    );
+  }
+
   private async findEventOrFail(
     organizationId: string,
     eventId: string,
@@ -587,6 +722,14 @@ export class CalendarService {
       }
     }
 
+    if (!name) {
+      const account = await this.userRepository.findUser(
+        { _id: user.userId },
+        'firstName lastName',
+      );
+      name = account ? this.getEmployeeName(account) : null;
+    }
+
     return {
       userId: user.userId,
       email: user.email,
@@ -599,13 +742,13 @@ export class CalendarService {
   ): Promise<EmployeeDocument[]> {
     const employees = await this.employeeRepository.findByOrganization(
       organizationId,
-      'firstName lastName email avatarUrl personalDetails status',
+      'firstName lastName email avatarUrl personalDetails status jobTitleCode',
     );
 
     return employees.filter(
       (employee) =>
-        employee.status !== EmployeeStatus.DRAFT &&
-        employee.status !== EmployeeStatus.TERMINATED &&
+        (employee.status === EmployeeStatus.ACTIVE ||
+          employee.status === EmployeeStatus.ON_LEAVE) &&
         employee.personalDetails?.dateOfBirth,
     );
   }
@@ -698,81 +841,60 @@ export class CalendarService {
     events: CalendarEventView[];
     birthdays: CalendarBirthdayView[];
   }> {
-    const where: QueryFilter<CalendarEventDocument> = {
-      organizationId,
-      startDateTime: { $lte: end },
-      endDateTime: { $gte: start },
-    };
-
-    const events = await this.calendarEventRepository.findAll(where, {
-      startDateTime: 1,
-    });
-
-    const allInviteeIds = events
-      .map((event) => event.invitees ?? [])
-      .flatMap((invitees) => invitees.map((invitee) => invitee.inviteeId));
-    const inviteeViewMap = await this.buildInviteeViewMap(
-      organizationId,
-      allInviteeIds,
-    );
-
-    const birthdays = this.getBirthdaysInRange(employees, start, end);
-
     return {
       date: formatDate(start) as string,
       label,
-      events: events.map((event) => this.toEventView(event, inviteeViewMap)),
-      birthdays,
+      events: await this.findMeetings(organizationId, start, end),
+      birthdays: this.getBirthdaysInRange(employees, start, end),
     };
   }
 
-  private mergeTimeline(
+  private resolvePeople(
+    organizationId: string,
     events: CalendarEventDocument[],
-    birthdays: CalendarBirthdayView[],
-  ): CalendarTimelineItem[] {
-    return [...events.map((event) => this.toEventView(event)), ...birthdays];
+  ): Promise<Map<string, CalendarPerson>> {
+    return this.directory.resolve(
+      organizationId,
+      events.flatMap((event) => [
+        ...(event.invitees ?? []).map((invitee) => invitee.inviteeId),
+        // Older meetings were saved without a creator name.
+        ...(event.createdByName ? [] : [event.createdByUserId]),
+      ]),
+    );
   }
 
-  private birthdayToTimeline(
-    birthday: CalendarBirthdayView,
-  ): CalendarTimelineItem {
-    return {
-      id: birthday.id,
-      title: birthday.label,
-      description: null,
-      startDateTime: `${birthday.date}T00:00:00.000Z`,
-      endDateTime: `${birthday.date}T23:59:59.999Z`,
-      allDay: true,
-      location: null,
-      category: CalendarEventCategory.OTHER,
-      color: defaultColorForCategory(CalendarEventCategory.OTHER),
-      source: 'birthday',
-      startTime: null,
-      endTime: null,
-      dateLabel: birthday.date,
-      createdBy: null,
-      createdAt: formatDateTime(new Date(birthday.date)) as string,
-      updatedAt: formatDateTime(new Date(birthday.date)) as string,
-    } as unknown as CalendarTimelineItem;
+  private async toSingleView(
+    organizationId: string,
+    event: CalendarEventDocument,
+  ): Promise<CalendarEventView> {
+    const people = await this.resolvePeople(organizationId, [event]);
+
+    return this.toEventView(event, people);
   }
 
   private toEventView(
     event: CalendarEventDocument,
-    inviteeViewMap?: Map<
-      string,
-      { firstName: string; lastName: string; avatar: string | null }
-    >,
+    people: Map<string, CalendarPerson>,
+    occurrence: Occurrence = {
+      start: event.startDateTime,
+      end: event.endDateTime,
+    },
   ): CalendarEventView {
+    const offset = eventOffset(event);
+    const creator = people.get(event.createdByUserId);
     const invitees: CalendarEventInvitee[] = (event.invitees ?? []).map(
       (invitee) => {
-        const detail = inviteeViewMap?.get(invitee.inviteeId);
+        const person = people.get(invitee.inviteeId);
 
         return {
           isHost: invitee.isHost,
           inviteeId: invitee.inviteeId,
-          firstName: detail?.firstName ?? 'Unknown',
-          lastName: detail?.lastName ?? 'Employee',
-          avatar: detail?.avatar ?? null,
+          firstName: person?.firstName ?? 'Unknown',
+          lastName: person?.lastName ?? 'Employee',
+          avatar: person?.avatar ?? null,
+          jobTitle: person?.jobTitle ?? null,
+          email: person?.email ?? null,
+          rsvp: invitee.rsvp ?? null,
         };
       },
     );
@@ -781,94 +903,29 @@ export class CalendarService {
       id: String(event._id),
       title: event.title,
       description: event.description ?? null,
-      startDateTime: formatDateTime(event.startDateTime) as string,
-      endDateTime: formatDateTime(event.endDateTime) as string,
+      startDateTime: formatDateTime(occurrence.start) as string,
+      endDateTime: formatDateTime(occurrence.end) as string,
       allDay: event.allDay,
       location: event.location ?? null,
+      meetingLink: event.meetingLink ?? null,
+      recurrence: event.recurrence ?? CalendarRecurrence.NONE,
       category: event.category,
       color: event.color ?? defaultColorForCategory(event.category),
       source: 'event',
       invitees,
-      startTime: event.allDay
-        ? null
-        : (formatTime(event.startDateTime) as string),
-      endTime: event.allDay ? null : (formatTime(event.endDateTime) as string),
-      dateLabel: formatDate(event.startDateTime) as string,
+      startTime: event.allDay ? null : timeAt(occurrence.start, offset),
+      endTime: event.allDay ? null : timeAt(occurrence.end, offset),
+      dateLabel: dateKeyAt(occurrence.start, offset),
       createdBy: {
         userId: event.createdByUserId,
         email: event.createdByEmail,
-        name: event.createdByName ?? null,
+        name:
+          event.createdByName ??
+          (creator ? this.getEmployeeName(creator) : null),
       },
       createdAt: formatDateTime(event.createdAt) as string,
       updatedAt: formatDateTime(event.updatedAt) as string,
     };
-  }
-
-  private async buildInviteeViewMap(
-    organizationId: string,
-    inviteeIds: string[],
-  ): Promise<
-    Map<string, { firstName: string; lastName: string; avatar: string | null }>
-  > {
-    const map = new Map<
-      string,
-      { firstName: string; lastName: string; avatar: string | null }
-    >();
-
-    if (inviteeIds.length === 0) {
-      return map;
-    }
-
-    const uniqueIds = [...new Set(inviteeIds)];
-
-    // Check employees first
-    const employees = await this.employeeRepository.findByOrganization(
-      organizationId,
-      'firstName lastName avatarUrl employeeId',
-    );
-
-    const unresolvedIds: string[] = [];
-
-    for (const employee of employees) {
-      if (uniqueIds.includes(String(employee._id))) {
-        map.set(String(employee._id), {
-          firstName: employee.firstName ?? 'Unknown',
-          lastName: employee.lastName ?? 'Employee',
-          avatar: employee.avatarUrl ?? null,
-        });
-      } else {
-        unresolvedIds.push(String(employee._id));
-      }
-    }
-
-    // Then fall back to users for ids not matched as employees
-    const userIds = uniqueIds.filter(
-      (id) => !map.has(id) && !unresolvedIds.includes(id),
-    );
-
-    if (userIds.length > 0) {
-      const userDoc = await this.userRepository.findUser({
-        _id: { $in: userIds },
-      });
-
-      if (userDoc) {
-        const userMap = new Map<string, any>();
-        userMap.set(String(userDoc._id), userDoc);
-
-        for (const id of userIds) {
-          const foundUser = userMap.get(id);
-          if (foundUser) {
-            map.set(id, {
-              firstName: foundUser.firstName ?? 'Unknown',
-              lastName: foundUser.lastName ?? 'User',
-              avatar: null,
-            });
-          }
-        }
-      }
-    }
-
-    return map;
   }
 
   private getEmployeeName(employee: {

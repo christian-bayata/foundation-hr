@@ -1,5 +1,9 @@
 import { CalendarEventCategory } from '../enum/calendar.enum';
-import { CalendarView } from '../enum/calendar.enum';
+import {
+  CalendarRecurrence,
+  CalendarRsvp,
+  CalendarView,
+} from '../enum/calendar.enum';
 
 export interface CalendarEventCreator {
   userId: string;
@@ -13,6 +17,20 @@ export interface CalendarEventInvitee {
   firstName: string;
   lastName: string;
   avatar: string | null;
+  jobTitle: string | null;
+  email: string | null;
+  rsvp: CalendarRsvp | null;
+}
+
+/** An employee or admin account that can be invited to a meeting. */
+export interface CalendarPerson {
+  firstName: string;
+  lastName: string;
+  avatar: string | null;
+  jobTitle: string | null;
+  email: string | null;
+  isEmployeeRecord: boolean;
+  isTerminated: boolean;
 }
 
 export interface CalendarEventView {
@@ -23,6 +41,8 @@ export interface CalendarEventView {
   endDateTime: string;
   allDay: boolean;
   location: string | null;
+  meetingLink: string | null;
+  recurrence: CalendarRecurrence;
   category: CalendarEventCategory;
   color: string;
   source: 'event';
@@ -55,7 +75,35 @@ export interface CalendarBirthdayView {
   source: 'birthday';
 }
 
-export type CalendarTimelineItem = CalendarEventView | CalendarBirthdayView;
+export interface CalendarBirthdayItem {
+  id: string;
+  source: 'birthday';
+  title: string;
+  description: null;
+  startDateTime: string;
+  endDateTime: string;
+  allDay: true;
+  location: null;
+  meetingLink: null;
+  recurrence: null;
+  category: CalendarEventCategory;
+  color: string;
+  startTime: null;
+  endTime: null;
+  dateLabel: string;
+  createdBy: null;
+  createdAt: string;
+  updatedAt: string;
+  employee: {
+    employeeId: string;
+    firstName: string | null;
+    lastName: string | null;
+    avatar: string | null;
+    jobTitle: string | null;
+  };
+}
+
+export type CalendarTimelineItem = CalendarEventView | CalendarBirthdayItem;
 
 export interface CalendarDayView {
   date: string;
@@ -64,8 +112,7 @@ export interface CalendarDayView {
   birthdays: CalendarBirthdayView[];
 }
 
-export interface CalendarWidgetBirthdayEmployee
-  extends CalendarBirthdayEmployee {}
+export interface CalendarWidgetBirthdayEmployee extends CalendarBirthdayEmployee {}
 
 export interface CalendarWidgetView {
   generatedAt: string;
@@ -80,8 +127,6 @@ export interface CalendarWidgetView {
 export interface CalendarEventListView {
   data: CalendarTimelineItem[];
   count: number;
-  page: number;
-  limit: number;
   range: {
     view: CalendarView;
     startDate: string;

@@ -28,12 +28,12 @@ import {
 import { CalendarService } from './calendar.service';
 @Controller('calendar')
 @UseGuards(JwtAuthGuard, RoleGuard)
-@RequiresSystemSettings()
 export class CalendarController {
   constructor(private readonly calendarService: CalendarService) {}
 
   @Post('events/add')
   @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
+  @RequiresSystemSettings()
   @HttpCode(HttpStatus.CREATED)
   async addEvent(
     @CurrentUser() user: ICurrentUser,
@@ -54,6 +54,7 @@ export class CalendarController {
 
   @Get('events/retrieve/all')
   @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
+  @RequiresSystemSettings()
   async retrieveEvents(
     @CurrentUser() user: ICurrentUser,
     @Query() query: ListCalendarEventQueryDto,
@@ -72,6 +73,7 @@ export class CalendarController {
 
   @Get('events/retrieve/single')
   @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
+  @RequiresSystemSettings()
   async retrieveEvent(
     @CurrentUser() user: ICurrentUser,
     @Query() dto: RetrieveCalendarEventDto,
@@ -88,18 +90,20 @@ export class CalendarController {
     );
   }
 
+  // Open to everyone so invitees can RSVP; the service limits who can edit.
   @Patch('events/update')
-  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
+  @Roles(...Object.values(SystemRole))
   @HttpCode(HttpStatus.OK)
   async updateEvent(
     @CurrentUser() user: ICurrentUser,
     @Query() params: RetrieveCalendarEventDto,
     @Body() dto: UpdateCalendarEventDto,
   ) {
-    const data = await this.calendarService.updateEvent(user.organizationId!, {
-      ...dto,
-      eventId: params.eventId,
-    });
+    const data = await this.calendarService.updateEvent(
+      user.organizationId!,
+      user,
+      { ...dto, eventId: params.eventId },
+    );
 
     return AppResponse.success(
       'Calendar event updated successfully',
@@ -110,6 +114,7 @@ export class CalendarController {
 
   @Delete('events/remove')
   @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
+  @RequiresSystemSettings()
   @HttpCode(HttpStatus.OK)
   async deleteEvent(
     @CurrentUser() user: ICurrentUser,
@@ -129,6 +134,7 @@ export class CalendarController {
 
   @Get('widget/retrieve')
   @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
+  @RequiresSystemSettings()
   async retrieveWidget(
     @CurrentUser() user: ICurrentUser,
     @Query() query: CalendarWidgetQueryDto,
@@ -147,6 +153,7 @@ export class CalendarController {
 
   @Get('birthdays/retrieve')
   @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
+  @RequiresSystemSettings()
   async retrieveBirthdays(
     @CurrentUser() user: ICurrentUser,
     @Query() query: CalendarBirthdaysQueryDto,
