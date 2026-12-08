@@ -1,3 +1,7 @@
+import { Reflector } from '@nestjs/core';
+import { ROLES_KEY } from '../../../../common/decorators/roles.decorator';
+import { REQUIRES_SYSTEM_SETTINGS_KEY } from '../../../../common/decorators/requires-system-settings.decorator';
+import { SystemRole } from '../../auth/enum/role.enum';
 import { describe, it, expect, beforeEach, jest } from '@jest/globals';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import request from 'supertest';
@@ -938,4 +942,30 @@ describe('OrganisationController (integration)', () => {
       );
     });
   });
+});
+
+describe('OrganisationController access for employees', () => {
+  const needsSystemSettings = (method: keyof OrganisationController) =>
+    new Reflector().getAllAndOverride<boolean>(REQUIRES_SYSTEM_SETTINGS_KEY, [
+      OrganisationController.prototype[method] as () => unknown,
+      OrganisationController,
+    ]);
+
+  it.each([
+    'retrieveBranding',
+    'retrieveDepartments',
+    'retrieveJobTitles',
+  ] as const)('opens %s to employees', (method) => {
+    expect(needsSystemSettings(method)).toBe(false);
+    expect(
+      Reflect.getMetadata(ROLES_KEY, OrganisationController.prototype[method]),
+    ).toContain(SystemRole.EMPLOYEE);
+  });
+
+  it.each(['updateBranding', 'updateDepartments', 'addJobTitle'] as const)(
+    'keeps %s for settings admins',
+    (method) => {
+      expect(needsSystemSettings(method)).toBe(true);
+    },
+  );
 });

@@ -19,7 +19,10 @@ import {
 } from '../../../../common';
 import { JwtAuthGuard } from '../../../../common/guards/jwt-auth.guard';
 import { RoleGuard } from '../../../../common/guards/role.guard';
-import { RequiresSystemSettings } from '../../../../common/decorators/requires-system-settings.decorator';
+import {
+  RequiresSystemSettings,
+  SkipSystemSettings,
+} from '../../../../common/decorators/requires-system-settings.decorator';
 import { CurrentUser } from '../../../../common/decorators/current-user.decorator';
 import type { CurrentUser as ICurrentUser } from '../../../../common';
 import { SystemRole } from '../../auth/enum/role.enum';
@@ -259,6 +262,7 @@ export class OrganisationController {
   }
 
   @Get('branding/retrieve')
+  @SkipSystemSettings()
   @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN, SystemRole.EMPLOYEE)
   async retrieveBranding(@CurrentUser() user: ICurrentUser) {
     const data = await this.organisationService.getBranding(
@@ -306,6 +310,7 @@ export class OrganisationController {
   }
 
   @Get('departments/retrieve')
+  @SkipSystemSettings()
   @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN, SystemRole.EMPLOYEE)
   async retrieveDepartments(
     @CurrentUser() user: ICurrentUser,
@@ -384,6 +389,7 @@ export class OrganisationController {
   }
 
   @Get('job-titles/retrieve')
+  @SkipSystemSettings()
   @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN, SystemRole.EMPLOYEE)
   async retrieveJobTitles(
     @CurrentUser() user: ICurrentUser,

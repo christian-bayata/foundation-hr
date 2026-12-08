@@ -9,3 +9,10 @@ export const REQUIRES_SYSTEM_SETTINGS_KEY = 'requiresSystemSettings';
  */
 export const RequiresSystemSettings = () =>
   SetMetadata(REQUIRES_SYSTEM_SETTINGS_KEY, true);
+
+/**
+ * Lifts {@link RequiresSystemSettings} for one handler of a guarded controller.
+ * The handler's `@Roles` still apply.
+ */
+export const SkipSystemSettings = () =>
+  SetMetadata(REQUIRES_SYSTEM_SETTINGS_KEY, false);

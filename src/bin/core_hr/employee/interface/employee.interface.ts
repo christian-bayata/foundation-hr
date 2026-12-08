@@ -30,6 +30,22 @@ export interface ListEmployeeFilters {
   organizationId?: string;
 }
 
+export interface EmployeeDirectoryEntry {
+  _id: string;
+  firstName: string | null;
+  middleName: string | null;
+  lastName: string | null;
+  email: string | null;
+  avatarUrl: string | null;
+  employeeId: string | null;
+  departmentCode: string | null;
+  jobTitleCode: string | null;
+  supervisorId: string | null;
+  supervisor: { id: string; name: string; avatar: string | null } | null;
+  location: string | null;
+  status: string;
+}
+
 export interface PaginatedResult<T> {
   data: T[];
   count: number;

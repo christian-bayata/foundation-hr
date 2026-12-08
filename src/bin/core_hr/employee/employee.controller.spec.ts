@@ -118,6 +118,56 @@ describe('EmployeeController (integration)', () => {
     await app.close();
   });
 
+  describe('GET /employees/directory/retrieve/all', () => {
+    it('returns only the directory fields', async () => {
+      employeeRepository.paginatedQuery.mockResolvedValue({
+        items: [
+          {
+            _id: INVITE_ID,
+            firstName: 'Jane',
+            lastName: 'Smith',
+            email: 'jane@example.com',
+            status: 'active',
+            salary: 500000,
+            personalDetails: { dateOfBirth: '1990-01-01' },
+            financeInformation: { bankDetails: {} },
+          },
+        ],
+        total: 1,
+      });
+
+      const response = await request(app.getHttpServer()).get(
+        '/employees/directory/retrieve/all?sortBy=salary&search=jane',
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.body.data.count).toBe(1);
+      expect(Object.keys(response.body.data.data[0]).sort()).toEqual(
+        [
+          '_id',
+          'avatarUrl',
+          'departmentCode',
+          'email',
+          'employeeId',
+          'firstName',
+          'jobTitleCode',
+          'lastName',
+          'location',
+          'middleName',
+          'status',
+          'supervisor',
+          'supervisorId',
+        ].sort(),
+      );
+      expect(employeeRepository.paginatedQuery).toHaveBeenCalledWith(
+        expect.objectContaining({ organizationId: 'org123', search: 'jane' }),
+        { createdAt: -1 },
+        1,
+        10,
+      );
+    });
+  });
+
   describe('POST /employees/create', () => {
     const payload = {
       employeeType: 'employee',

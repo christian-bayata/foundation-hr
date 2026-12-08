@@ -89,6 +89,20 @@ export class EmployeeController {
     return AppResponse.success('Employees retrieved successfully', 200, data);
   }
 
+  // For any signed-in member of the organization: only work contact details.
+  @Get('/directory/retrieve/all')
+  async listEmployeeDirectory(
+    @CurrentUser() user: ICurrentUser,
+    @Query() query: ListEmployeesQueryDto,
+  ) {
+    const data = await this.employeeService.listEmployeeDirectory({
+      ...query,
+      organizationId: user.organizationId,
+    });
+
+    return AppResponse.success('Employees retrieved successfully', 200, data);
+  }
+
   @Get('/retrieve/:employeeId')
   @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
   async getEmployee(

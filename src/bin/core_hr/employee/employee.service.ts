@@ -28,6 +28,7 @@ import {
 import {
   ListEmployeeFilters,
   ListEmployeeQuery,
+  EmployeeDirectoryEntry,
   PaginatedResult,
 } from './interface/employee.interface';
 import { EmployeeUtility } from './repository/employee.utility';
@@ -55,6 +56,20 @@ interface MongooseDuplicateError {
 }
 
 const INVITE_LINK_TTL_MS = 60 * 60 * 1000;
+
+/** The fields the employee directory can be sorted on. */
+const DIRECTORY_SORT_FIELDS = [
+  'name',
+  'firstName',
+  'lastName',
+  'email',
+  'employeeId',
+  'departmentCode',
+  'jobTitleCode',
+  'location',
+  'status',
+  'createdAt',
+];
 
 @Injectable()
 export class EmployeeService {
@@ -1527,6 +1542,52 @@ export class EmployeeService {
       AppResponse.error(error);
       throw error;
     }
+  }
+
+  /**
+   * @Responsibility: The employee list as colleagues may see it, limited to
+   * work contact details
+   *
+   * @param query - Same filters, sorting and pagination as the employee list
+   * @returns {Promise<PaginatedResult<EmployeeDirectoryEntry>>}
+   *
+   * @throws {403} The caller belongs to no organization
+   */
+  async listEmployeeDirectory(
+    query: ListEmployeeQuery,
+  ): Promise<PaginatedResult<EmployeeDirectoryEntry>> {
+    // Without an organization the list would span every company.
+    if (!query.organizationId) {
+      AppResponse.error({
+        message: 'You do not belong to an organization.',
+        status: HttpStatus.FORBIDDEN,
+      });
+    }
+
+    // Sorting on a hidden field would reveal how its values rank.
+    const sortBy = DIRECTORY_SORT_FIELDS.includes(query.sortBy ?? '')
+      ? query.sortBy
+      : undefined;
+    const { data, count } = await this.listEmployees({ ...query, sortBy });
+
+    return {
+      count,
+      data: (data as Record<string, any>[]).map((employee) => ({
+        _id: String(employee._id),
+        firstName: employee.firstName ?? null,
+        middleName: employee.middleName ?? null,
+        lastName: employee.lastName ?? null,
+        email: employee.email ?? null,
+        avatarUrl: employee.avatarUrl ?? null,
+        employeeId: employee.employeeId ?? null,
+        departmentCode: employee.departmentCode ?? null,
+        jobTitleCode: employee.jobTitleCode ?? null,
+        supervisorId: employee.supervisorId ?? null,
+        supervisor: employee.supervisor ?? null,
+        location: employee.location ?? null,
+        status: employee.status,
+      })),
+    };
   }
 
   /**
