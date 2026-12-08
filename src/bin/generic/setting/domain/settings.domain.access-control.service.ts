@@ -1,4 +1,10 @@
-import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  HttpStatus,
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleInit,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Types } from 'mongoose';
 import { hash } from 'bcryptjs';
@@ -37,6 +43,7 @@ import { OrganizationRepository } from '../../../core_hr/organization/repository
 import { JobTitleRepository } from '../../../core_hr/organization/repository/job-title.repository';
 import { EmployeeRepository } from '../../../core_hr/employee/repository/employee.repository';
 import { EmployeeDocument } from '../../../core_hr/employee/entity/employee.schema';
+import { EmployeeStatus } from '../../../core_hr/employee/enum/employee.enum';
 import { AuthUtility } from '../../auth/auth.utility';
 import { UserRoleFlag } from '../organisation/enum/organisation.enum';
 
@@ -63,7 +70,7 @@ const SYSTEM_ROLE_DEFAULTS: {
   {
     name: 'Dept Manager',
     systemRole: SystemRole.DEPT_MANAGER,
-    infoAccess: InfoAccess.EVERYONE,
+    infoAccess: InfoAccess.DIRECT_REPORTS_ONLY,
   },
   {
     name: 'Employee',
@@ -98,7 +105,7 @@ const DEFAULT_COMPANY_ADMIN_PAGE_SIZE = 10;
 const MAX_COMPANY_ADMIN_PAGE_SIZE = 100;
 
 @Injectable()
-export class SettingsDomainAccessControlService {
+export class SettingsDomainAccessControlService implements OnModuleInit {
   private readonly logger = new Logger(SettingsDomainAccessControlService.name);
 
   constructor(
@@ -117,6 +124,29 @@ export class SettingsDomainAccessControlService {
     private readonly emailService: EmailService,
     private readonly configService: ConfigService,
   ) {}
+
+  onModuleInit(): void {
+    void this.syncSystemRoleInfoAccess();
+  }
+
+  /**
+   * @Responsibility: Bring the system roles of existing organizations in line
+   * with the default info access. System roles cannot be edited by users, so
+   * this never overwrites a choice an organization made.
+   */
+  async syncSystemRoleInfoAccess(): Promise<void> {
+    try {
+      for (const { systemRole, infoAccess } of SYSTEM_ROLE_DEFAULTS) {
+        await this.roleRepository.syncSystemRoleInfoAccess(
+          systemRole,
+          infoAccess,
+        );
+      }
+    } catch (error: any) {
+      // Never block startup on this; it runs again on the next one.
+      this.logger.error('Failed to sync system role info access', error);
+    }
+  }
 
   /**
    * @Responsibility: Seed the default system roles for a newly created organization.
@@ -304,9 +334,9 @@ export class SettingsDomainAccessControlService {
 
   /**
    * @Responsibility: Get all roles (system + custom) for an organization, each
-   * carrying the users assigned to it. The roles, their assignments and the
-   * assignment users are resolved in three batched queries so the listing does
-   * not fan out into a per-role query.
+   * carrying the users assigned to it. The Employee system role instead lists
+   * everyone in the organization except its owners. Data is loaded in batched
+   * queries so the listing does not fan out into a per-role query.
    *
    * @param organizationId - The organization to scope the query to
    * @returns {Promise<RoleWithUsers[]>}
@@ -342,14 +372,94 @@ export class SettingsDomainAccessControlService {
         usersByRole.set(roleId, roleUsers);
       }
 
+      const isEmployeeRole = (role: RoleDocument) =>
+        role.isSystemRole && role.parentSystemRole === SystemRole.EMPLOYEE;
+      const members = roles.some(isEmployeeRole)
+        ? await this.listNonOwnerMembers(
+            organizationId,
+            roles,
+            assignments,
+            userById,
+          )
+        : [];
+
       return roles.map((role) => ({
         ...role.toObject({ flattenMaps: true }),
-        users: usersByRole.get(String(role._id)) ?? [],
+        users: isEmployeeRole(role)
+          ? members
+          : (usersByRole.get(String(role._id)) ?? []),
       }));
     } catch (error: any) {
       this.logger.error(`Failed to get roles for org ${organizationId}`, error);
       throw error;
     }
+  }
+
+  /**
+   * @Responsibility: Everyone in the organization except its owners: the users
+   * holding any role plus the employees who have not been terminated. A person
+   * with both records is listed once, under their user id.
+   *
+   * @param organizationId - The organization to list
+   * @param roles - The organization's roles
+   * @param assignments - The organization's role assignments
+   * @param userById - The users behind those assignments
+   * @returns {Promise<RoleUserView[]>}
+   */
+  private async listNonOwnerMembers(
+    organizationId: string,
+    roles: RoleDocument[],
+    assignments: UserRoleDocument[],
+    userById: Map<string, { email: string } & Record<string, any>>,
+  ): Promise<RoleUserView[]> {
+    const [employees, organization] = await Promise.all([
+      this.employeeRepository.findByOrganization(
+        organizationId,
+        'firstName lastName email status',
+      ),
+      this.organizationRepository.findOrg({ _id: organizationId }, 'ownerId'),
+    ]);
+
+    const ownerRoleIds = new Set(
+      roles
+        .filter((role) => role.parentSystemRole === SystemRole.COMPANY_OWNER)
+        .map((role) => String(role._id)),
+    );
+    const ownerIds = new Set(
+      assignments
+        .filter((assignment) => ownerRoleIds.has(String(assignment.roleId)))
+        .map((assignment) => assignment.userId),
+    );
+    if (organization?.ownerId) ownerIds.add(String(organization.ownerId));
+
+    // An owner may also have an employee record, which only the email links.
+    const owners = await this.inviteeUserRepository.findByIds([...ownerIds]);
+    const listedEmails = new Set(
+      owners.map((owner) => owner.email.toLowerCase()),
+    );
+    const members: RoleUserView[] = [];
+    const add = (id: string, person: Record<string, any>) => {
+      const email = String(person.email).toLowerCase();
+      if (listedEmails.has(email)) return;
+      listedEmails.add(email);
+      members.push({
+        userId: id,
+        firstName: person.firstName ?? '',
+        lastName: person.lastName ?? '',
+        email: person.email,
+      });
+    };
+
+    for (const [id, user] of userById) {
+      if (!ownerIds.has(id)) add(id, user);
+    }
+    for (const employee of employees) {
+      if (employee.status !== EmployeeStatus.TERMINATED) {
+        add(String(employee._id), employee);
+      }
+    }
+
+    return members;
   }
 
   /**

@@ -120,6 +120,7 @@ describe('SettingsDomainAccessControlService company admin', () => {
       findByOrganization: jest.fn(),
     };
     employeeRepository = {
+      findByOrganization: jest.fn(),
       findEmailsByOrganizationJobTitleCodes: jest.fn(),
       findByOrganizationEmails: jest.fn(),
       findOne: jest.fn(),
@@ -1315,6 +1316,51 @@ describe('SettingsDomainAccessControlService company admin', () => {
       const result = await service.getRolesByOrganization(ORG_ID);
 
       expect(result[0].users).toEqual([]);
+    });
+
+    it('lists everyone but the owner under the Employee role', async () => {
+      roleRepository.findByOrganization.mockResolvedValue([
+        roleDoc({
+          _id: oid(OWNER_ROLE_ID),
+          isSystemRole: true,
+          parentSystemRole: SystemRole.COMPANY_OWNER,
+        }),
+        roleDoc({
+          _id: oid('64f1b2c3d4e5f6789010a0e1'),
+          isSystemRole: true,
+          parentSystemRole: SystemRole.EMPLOYEE,
+        }),
+      ]);
+      const owner = user({
+        _id: oid('64f1b2c3d4e5f6789010a002'),
+        email: 'owner@foundation.com',
+      });
+      const admin = user({
+        _id: oid('64f1b2c3d4e5f6789010a001'),
+        email: 'admin@foundation.com',
+      });
+      userRoleRepository.findByOrganization.mockResolvedValue([
+        assignment({ roleId: oid(OWNER_ROLE_ID), userId: String(owner._id) }),
+        assignment({ roleId: oid(HR_ROLE_ID), userId: String(admin._id) }),
+      ]);
+      inviteeUserRepository.findByIds.mockImplementation((ids: string[]) =>
+        Promise.resolve(
+          [owner, admin].filter((u) => ids.includes(String(u._id))),
+        ),
+      );
+      employeeRepository.findByOrganization.mockResolvedValue([
+        { _id: 'e1', email: 'owner@foundation.com', status: 'active' },
+        { _id: 'e2', email: 'admin@foundation.com', status: 'active' },
+        { _id: 'e3', email: 'staff@foundation.com', status: 'draft' },
+        { _id: 'e4', email: 'gone@foundation.com', status: 'terminated' },
+      ]);
+
+      const result = await service.getRolesByOrganization(ORG_ID);
+
+      expect(result[1].users.map((u) => u.userId)).toEqual([
+        String(admin._id),
+        'e3',
+      ]);
     });
   });
 });

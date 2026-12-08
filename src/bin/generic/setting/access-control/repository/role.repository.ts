@@ -4,6 +4,7 @@ import { Model } from 'mongoose';
 import { Role, RoleDocument } from '../entity/role.schema';
 import { PropDataInput } from '../../../../../common/util/util.interface';
 import { SystemRole } from '../../../auth/enum/role.enum';
+import { InfoAccess } from '../../../auth/enum/info-access.enum';
 
 @Injectable()
 export class RoleRepository {
@@ -72,6 +73,32 @@ export class RoleRepository {
         organizationId,
         isSystemRole: true,
       });
+    } catch (error) {
+      throw error;
+    }
+  }
+
+  /**
+   * @Responsibility: Repo to set the info access of one system role across
+   * every organization where it differs
+   *
+   * @param systemRole - The system role to update
+   * @param infoAccess - The value it should have
+   * @returns {Promise<void>}
+   */
+  async syncSystemRoleInfoAccess(
+    systemRole: SystemRole,
+    infoAccess: InfoAccess,
+  ): Promise<void> {
+    try {
+      await this.roleModel.updateMany(
+        {
+          isSystemRole: true,
+          parentSystemRole: systemRole,
+          infoAccess: { $ne: infoAccess },
+        },
+        { $set: { infoAccess } },
+      );
     } catch (error) {
       throw error;
     }

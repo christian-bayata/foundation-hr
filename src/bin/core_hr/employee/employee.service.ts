@@ -249,7 +249,13 @@ export class EmployeeService {
     const manager = await this.employeeRepository.findById(
       employee.lineManagerId,
     );
-    if (!manager || manager.organizationId !== employee.organizationId) {
+    // A draft gets its organization only when the invite is accepted; its line
+    // manager was already checked against the admin's organization.
+    if (
+      !manager ||
+      (employee.organizationId &&
+        manager.organizationId !== employee.organizationId)
+    ) {
       return null;
     }
 
