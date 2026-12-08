@@ -106,6 +106,8 @@ import {
   AddSingleDepartmentDto,
 } from '../organisation/dto/add-department.dto';
 import { AppResponse } from '../../../../common/response/app-response';
+import { InviteeUserRepository } from '../access-control/repository/invitee-user.repository';
+import { UserRoleRepository } from '../access-control/repository/user-role.repository';
 import { AuthUtility } from '../../auth/auth.utility';
 
 export type DepartmentView = OrganizationDepartment & {
@@ -288,6 +290,10 @@ export class SettingsDomainOrganisationService {
     private readonly fileUploadService: FileUploadService,
     @Inject(AuthUtility)
     private readonly authUtility: AuthUtility,
+    @Inject(InviteeUserRepository)
+    private readonly inviteeUserRepository: InviteeUserRepository,
+    @Inject(UserRoleRepository)
+    private readonly userRoleRepository: UserRoleRepository,
   ) {}
 
   /**
@@ -3008,11 +3014,56 @@ export class SettingsDomainOrganisationService {
   }
 
   /**
-   * @Responsibility: Resolve head of department and parent department display
-   * names for a list of departments. Employee names are loaded in a single
-   * org-scoped query and parent names are resolved from the list itself.
+   * @Responsibility: Names of department heads by id. Ids are looked up among
+   * the users holding a role in the organization; any not found there may be
+   * employee ids saved before heads referenced users.
    *
-   * @param organizationId - The organization to scope employee lookups to
+   * @param organizationId - The organization to scope the lookups to
+   * @param headIds - The headOfDepartmentId values to name
+   * @returns {Promise<Map<string, string>>}
+   */
+  private async resolveHeadNames(
+    organizationId: string,
+    headIds: string[],
+  ): Promise<Map<string, string>> {
+    const names = new Map<string, string>();
+    if (headIds.length === 0) return names;
+
+    const fullName = (person: {
+      firstName?: string | null;
+      lastName?: string | null;
+    }) => [person.firstName, person.lastName].filter(Boolean).join(' ');
+
+    const assignments =
+      await this.userRoleRepository.findByOrganization(organizationId);
+    const memberIds = new Set(assignments.map((a) => a.userId));
+    const users = await this.inviteeUserRepository.findByIds(
+      headIds.filter((id) => memberIds.has(id)),
+    );
+    for (const user of users) {
+      names.set(String(user._id), fullName(user));
+    }
+
+    if (headIds.some((id) => !names.has(id))) {
+      const employees = await this.employeeRepository.findByOrganization(
+        organizationId,
+        'firstName lastName',
+      );
+      for (const employee of employees) {
+        const id = String(employee._id);
+        if (!names.has(id)) names.set(id, fullName(employee));
+      }
+    }
+
+    return names;
+  }
+
+  /**
+   * @Responsibility: Resolve head of department and parent department display
+   * names for a list of departments. The head is a user (admin) of the
+   * organization; parent names are resolved from the list itself.
+   *
+   * @param organizationId - The organization to scope the lookups to
    * @param departments - The departments to enrich
    * @returns {Promise<DepartmentView[]>}
    */
@@ -3024,21 +3075,7 @@ export class SettingsDomainOrganisationService {
       .map((department) => department.headOfDepartmentId?.toString())
       .filter((id): id is string => !!id);
 
-    let employeeNames = new Map<string, string>();
-    if (hodIds.length > 0) {
-      const employees = await this.employeeRepository.findByOrganization(
-        organizationId,
-        'firstName lastName',
-      );
-      employeeNames = new Map(
-        employees.map((employee) => [
-          employee._id.toString(),
-          [employee.firstName, employee.lastName]
-            .filter((part) => part !== null && part !== '')
-            .join(' '),
-        ]),
-      );
-    }
+    const headNames = await this.resolveHeadNames(organizationId, hodIds);
 
     const departmentNames = new Map(
       departments.map((department) => [
@@ -3051,8 +3088,7 @@ export class SettingsDomainOrganisationService {
       ...department,
       headOfDepartmentName:
         department.headOfDepartmentId != null
-          ? (employeeNames.get(department.headOfDepartmentId.toString()) ??
-            null)
+          ? (headNames.get(department.headOfDepartmentId.toString()) ?? null)
           : null,
       parentDepartmentName:
         department.parentDepartmentId != null

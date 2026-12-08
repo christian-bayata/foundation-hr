@@ -1,3 +1,5 @@
+import { InviteeUserRepository } from '../access-control/repository/invitee-user.repository';
+import { UserRoleRepository } from '../access-control/repository/user-role.repository';
 import { describe, it, expect, beforeEach, jest } from '@jest/globals';
 import { Types } from 'mongoose';
 import { AppException } from '../../../../common/response/app-exception';
@@ -78,6 +80,8 @@ describe('SettingsDomainOrganisationService', () => {
   let employeeRepository: {
     findByOrganization: jest.Mock<AnyPromiseFn>;
   };
+  let inviteeUserRepository: { findByIds: jest.Mock<AnyPromiseFn> };
+  let userRoleRepository: { findByOrganization: jest.Mock<AnyPromiseFn> };
   let invoiceRepository: {
     findByOrganization: jest.Mock<AnyPromiseFn>;
   };
@@ -130,6 +134,13 @@ describe('SettingsDomainOrganisationService', () => {
       findByOrganization: jest.fn(),
     };
 
+    inviteeUserRepository = {
+      findByIds: jest.fn<AnyPromiseFn>().mockResolvedValue([]),
+    };
+    userRoleRepository = {
+      findByOrganization: jest.fn<AnyPromiseFn>().mockResolvedValue([]),
+    };
+
     organizationPolicyRepository = {
       findByOrganization: jest.fn(),
       findByCode: jest.fn(),
@@ -161,6 +172,8 @@ describe('SettingsDomainOrganisationService', () => {
           useValue: organizationPolicyRepository,
         },
         { provide: FileUploadService, useValue: fileUploadService },
+        { provide: InviteeUserRepository, useValue: inviteeUserRepository },
+        { provide: UserRoleRepository, useValue: userRoleRepository },
         {
           provide: AuthUtility,
           useValue: { generateRandomString: jest.fn(() => 'generated-code') },
@@ -825,6 +838,30 @@ describe('SettingsDomainOrganisationService', () => {
       const result = await service.getDepartments(ORG_ID);
 
       expect(result[0].headOfDepartmentName).toBeNull();
+    });
+
+    it('names the head of department from the user record', async () => {
+      organizationRepository.findOrg.mockResolvedValue({ _id: ORG_ID });
+      organizationDepartmentRepository.findByOrganization.mockResolvedValue([
+        {
+          _id: OPERATIONS_ID,
+          code: 'operations',
+          name: 'Operations',
+          headOfDepartmentId: HOD_ID,
+          parentDepartmentId: null,
+        },
+      ]);
+      userRoleRepository.findByOrganization.mockResolvedValue([
+        { userId: HOD_ID },
+      ]);
+      inviteeUserRepository.findByIds.mockResolvedValue([
+        { _id: HOD_ID, firstName: 'Ada', lastName: 'Obi' },
+      ]);
+
+      const result = await service.getDepartments(ORG_ID);
+
+      expect(result[0].headOfDepartmentName).toBe('Ada Obi');
+      expect(employeeRepository.findByOrganization).not.toHaveBeenCalled();
     });
 
     it('throws a 404 when the organization does not exist', async () => {
