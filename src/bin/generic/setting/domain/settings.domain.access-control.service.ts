@@ -22,7 +22,10 @@ import {
   AddCompanyAdminDto,
   UpdateCompanyAdminRoleDto,
 } from '../access-control/dto/company-admin.dto';
-import { AdminStatus } from '../access-control/enum/admin-status.enum';
+import {
+  AdminStatus,
+  grantsAccess,
+} from '../access-control/enum/admin-status.enum';
 import {
   ADMIN_ASSIGNMENT_LABELS,
   CompanyAdminRow,
@@ -264,7 +267,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
 
       const systemRoles: SystemRole[] = [];
 
-      for (const ur of userRoles) {
+      for (const ur of userRoles.filter(grantsAccess)) {
         const role = ur.roleId as unknown as RoleDocument;
         if (role?.parentSystemRole) {
           systemRoles.push(role.parentSystemRole);
@@ -310,7 +313,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
         organizationId,
       );
 
-      return userRoles.some((ur) => {
+      return userRoles.filter(grantsAccess).some((ur) => {
         const role = ur.roleId as unknown as RoleDocument;
 
         if (role?.parentSystemRole === SystemRole.COMPANY_OWNER) {
@@ -1075,7 +1078,10 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
           : null
         : null;
 
+      const [actor] = await this.inviteeUserRepository.findByIds([addedById]);
+
       return this.toCompanyAdminRow(assignment, {
+        actor: actor ?? null,
         user: {
           _id: user._id,
           firstName: user.firstName,
@@ -1270,6 +1276,9 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
 
       const updated: UserRoleDocument[] = [];
       for (const { userId, held, kept } of moves) {
+        const roleChanged = held.some(
+          (a) => this.roleIdOf(a) !== String(role!._id),
+        );
         for (const other of held) {
           if (String(other._id) === String(kept._id)) continue;
           await this.userRoleRepository.remove(
@@ -1288,6 +1297,10 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
           },
         );
         if (assignment) updated.push(assignment);
+
+        if (roleChanged) {
+          await this.employeeRepository.clearSupervisor(userId, organizationId);
+        }
       }
 
       this.logger.log(
@@ -1313,8 +1326,13 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
    * @throws {404} Assignment not found in this organization
    * @throws {403} Target is the owner, or the actor is the target
    */
-  async activateUserRole(roleId: string, flag: UserRoleFlag): Promise<any> {
-    return this.setUserRoleStatus(roleId, flag);
+  async activateUserRole(
+    organizationId: string,
+    actorId: string,
+    roleId: string,
+    flag: UserRoleFlag,
+  ): Promise<any> {
+    return this.setUserRoleStatus(organizationId, actorId, roleId, flag);
   }
 
   /**
@@ -1338,11 +1356,13 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
     AdminStatus
   > = {
     [UserRoleFlag.ACTIVATE]: AdminStatus.ACTIVE,
-    [UserRoleFlag.DE_ACTIVATE]: AdminStatus.INACTIVE, // <- adjust to your enum
+    [UserRoleFlag.DE_ACTIVATE]: AdminStatus.SUSPENDED,
     [UserRoleFlag.SUSPEND]: AdminStatus.SUSPENDED,
   };
 
   private async setUserRoleStatus(
+    organizationId: string,
+    actorId: string,
     roleId: string,
     flag: UserRoleFlag,
   ): Promise<string> {
@@ -1354,6 +1374,26 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
         throw AppResponse.error({
           message: 'Invalid flag',
           status: HttpStatus.BAD_REQUEST,
+        });
+      }
+
+      const assignment = await this.userRoleRepository.findByIdAndOrganization(
+        roleId,
+        organizationId,
+      );
+      if (!assignment) {
+        AppResponse.error({
+          message: 'Admin not found',
+          status: HttpStatus.NOT_FOUND,
+        });
+      }
+
+      // Suspension removes access, so nobody may lock out the owner or themselves.
+      this.assertMutableCompanyAdmin(assignment!, 'change the status of');
+      if (assignment!.userId === actorId) {
+        AppResponse.error({
+          message: 'You cannot change your own status',
+          status: HttpStatus.FORBIDDEN,
         });
       }
 
@@ -1510,8 +1550,9 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
       filters.status = query.status;
     }
 
-    if (query.added_by) {
-      filters.addedById = query.added_by;
+    const addedBy = query.addedBy ?? query.added_by;
+    if (addedBy) {
+      filters.addedById = addedBy;
     }
 
     if (query.date_created) {
@@ -1672,6 +1713,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
         : undefined;
 
       return this.toCompanyAdminRow(assignment, {
+        actor: actor ?? null,
         user: user
           ? {
               _id: user._id,
@@ -1740,6 +1782,11 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
       role: RoleDocument | null;
       jobTitleName: string | null;
       employeeId: string | null;
+      actor: {
+        _id: unknown;
+        firstName: string;
+        lastName: string;
+      } | null;
     },
   ): CompanyAdminRow {
     const role = resolved.role;
@@ -1786,6 +1833,15 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
       // Absent on assignments predating the field, which were always allowed.
       systemSettings: assignment.systemSettings ?? true,
       assignments,
+      addedBy:
+        resolved.actor && role?.parentSystemRole !== SystemRole.COMPANY_OWNER
+          ? {
+              id: String(resolved.actor._id),
+              name: [resolved.actor.firstName, resolved.actor.lastName]
+                .filter(Boolean)
+                .join(' '),
+            }
+          : null,
       dateCreated: (assignment as TimestampedUserRole).createdAt ?? null,
     };
   }

@@ -297,6 +297,28 @@ export class EmployeeRepository {
   }
 
   /**
+   * @Responsibility: Repo to unassign a supervisor from every employee of an
+   * organization who reports to them
+   *
+   * @param supervisorId - The supervisor's user id
+   * @param organizationId - The organization to scope the update to
+   * @returns {Promise<void>}
+   */
+  async clearSupervisor(
+    supervisorId: string,
+    organizationId: string,
+  ): Promise<void> {
+    try {
+      await this.employeeModel.updateMany(
+        { supervisorId, organizationId },
+        { $set: { supervisorId: null } },
+      );
+    } catch (error) {
+      throw error;
+    }
+  }
+
+  /**
    * @Responsibility: Repo to build a Mongo filter query from list filters, combining
    * free-text search across name/email/employeeId with exact-match filters
    */
@@ -339,7 +361,7 @@ export class EmployeeRepository {
     if (filters.status) conditions.push({ status: filters.status });
     if (filters.location) {
       conditions.push({
-        location: new RegExp(`^${escape(filters.location)}$`, 'i'),
+        'homeAddress.state': new RegExp(`^${escape(filters.location)}$`, 'i'),
       });
     }
     if (filters.supervisorId) {

@@ -16,6 +16,7 @@ import { UserRoleRepository } from '../../bin/generic/setting/access-control/rep
 import { OrganizationRepository } from '../../bin/core_hr/organization/repository/organization.repository';
 import { RoleDocument } from '../../bin/generic/setting/access-control/entity/role.schema';
 import { Employee } from '../../bin/core_hr/employee/entity/employee.schema';
+import { grantsAccess } from '../../bin/generic/setting/access-control/enum/admin-status.enum';
 
 @Injectable()
 export class RoleGuard implements CanActivate {
@@ -129,7 +130,7 @@ export class RoleGuard implements CanActivate {
 
     const systemRoles: SystemRole[] = [];
 
-    for (const assignment of assignments) {
+    for (const assignment of assignments.filter(grantsAccess)) {
       const role = assignment.roleId as unknown as RoleDocument;
       if (role?.parentSystemRole) {
         systemRoles.push(role.parentSystemRole);
@@ -181,7 +182,7 @@ export class RoleGuard implements CanActivate {
       organizationId,
     );
 
-    return assignments.some((assignment) => {
+    return assignments.filter(grantsAccess).some((assignment) => {
       const role = assignment.roleId as unknown as RoleDocument;
 
       if (role?.parentSystemRole === SystemRole.COMPANY_OWNER) {

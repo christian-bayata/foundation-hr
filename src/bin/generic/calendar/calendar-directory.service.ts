@@ -9,6 +9,7 @@ import { OrganizationRepository } from '../../core_hr/organization/repository/or
 import { UserRepository } from '../auth/repository/user.repository';
 import { UserRoleRepository } from '../setting/access-control/repository/user-role.repository';
 import { CalendarPerson } from './interface/calendar.interface';
+import { grantsAccess } from '../setting/access-control/enum/admin-status.enum';
 
 @Injectable()
 export class CalendarDirectoryService {
@@ -39,7 +40,7 @@ export class CalendarDirectoryService {
       organizationId,
     );
 
-    return assignments.some((assignment) => {
+    return assignments.filter(grantsAccess).some((assignment) => {
       const role = assignment.roleId as unknown as RoleDocument;
 
       return (

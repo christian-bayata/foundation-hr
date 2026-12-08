@@ -204,7 +204,12 @@ export class SettingController {
     @Query('roleId') roleId: string,
     @Query('flag') flag: UserRoleFlag,
   ) {
-    const data = await this.settingService.activateUserRole(roleId, flag);
+    const data = await this.settingService.activateUserRole(
+      user.organizationId!,
+      user.userId,
+      roleId,
+      flag,
+    );
     return AppResponse.success(
       'User role actions updated successfully',
       200,

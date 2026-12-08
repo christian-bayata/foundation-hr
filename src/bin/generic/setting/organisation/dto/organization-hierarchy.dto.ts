@@ -10,4 +10,8 @@ export class UpdateHierarchyDto {
   @IsString()
   @IsOptional()
   supervisorId?: string | null;
+
+  @IsString()
+  @IsOptional()
+  lineManagerId?: string | null;
 }

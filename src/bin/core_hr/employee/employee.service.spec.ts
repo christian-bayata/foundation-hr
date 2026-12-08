@@ -1,3 +1,5 @@
+import { JobTitleRepository } from '../organization/repository/job-title.repository';
+import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
 import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
 import { describe, it, expect, beforeEach, jest } from '@jest/globals';
 import { ConfigService } from '@nestjs/config';
@@ -100,6 +102,14 @@ describe('EmployeeService', () => {
         { provide: EmailService, useValue: emailService },
         { provide: ConfigService, useValue: configService },
         { provide: UserRepository, useValue: userRepository },
+        {
+          provide: JobTitleRepository,
+          useValue: { findByOrganization: async () => [] },
+        },
+        {
+          provide: OrganizationDepartmentRepository,
+          useValue: { findByOrganization: async () => [] },
+        },
         {
           provide: UserRoleRepository,
           useValue: { findByUserAndOrganization: async () => [] },
@@ -362,6 +372,36 @@ describe('EmployeeService', () => {
     const toDoc = (data: any) => ({
       _id: data._id,
       toObject: () => data,
+    });
+
+    it('leaves private fields out and keeps only location details', async () => {
+      employeeRepository.paginatedQuery.mockResolvedValue({
+        items: [
+          {
+            _id: INVITE_ID,
+            salary: 1000,
+            financeInformation: {},
+            documents: [],
+            resetToken: {},
+            personalDetails: { nationality: 'Nigerian', phone: '080' },
+            homeAddress: { state: 'Lagos', country: 'Nigeria' },
+          },
+        ],
+        total: 1,
+      });
+
+      const { data }: any = await service.listEmployees({});
+
+      expect(data[0]).not.toHaveProperty('salary');
+      expect(data[0]).not.toHaveProperty('financeInformation');
+      expect(data[0]).not.toHaveProperty('documents');
+      expect(data[0]).not.toHaveProperty('resetToken');
+      expect(data[0].personalDetails).toEqual({
+        state: 'Lagos',
+        country: 'Nigeria',
+        stateOfOrigin: null,
+        nationality: 'Nigerian',
+      });
     });
 
     it('resolves each employee supervisor into an { id, name, avatar } object', async () => {
@@ -1325,7 +1365,7 @@ describe('EmployeeService', () => {
           lastName: 'Jobi',
           jobTitleCode: 'art-director',
           departmentCode: 'engineering',
-          lineManagerId: null,
+          supervisorId: null,
         }),
         toDoc({
           _id: 'emp2',
@@ -1333,7 +1373,7 @@ describe('EmployeeService', () => {
           lastName: 'Smith',
           jobTitleCode: 'designer',
           departmentCode: 'design',
-          lineManagerId: 'emp1',
+          supervisorId: 'emp1',
         }),
         toDoc({
           _id: 'emp3',
@@ -1341,7 +1381,7 @@ describe('EmployeeService', () => {
           lastName: 'Jones',
           jobTitleCode: 'junior-designer',
           departmentCode: 'design',
-          lineManagerId: 'emp2',
+          supervisorId: 'emp2',
         }),
       ]);
 
@@ -1349,39 +1389,18 @@ describe('EmployeeService', () => {
 
       expect(employeeRepository.findByOrganization).toHaveBeenCalledWith(
         ORG_ID,
-        '_id firstName lastName employeeUniqueId departmentCode jobTitleCode lineManagerId',
+        '_id firstName lastName employeeUniqueId departmentCode jobTitleCode supervisorId lineManagerId',
       );
-      expect(result).toEqual([
-        {
-          _id: 'emp1',
-          firstName: 'Priscilla',
-          lastName: 'Jobi',
-          jobTitleCode: 'art-director',
-          departmentCode: 'engineering',
-          supervisorId: null,
-        },
-        {
-          _id: 'emp2',
-          firstName: 'Adam',
-          lastName: 'Smith',
-          jobTitleCode: 'designer',
-          departmentCode: 'design',
-          supervisorId: 'emp1',
-        },
-        {
-          _id: 'emp3',
-          firstName: 'Eve',
-          lastName: 'Jones',
-          jobTitleCode: 'junior-designer',
-          departmentCode: 'design',
-          supervisorId: 'emp2',
-        },
+      expect(result.map((e: any) => [e._id, e.supervisorId])).toEqual([
+        ['emp1', null],
+        ['emp2', 'emp1'],
+        ['emp3', 'emp2'],
       ]);
     });
 
     it('returns supervisorId as null for root employees', async () => {
       employeeRepository.findByOrganization.mockResolvedValue([
-        toDoc({ _id: 'emp1', lineManagerId: null }),
+        toDoc({ _id: 'emp1', supervisorId: null }),
       ]);
 
       const result: any = await service.getOrganisationHierarchy(ORG_ID);

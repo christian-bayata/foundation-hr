@@ -23,6 +23,16 @@ import {
   UserRoleSchema,
 } from '../../generic/setting/access-control/entity/user-role.schema';
 import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
+import {
+  JobTitle,
+  JobTitleSchema,
+} from '../organization/entity/job-title.schema';
+import {
+  OrganizationDepartment,
+  OrganizationDepartmentSchema,
+} from '../organization/entity/organization-department.schema';
+import { JobTitleRepository } from '../organization/repository/job-title.repository';
+import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
 
 @Module({
   imports: [
@@ -30,6 +40,11 @@ import { UserRoleRepository } from '../../generic/setting/access-control/reposit
       { name: Employee.name, schema: EmployeeSchema },
       { name: Organization.name, schema: OrganizationSchema },
       { name: User.name, schema: UserSchema },
+      { name: JobTitle.name, schema: JobTitleSchema },
+      {
+        name: OrganizationDepartment.name,
+        schema: OrganizationDepartmentSchema,
+      },
       { name: Role.name, schema: RoleSchema },
       { name: UserRole.name, schema: UserRoleSchema },
     ]),
@@ -44,6 +59,8 @@ import { UserRoleRepository } from '../../generic/setting/access-control/reposit
     OrganizationRepository,
     UserRepository,
     UserRoleRepository,
+    JobTitleRepository,
+    OrganizationDepartmentRepository,
   ],
   exports: [EmployeeService, EmployeeRepository],
 })

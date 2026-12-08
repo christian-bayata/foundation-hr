@@ -76,6 +76,7 @@ describe('SettingsDomainOrganisationService', () => {
     listEmployees: jest.Mock<AnyPromiseFn>;
     getOrganisationHierarchy: jest.Mock<AnyPromiseFn>;
     updateLineManager: jest.Mock<AnyPromiseFn>;
+    updateSupervisor: jest.Mock<AnyPromiseFn>;
   };
   let employeeRepository: {
     findByOrganization: jest.Mock<AnyPromiseFn>;
@@ -116,6 +117,7 @@ describe('SettingsDomainOrganisationService', () => {
       listEmployees: jest.fn(),
       getOrganisationHierarchy: jest.fn(),
       updateLineManager: jest.fn(),
+      updateSupervisor: jest.fn(),
     };
 
     jobTitleRepository = {
@@ -485,6 +487,7 @@ describe('SettingsDomainOrganisationService', () => {
           jobTitle: null,
           department: null,
           supervisorId: null,
+          supervisorName: null,
         },
       ];
       employeeService.getOrganisationHierarchy.mockResolvedValue(hierarchy);
@@ -538,7 +541,7 @@ describe('SettingsDomainOrganisationService', () => {
         { _id: 'emp1', firstName: 'Priscilla', supervisor: 'emp2' },
         { _id: 'emp3', firstName: 'Eve', supervisor: null },
       ];
-      employeeService.updateLineManager
+      employeeService.updateSupervisor
         .mockResolvedValueOnce(updated[0])
         .mockResolvedValueOnce(updated[1]);
 
@@ -547,13 +550,13 @@ describe('SettingsDomainOrganisationService', () => {
         { employeeId: 'emp3', supervisorId: null },
       ]);
 
-      expect(employeeService.updateLineManager).toHaveBeenCalledTimes(2);
-      expect(employeeService.updateLineManager).toHaveBeenCalledWith(
+      expect(employeeService.updateSupervisor).toHaveBeenCalledTimes(2);
+      expect(employeeService.updateSupervisor).toHaveBeenCalledWith(
         'emp1',
         'emp2',
         ORG_ID,
       );
-      expect(employeeService.updateLineManager).toHaveBeenCalledWith(
+      expect(employeeService.updateSupervisor).toHaveBeenCalledWith(
         'emp3',
         null,
         ORG_ID,
@@ -563,21 +566,34 @@ describe('SettingsDomainOrganisationService', () => {
 
     it('unassigns supervisor when no supervisorId is provided', async () => {
       const updated = { _id: 'emp1', supervisor: null };
-      employeeService.updateLineManager.mockResolvedValue(updated);
+      employeeService.updateSupervisor.mockResolvedValue(updated);
 
       await service.updateOrganisationHierarchy(ORG_ID, [
         { employeeId: 'emp1' },
       ]);
 
-      expect(employeeService.updateLineManager).toHaveBeenCalledWith(
+      expect(employeeService.updateSupervisor).toHaveBeenCalledWith(
         'emp1',
         null,
         ORG_ID,
       );
     });
 
+    it('updates the line manager without touching the supervisor', async () => {
+      await service.updateOrganisationHierarchy(ORG_ID, [
+        { employeeId: 'emp1', lineManagerId: 'emp2' },
+      ]);
+
+      expect(employeeService.updateLineManager).toHaveBeenCalledWith(
+        'emp1',
+        'emp2',
+        ORG_ID,
+      );
+      expect(employeeService.updateSupervisor).not.toHaveBeenCalled();
+    });
+
     it('propagates employee service errors', async () => {
-      employeeService.updateLineManager.mockRejectedValue(
+      employeeService.updateSupervisor.mockRejectedValue(
         new AppException({
           message: 'Supervisor not found',
           status: 404,

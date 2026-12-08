@@ -610,8 +610,25 @@ export class SettingsDomainOrganisationService {
         jobTitles.map((jobTitle) => [jobTitle.code, jobTitle.name]),
       );
 
+      const supervisorIds = [
+        ...new Set(
+          employees
+            .map((employee) => employee.supervisorId)
+            .filter((id) => id && Types.ObjectId.isValid(id)),
+        ),
+      ] as string[];
+      const supervisors =
+        await this.inviteeUserRepository.findByIds(supervisorIds);
+      const supervisorNames = new Map(
+        supervisors.map((user) => [
+          String(user._id),
+          [user.firstName, user.lastName].filter(Boolean).join(' '),
+        ]),
+      );
+
       return employees.map((employee) => ({
         ...employee,
+        supervisorName: supervisorNames.get(employee.supervisorId) ?? null,
         department: departmentNames.get(employee.departmentCode) ?? null,
         jobTitle: jobTitleNames.get(employee.jobTitleCode) ?? null,
       }));
@@ -642,11 +659,25 @@ export class SettingsDomainOrganisationService {
       const updated: any[] = [];
 
       for (const dto of dtos) {
-        const result = await this.employeeService.updateLineManager(
-          dto.employeeId,
-          dto.supervisorId ?? null,
-          organizationId,
-        );
+        let result: unknown;
+        if (dto.lineManagerId !== undefined) {
+          result = await this.employeeService.updateLineManager(
+            dto.employeeId,
+            dto.lineManagerId,
+            organizationId,
+          );
+        }
+        // An entry naming neither field unassigns the supervisor.
+        if (
+          dto.supervisorId !== undefined ||
+          dto.lineManagerId === undefined
+        ) {
+          result = await this.employeeService.updateSupervisor(
+            dto.employeeId,
+            dto.supervisorId ?? null,
+            organizationId,
+          );
+        }
         updated.push(result);
       }
 

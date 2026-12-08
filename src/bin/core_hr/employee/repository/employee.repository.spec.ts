@@ -91,7 +91,9 @@ describe('EmployeeRepository.paginatedQuery', () => {
         { supervisorId: 'sup1' },
       ]),
     );
-    const location = conditions.find((c: any) => c.location).location;
+    const location = conditions.find((c: any) => c['homeAddress.state'])[
+      'homeAddress.state'
+    ];
     expect(location.test('lagos')).toBe(true);
     expect(location.test('Lagos Island')).toBe(false);
   });

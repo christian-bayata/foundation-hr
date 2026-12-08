@@ -93,6 +93,7 @@ describe('SettingsDomainAccessControlService company admin', () => {
       findByOrganizationAndParentSystemRoles: jest.fn(),
     };
     userRoleRepository = {
+      updateUserRole: jest.fn(),
       remove: jest.fn(),
       findByUser: jest.fn(),
       findByUserAndOrganization: jest.fn(),
@@ -121,6 +122,7 @@ describe('SettingsDomainAccessControlService company admin', () => {
       findByOrganization: jest.fn(),
     };
     employeeRepository = {
+      clearSupervisor: jest.fn(),
       findByOrganization: jest.fn(),
       findEmailsByOrganizationJobTitleCodes: jest.fn(),
       findByOrganizationEmails: jest.fn(),
@@ -1394,6 +1396,10 @@ describe('SettingsDomainAccessControlService company admin', () => {
 
       await service.moveAdminsToRole(ORG_ID, ACTOR, HR_ROLE_ID, [ADMIN]);
 
+      expect(employeeRepository.clearSupervisor).toHaveBeenCalledWith(
+        ADMIN,
+        ORG_ID,
+      );
       expect(userRoleRepository.remove).toHaveBeenCalledTimes(1);
       expect(userRoleRepository.updateById).toHaveBeenCalledWith(
         '64f1b2c3d4e5f6789010a0b1',
@@ -1414,6 +1420,48 @@ describe('SettingsDomainAccessControlService company admin', () => {
         service.moveAdminsToRole(ORG_ID, ACTOR, HR_ROLE_ID, [userId]),
       ).rejects.toMatchObject({ status });
       expect(userRoleRepository.updateById).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('de_activate', () => {
+    const ID = '64f1b2c3d4e5f6789010a0c1';
+    const held = (parentSystemRole: SystemRole) => ({
+      _id: oid(ID),
+      userId: 'target',
+      roleId: { parentSystemRole },
+    });
+
+    it('suspends the admin', async () => {
+      userRoleRepository.findByIdAndOrganization.mockResolvedValue(
+        held(SystemRole.HR_ADMIN),
+      );
+
+      await service.activateUserRole(ORG_ID, 'actor', ID, 'de_activate' as any);
+
+      expect(userRoleRepository.updateUserRole).toHaveBeenCalledWith(
+        { _id: ID },
+        { status: 'suspended' },
+      );
+    });
+
+    it('refuses to suspend the owner', async () => {
+      userRoleRepository.findByIdAndOrganization.mockResolvedValue(
+        held(SystemRole.COMPANY_OWNER),
+      );
+
+      await expect(
+        service.activateUserRole(ORG_ID, 'actor', ID, 'de_activate' as any),
+      ).rejects.toMatchObject({ status: 403 });
+    });
+
+    it('gives a suspended admin no system roles', async () => {
+      userRoleRepository.findByUserAndOrganization.mockResolvedValue([
+        { ...held(SystemRole.HR_ADMIN), status: 'suspended' },
+      ]);
+
+      await expect(
+        service.getUserSystemRoles('target', ORG_ID),
+      ).resolves.toEqual([]);
     });
   });
 });

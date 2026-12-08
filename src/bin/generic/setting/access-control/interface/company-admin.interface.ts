@@ -17,6 +17,8 @@ export interface ListCompanyAdminQuery {
   role?: string;
   job_title?: string;
   added_by?: string;
+  /** The id of the user who added the admin. */
+  addedBy?: string;
   date_created?: string;
   sort_by?: 'date_created' | 'name' | 'status';
   sort_dir?: 'asc' | 'desc';
@@ -43,7 +45,7 @@ export interface CompanyAdminRoleView {
 }
 
 export interface CompanyAdminActorView {
-  userId: string;
+  id: string;
   name: string;
 }
 
@@ -63,6 +65,8 @@ export interface CompanyAdminRow {
   isAuthorizedRepresentative: boolean;
   systemSettings: boolean;
   assignments: string[];
+  /** Null for the owner. */
+  addedBy: CompanyAdminActorView | null;
   dateCreated: Date | null;
 }
 

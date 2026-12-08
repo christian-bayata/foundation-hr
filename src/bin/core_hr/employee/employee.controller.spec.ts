@@ -1,3 +1,5 @@
+import { JobTitleRepository } from '../organization/repository/job-title.repository';
+import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
 import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
 import { describe, it, expect, beforeEach, jest } from '@jest/globals';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
@@ -94,6 +96,14 @@ describe('EmployeeController (integration)', () => {
           useValue: { get: () => 'http://localhost:3000' },
         },
         { provide: UserRepository, useValue: userRepository },
+        {
+          provide: JobTitleRepository,
+          useValue: { findByOrganization: async () => [] },
+        },
+        {
+          provide: OrganizationDepartmentRepository,
+          useValue: { findByOrganization: async () => [] },
+        },
         {
           provide: UserRoleRepository,
           useValue: { findByUserAndOrganization: async () => [] },

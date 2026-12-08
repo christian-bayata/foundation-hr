@@ -321,8 +321,18 @@ export class SettingService {
    * @param roleId - The user role assignment id
    * @returns {Promise<void>}
    */
-  activateUserRole(roleId: string, flag: UserRoleFlag): Promise<any> {
-    return this.accessControlDomainService.activateUserRole(roleId, flag);
+  activateUserRole(
+    organizationId: string,
+    actorId: string,
+    roleId: string,
+    flag: UserRoleFlag,
+  ): Promise<any> {
+    return this.accessControlDomainService.activateUserRole(
+      organizationId,
+      actorId,
+      roleId,
+      flag,
+    );
   }
 
   /**

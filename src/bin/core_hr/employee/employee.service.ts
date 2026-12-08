@@ -53,12 +53,29 @@ import {
 } from '../../generic/notification/enum/notification.enum';
 import { DEFAULT_ONBOARDING_SETTINGS } from '../../generic/setting/domain/settings.domain.organisation.service';
 import { OnboardingDocument } from '../organization/entity/organization.schema';
+import { grantsAccess } from '../../generic/setting/access-control/enum/admin-status.enum';
+import { JobTitleRepository } from '../organization/repository/job-title.repository';
+import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
 
 interface MongooseDuplicateError {
   code?: number;
 }
 
 const INVITE_LINK_TTL_MS = 60 * 60 * 1000;
+
+/** Left out of the employee list: private, or not shown there. */
+const LIST_HIDDEN_FIELDS = [
+  'financeInformation',
+  'onboarding',
+  'contacts',
+  'documents',
+  'employeeOnboardingSteps',
+  'resetToken',
+  'refreshTokens',
+  'academicInfo',
+  'salary',
+  'salaryCurrency',
+];
 
 /** The fields the employee directory can be sorted on. */
 const DIRECTORY_SORT_FIELDS = [
@@ -93,6 +110,10 @@ export class EmployeeService {
     private readonly userRepository: UserRepository,
     @Inject(UserRoleRepository)
     private readonly userRoleRepository: UserRoleRepository,
+    @Inject(JobTitleRepository)
+    private readonly jobTitleRepository: JobTitleRepository,
+    @Inject(OrganizationDepartmentRepository)
+    private readonly organizationDepartmentRepository: OrganizationDepartmentRepository,
     @Inject(NotificationService)
     private readonly notificationService: NotificationService,
   ) {}
@@ -271,7 +292,7 @@ export class EmployeeService {
           organizationId,
         )
       : [];
-    const isAdmin = assignments.some((assignment) => {
+    const isAdmin = assignments.filter(grantsAccess).some((assignment) => {
       const role = assignment.roleId as unknown as RoleDocument;
       return (
         assignment.isCompanyAdmin ||
@@ -1700,8 +1721,42 @@ export class EmployeeService {
         limit,
       );
 
+      const [departments, jobTitles] = query.organizationId
+        ? await Promise.all([
+            this.organizationDepartmentRepository.findByOrganization(
+              query.organizationId,
+            ),
+            this.jobTitleRepository.findByOrganization(
+              query.organizationId,
+              'code name',
+            ),
+          ])
+        : [[], []];
+      const departmentNames = new Map(
+        departments.map((department) => [department.code, department.name]),
+      );
+      const jobTitleNames = new Map(
+        jobTitles.map((jobTitle) => [jobTitle.code, jobTitle.name]),
+      );
+
       const updatedItems = await Promise.all(
-        items.map((employee) => this.enrichEmployee(employee)),
+        items.map(async (employee) => {
+          const item = await this.enrichEmployee(employee);
+          for (const field of LIST_HIDDEN_FIELDS) delete item[field];
+
+          return {
+            ...item,
+            department: departmentNames.get(item.departmentCode) ?? null,
+            jobTitle: jobTitleNames.get(item.jobTitleCode) ?? null,
+            // State and country are stored on the home address.
+            personalDetails: {
+              state: item.homeAddress?.state ?? null,
+              country: item.homeAddress?.country ?? null,
+              stateOfOrigin: item.personalDetails?.stateOfOrigin ?? null,
+              nationality: item.personalDetails?.nationality ?? null,
+            },
+          };
+        }),
       );
 
       return { data: updatedItems, count: total };
@@ -1773,7 +1828,7 @@ export class EmployeeService {
     try {
       const employees = await this.employeeRepository.findByOrganization(
         organizationId,
-        '_id firstName lastName employeeUniqueId departmentCode jobTitleCode lineManagerId',
+        '_id firstName lastName employeeUniqueId departmentCode jobTitleCode supervisorId lineManagerId',
       );
 
       return employees.map((employee) => {
@@ -1785,11 +1840,52 @@ export class EmployeeService {
           employeeUniqueId: obj.employeeUniqueId,
           departmentCode: obj.departmentCode ?? null,
           jobTitleCode: obj.jobTitleCode ?? null,
-          supervisorId: obj.lineManagerId ?? null,
+          supervisorId: obj.supervisorId ?? null,
+          lineManagerId: obj.lineManagerId ?? null,
         };
       });
     } catch (error: any) {
       error.location = `EmployeeServices.${this.getOrganisationHierarchy.name} method`;
+      AppResponse.error(error);
+      throw error;
+    }
+  }
+
+  /**
+   * @Responsibility: Set or clear an employee's supervisor, a company admin
+   *
+   * @param employeeId - Mongo id of the employee
+   * @param supervisorId - The admin's user id, or null to unassign
+   * @param organizationId - Organization scope for the assignment
+   * @returns The updated employee
+   *
+   * @throws {404} Employee or supervisor not found
+   */
+  async updateSupervisor(
+    employeeId: string,
+    supervisorId: string | null,
+    organizationId: string,
+  ): Promise<EmployeeDocument> {
+    try {
+      const employee = await this.employeeRepository.findOne({
+        _id: employeeId,
+        organizationId,
+      });
+      if (!employee) {
+        AppResponse.error({
+          message: `Employee not found`,
+          status: HttpStatus.NOT_FOUND,
+        });
+      }
+
+      await this.assertSupervisor(supervisorId, organizationId);
+
+      const updated = await this.employeeRepository.updateById(employeeId, {
+        supervisorId: supervisorId || null,
+      });
+      return updated!;
+    } catch (error: any) {
+      error.location = `EmployeeServices.${this.updateSupervisor.name} method`;
       AppResponse.error(error);
       throw error;
     }
