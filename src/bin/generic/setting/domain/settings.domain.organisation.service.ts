@@ -596,9 +596,25 @@ export class SettingsDomainOrganisationService {
     organizationId: string,
   ): Promise<any[]> {
     try {
-      return await this.employeeService.getOrganisationHierarchy(
-        organizationId,
+      const [employees, departments, jobTitles] = await Promise.all([
+        this.employeeService.getOrganisationHierarchy(organizationId),
+        this.organizationDepartmentRepository.findByOrganization(
+          organizationId,
+        ),
+        this.jobTitleRepository.findByOrganization(organizationId, 'code name'),
+      ]);
+      const departmentNames = new Map(
+        departments.map((department) => [department.code, department.name]),
       );
+      const jobTitleNames = new Map(
+        jobTitles.map((jobTitle) => [jobTitle.code, jobTitle.name]),
+      );
+
+      return employees.map((employee) => ({
+        ...employee,
+        department: departmentNames.get(employee.departmentCode) ?? null,
+        jobTitle: jobTitleNames.get(employee.jobTitleCode) ?? null,
+      }));
     } catch (error: any) {
       error.location = `SettingsDomainOrganisationService.${this.getOrganisationHierarchy.name}`;
       AppResponse.error(error);

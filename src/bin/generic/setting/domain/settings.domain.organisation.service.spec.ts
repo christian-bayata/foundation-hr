@@ -471,14 +471,19 @@ describe('SettingsDomainOrganisationService', () => {
   });
 
   describe('getOrganisationHierarchy', () => {
+    beforeEach(() => {
+      organizationDepartmentRepository.findByOrganization.mockResolvedValue([]);
+      jobTitleRepository.findByOrganization.mockResolvedValue([]);
+    });
+
     it('delegates to the employee service scoped to the organization', async () => {
       const hierarchy = [
         {
           _id: 'emp1',
           firstName: 'Priscilla',
           lastName: 'Jobi',
-          jobTitle: 'Art director',
-          department: 'Engineering',
+          jobTitle: null,
+          department: null,
           supervisorId: null,
         },
       ];
@@ -501,6 +506,29 @@ describe('SettingsDomainOrganisationService', () => {
         ORG_ID,
       );
       expect(result).toEqual([]);
+    });
+
+    it('fills in the department and job title names', async () => {
+      employeeService.getOrganisationHierarchy.mockResolvedValue([
+        { _id: 'emp1', departmentCode: 'eng', jobTitleCode: 'dev' },
+        { _id: 'emp2', departmentCode: null, jobTitleCode: 'gone' },
+      ]);
+      organizationDepartmentRepository.findByOrganization.mockResolvedValue([
+        { code: 'eng', name: 'Engineering' },
+      ]);
+      jobTitleRepository.findByOrganization.mockResolvedValue([
+        { code: 'dev', name: 'Developer' },
+      ]);
+
+      const result = await service.getOrganisationHierarchy(ORG_ID);
+
+      expect(result).toEqual([
+        expect.objectContaining({
+          department: 'Engineering',
+          jobTitle: 'Developer',
+        }),
+        expect.objectContaining({ department: null, jobTitle: null }),
+      ]);
     });
   });
 

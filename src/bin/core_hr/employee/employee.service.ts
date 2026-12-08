@@ -1773,7 +1773,7 @@ export class EmployeeService {
     try {
       const employees = await this.employeeRepository.findByOrganization(
         organizationId,
-        '_id firstName lastName employeeUniqueId department jobTitle lineManagerId',
+        '_id firstName lastName employeeUniqueId departmentCode jobTitleCode lineManagerId',
       );
 
       return employees.map((employee) => {
@@ -1783,8 +1783,8 @@ export class EmployeeService {
           firstName: obj.firstName,
           lastName: obj.lastName,
           employeeUniqueId: obj.employeeUniqueId,
-          department: obj.department ?? null,
-          jobTitle: obj.jobTitle ?? null,
+          departmentCode: obj.departmentCode ?? null,
+          jobTitleCode: obj.jobTitleCode ?? null,
           supervisorId: obj.lineManagerId ?? null,
         };
       });
