@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, QueryFilter } from 'mongoose';
 import { Employee, EmployeeDocument } from '../entity/employee.schema';
+import { EmployeeStatus } from '../enum/employee.enum';
 import { ListEmployeeFilters } from '../interface/employee.interface';
 import { PropDataInput } from '../../../../common/util/util.interface';
 
@@ -358,7 +359,23 @@ export class EmployeeRepository {
       conditions.push({ jobTitleCode: filters.jobTitleCode });
     }
     if (filters.jobType) conditions.push({ jobType: filters.jobType });
-    if (filters.status) conditions.push({ status: filters.status });
+    if (filters.status) {
+      const onLeave = filters.onLeaveIds ?? [];
+      if (filters.status === EmployeeStatus.ON_LEAVE) {
+        // Only active people can be on leave; suspended etc. stay as they are.
+        conditions.push({
+          status: { $in: [EmployeeStatus.ACTIVE, EmployeeStatus.ON_LEAVE] },
+          _id: { $in: onLeave },
+        });
+      } else if (filters.status === EmployeeStatus.ACTIVE) {
+        conditions.push({
+          status: { $in: [EmployeeStatus.ACTIVE, EmployeeStatus.ON_LEAVE] },
+          _id: { $nin: onLeave },
+        });
+      } else {
+        conditions.push({ status: filters.status });
+      }
+    }
     if (filters.location) {
       conditions.push({
         'homeAddress.state': new RegExp(`^${escape(filters.location)}$`, 'i'),

@@ -1,4 +1,5 @@
 import { JobTitleRepository } from '../organization/repository/job-title.repository';
+import { LeaveRequestRepository } from '../leave/repository/leave-request.repository';
 import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
 import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
 import { describe, it, expect, beforeEach, jest } from '@jest/globals';
@@ -48,6 +49,9 @@ describe('EmployeeController (integration)', () => {
     updateUser: jest.Mock<AnyPromiseFn>;
   };
   let notificationService: { dispatch: jest.Mock<AnyPromiseFn> };
+  const leaveRequestRepository = {
+    findOnLeaveEmployeeIds: jest.fn<AnyPromiseFn>(async () => []),
+  };
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -110,6 +114,10 @@ describe('EmployeeController (integration)', () => {
           useValue: { findByUserAndOrganization: async () => [] },
         },
         { provide: NotificationService, useValue: notificationService },
+        {
+          provide: LeaveRequestRepository,
+          useValue: leaveRequestRepository,
+        },
       ],
     })
       .overrideGuard(JwtAuthGuard)
@@ -363,7 +371,8 @@ describe('EmployeeController (integration)', () => {
         .send(payload);
 
       expect(res.status).toBe(201);
-      const created = (employeeRepository.create as jest.Mock).mock.calls[0][0] as Record<string, any>;
+      const created = (employeeRepository.create as jest.Mock).mock
+        .calls[0][0] as Record<string, any>;
       expect(created.supervisor).toBeUndefined();
     });
 
@@ -522,7 +531,10 @@ describe('EmployeeController (integration)', () => {
     });
 
     it('passes every filter to the repository', async () => {
-      employeeRepository.paginatedQuery.mockResolvedValue({ items: [], total: 0 });
+      employeeRepository.paginatedQuery.mockResolvedValue({
+        items: [],
+        total: 0,
+      });
 
       const res = await request(app.getHttpServer()).get(
         '/employees/retrieve/all?batch=2&limit=5&search=jane&departmentCode=eng&jobTitleCode=swe' +
@@ -539,7 +551,9 @@ describe('EmployeeController (integration)', () => {
           status: 'on_leave',
           location: 'Lagos',
           supervisorId: '64f1b2c3d4e5f678901234ac',
+          lineManagerId: undefined,
           organizationId: 'org123',
+          onLeaveIds: [],
         },
         { createdAt: -1 },
         2,
@@ -952,7 +966,12 @@ describe('EmployeeController (integration)', () => {
       organizationRepository.findOrg.mockResolvedValue({
         onboarding: {
           personalIdentificationDocuments: [
-            { id: 'nin', label: 'National ID', selected: true, optional: false },
+            {
+              id: 'nin',
+              label: 'National ID',
+              selected: true,
+              optional: false,
+            },
           ],
         },
       });
@@ -976,20 +995,17 @@ describe('EmployeeController (integration)', () => {
         });
 
       expect(res.status).toBe(200);
-      expect(employeeRepository.updateById).toHaveBeenCalledWith(
-        INVITE_ID,
-        {
-          documents: [
-            {
-              name: 'National ID',
-              uploadedBy: 'admin@example.com',
-              type: 'nin',
-              uploadDate: new Date('2026-11-06T00:00:00.000Z'),
-              url: 'https://files.example.com/nin.pdf',
-            },
-          ],
-        },
-      );
+      expect(employeeRepository.updateById).toHaveBeenCalledWith(INVITE_ID, {
+        documents: [
+          {
+            name: 'National ID',
+            uploadedBy: 'admin@example.com',
+            type: 'nin',
+            uploadDate: new Date('2026-11-06T00:00:00.000Z'),
+            url: 'https://files.example.com/nin.pdf',
+          },
+        ],
+      });
     });
 
     it('POST /employees/onboarding/documents rejects an unconfigured document type', async () => {
@@ -1002,7 +1018,12 @@ describe('EmployeeController (integration)', () => {
       organizationRepository.findOrg.mockResolvedValue({
         onboarding: {
           personalIdentificationDocuments: [
-            { id: 'nin', label: 'National ID', selected: true, optional: false },
+            {
+              id: 'nin',
+              label: 'National ID',
+              selected: true,
+              optional: false,
+            },
           ],
         },
       });

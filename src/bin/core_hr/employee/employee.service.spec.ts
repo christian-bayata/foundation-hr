@@ -1,4 +1,5 @@
 import { JobTitleRepository } from '../organization/repository/job-title.repository';
+import { LeaveRequestRepository } from '../leave/repository/leave-request.repository';
 import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
 import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
 import { describe, it, expect, beforeEach, jest } from '@jest/globals';
@@ -46,6 +47,9 @@ describe('EmployeeService', () => {
     updateUser: jest.Mock<AnyPromiseFn>;
   };
   let notificationService: { dispatch: jest.Mock<AnyPromiseFn> };
+  const leaveRequestRepository = {
+    findOnLeaveEmployeeIds: jest.fn<AnyPromiseFn>(async () => []),
+  };
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -115,6 +119,10 @@ describe('EmployeeService', () => {
           useValue: { findByUserAndOrganization: async () => [] },
         },
         { provide: NotificationService, useValue: notificationService },
+        {
+          provide: LeaveRequestRepository,
+          useValue: leaveRequestRepository,
+        },
       ],
     }).compile();
 
@@ -1528,6 +1536,60 @@ describe('EmployeeService', () => {
       const result: any = await service.getOrganisationHierarchy(ORG_ID);
 
       expect(result).toEqual([]);
+    });
+  });
+
+  describe('on leave status', () => {
+    const doc = (id: string, status: EmployeeStatus) => ({
+      _id: id,
+      status,
+      toObject: () => ({ _id: id, status }),
+    });
+
+    it('shows active people with approved leave today as on_leave', async () => {
+      leaveRequestRepository.findOnLeaveEmployeeIds.mockResolvedValue([
+        'a',
+        'b',
+      ]);
+      employeeRepository.paginatedQuery.mockResolvedValue({
+        items: [
+          doc('a', EmployeeStatus.ACTIVE),
+          doc('b', EmployeeStatus.SUSPENDED),
+          doc('c', EmployeeStatus.ACTIVE),
+        ],
+        total: 3,
+      });
+
+      const { data }: any = await service.listEmployees({
+        organizationId: 'org',
+      });
+
+      expect(data.map((e: any) => e.status)).toEqual([
+        'on_leave',
+        'suspended',
+        'active',
+      ]);
+      expect(employeeRepository.paginatedQuery.mock.calls[0][0]).toMatchObject({
+        onLeaveIds: ['a', 'b'],
+      });
+    });
+
+    it('counts every status, with zeros, and ignores drafts', async () => {
+      leaveRequestRepository.findOnLeaveEmployeeIds.mockResolvedValue(['a']);
+      employeeRepository.findByOrganization.mockResolvedValue([
+        doc('a', EmployeeStatus.ACTIVE),
+        doc('b', EmployeeStatus.ACTIVE),
+        doc('c', EmployeeStatus.TERMINATED),
+        doc('d', EmployeeStatus.DRAFT),
+      ]);
+
+      await expect(service.getStatusSummary('org')).resolves.toEqual({
+        total: 3,
+        active: 1,
+        on_leave: 1,
+        suspended: 0,
+        terminated: 1,
+      });
     });
   });
 });

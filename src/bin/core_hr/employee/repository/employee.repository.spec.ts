@@ -87,7 +87,7 @@ describe('EmployeeRepository.paginatedQuery', () => {
         { departmentCode: 'eng' },
         { jobTitleCode: 'swe' },
         { jobType: 'full_time' },
-        { status: 'active' },
+        { status: { $in: ['active', 'on_leave'] }, _id: { $nin: [] } },
         { supervisorId: 'sup1' },
       ]),
     );

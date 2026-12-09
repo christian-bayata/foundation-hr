@@ -14,9 +14,7 @@ export class LeaveRequestRepository {
     private readonly leaveRequestModel: Model<LeaveRequestDocument>,
   ) {}
 
-  async create(
-    data: Partial<LeaveRequest>,
-  ): Promise<LeaveRequestDocument> {
+  async create(data: Partial<LeaveRequest>): Promise<LeaveRequestDocument> {
     return this.leaveRequestModel.create(data);
   }
 
@@ -118,5 +116,25 @@ export class LeaveRequestRepository {
         endDate: { $gte: yearStart },
       })
       .exec();
+  }
+
+  /** Ids of employees whose approved leave covers the given moment's day. */
+  async findOnLeaveEmployeeIds(
+    organizationId: string,
+    now: Date = new Date(),
+  ): Promise<string[]> {
+    const dayStart = new Date(now);
+    dayStart.setHours(0, 0, 0, 0);
+    const dayEnd = new Date(now);
+    dayEnd.setHours(23, 59, 59, 999);
+
+    const ids = await this.leaveRequestModel.distinct('employeeId', {
+      organizationId,
+      status: LeaveRequestStatus.APPROVED,
+      startDate: { $lte: dayEnd },
+      endDate: { $gte: dayStart },
+    });
+
+    return ids.map(String);
   }
 }

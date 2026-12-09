@@ -30,6 +30,8 @@ export interface ListEmployeeFilters {
   supervisorId?: string;
   lineManagerId?: string;
   organizationId?: string;
+  /** Ids of employees with approved leave covering today. */
+  onLeaveIds?: string[];
 }
 
 export interface LineManagerSummary {

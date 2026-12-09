@@ -34,6 +34,12 @@ import {
 import { JobTitleRepository } from '../organization/repository/job-title.repository';
 import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
 
+import {
+  LeaveRequest,
+  LeaveRequestSchema,
+} from '../leave/entity/leave-request.schema';
+import { LeaveRequestRepository } from '../leave/repository/leave-request.repository';
+
 @Module({
   imports: [
     MongooseModule.forFeature([
@@ -47,6 +53,7 @@ import { OrganizationDepartmentRepository } from '../organization/repository/org
       },
       { name: Role.name, schema: RoleSchema },
       { name: UserRole.name, schema: UserRoleSchema },
+      { name: LeaveRequest.name, schema: LeaveRequestSchema },
     ]),
     EmailModule,
     NotificationModule,
@@ -61,6 +68,7 @@ import { OrganizationDepartmentRepository } from '../organization/repository/org
     UserRoleRepository,
     JobTitleRepository,
     OrganizationDepartmentRepository,
+    LeaveRequestRepository,
   ],
   exports: [EmployeeService, EmployeeRepository],
 })

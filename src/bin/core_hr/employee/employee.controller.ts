@@ -98,6 +98,22 @@ export class EmployeeController {
     return AppResponse.success('Employees retrieved successfully', 200, data);
   }
 
+  // Head count by status (same access as the list): a single call for the
+  // dashboard's status chart.
+  @Get('/status-summary')
+  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
+  async getStatusSummary(@CurrentUser() user: ICurrentUser) {
+    const data = await this.employeeService.getStatusSummary(
+      user.organizationId!,
+    );
+
+    return AppResponse.success(
+      'Status summary retrieved successfully',
+      200,
+      data,
+    );
+  }
+
   // For any signed-in member of the organization: only work contact details.
   @Get('/directory/retrieve/all')
   async listEmployeeDirectory(

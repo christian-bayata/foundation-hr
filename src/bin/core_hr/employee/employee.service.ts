@@ -38,6 +38,7 @@ import {
 } from './interface/employee.interface';
 import { EmployeeUtility } from './repository/employee.utility';
 import { OrganizationRepository } from '../organization/repository/organization.repository';
+import { LeaveRequestRepository } from '../leave/repository/leave-request.repository';
 import { MssContext } from '../../../common/mss/mss-context';
 import { SystemRole } from '../../generic/auth/enum/role.enum';
 import { EmployeeAcceptInviteDto } from './dto/invite-employees.dto';
@@ -141,7 +142,73 @@ export class EmployeeService {
     private readonly organizationDepartmentRepository: OrganizationDepartmentRepository,
     @Inject(NotificationService)
     private readonly notificationService: NotificationService,
+    @Inject(LeaveRequestRepository)
+    private readonly leaveRequestRepository: LeaveRequestRepository,
   ) {}
+
+  /**
+   * An active employee with approved leave covering today is "on_leave". It is
+   * worked out from the leave requests rather than stored, so it flips back by
+   * itself when the leave ends or is cancelled, and never touches suspended,
+   * terminated or draft records.
+   */
+  private async onLeaveIdsFor(organizationId?: string): Promise<string[]> {
+    return organizationId
+      ? this.leaveRequestRepository.findOnLeaveEmployeeIds(organizationId)
+      : [];
+  }
+
+  private effectiveStatus(
+    status: EmployeeStatus,
+    employeeId: string,
+    onLeaveIds: Set<string>,
+  ): EmployeeStatus {
+    if (
+      status !== EmployeeStatus.ACTIVE &&
+      status !== EmployeeStatus.ON_LEAVE
+    ) {
+      return status;
+    }
+
+    return onLeaveIds.has(employeeId)
+      ? EmployeeStatus.ON_LEAVE
+      : EmployeeStatus.ACTIVE;
+  }
+
+  /**
+   * @Responsibility: Count employees by status for the status card. MSS admins
+   * only count their direct reports. Draft invites are not employees yet.
+   */
+  async getStatusSummary(organizationId: string) {
+    const [employees, onLeaveIds] = await Promise.all([
+      this.employeeRepository
+        .findByOrganization(organizationId, 'status')
+        .then((list) => MssContext.filterEmployees(list)),
+      this.onLeaveIdsFor(organizationId),
+    ]);
+    const onLeave = new Set(onLeaveIds);
+    const counts = {
+      [EmployeeStatus.ACTIVE]: 0,
+      [EmployeeStatus.ON_LEAVE]: 0,
+      [EmployeeStatus.SUSPENDED]: 0,
+      [EmployeeStatus.TERMINATED]: 0,
+    };
+
+    for (const employee of employees) {
+      if (employee.status === EmployeeStatus.DRAFT) continue;
+      const status = this.effectiveStatus(
+        employee.status,
+        String(employee._id),
+        onLeave,
+      );
+      counts[status as keyof typeof counts] += 1;
+    }
+
+    return {
+      total: Object.values(counts).reduce((sum, count) => sum + count, 0),
+      ...counts,
+    };
+  }
 
   /**
    * @Responsibility: Create a new employee draft with any combination of basic
@@ -254,8 +321,17 @@ export class EmployeeService {
           status: HttpStatus.NOT_FOUND,
         });
 
+      const onLeave = new Set(
+        await this.onLeaveIdsFor(employee.organizationId ?? undefined),
+      );
+
       return {
         ...(employee.toObject ? employee.toObject() : { ...employee }),
+        status: this.effectiveStatus(
+          employee.status,
+          String(employee._id),
+          onLeave,
+        ),
         supervisor: await this.resolveSupervisor(employee),
         lineManager: await this.resolveLineManager(employee),
       };
@@ -1785,7 +1861,9 @@ export class EmployeeService {
         supervisorId: query.supervisorId?.trim() || undefined,
         lineManagerId: query.lineManagerId?.trim() || undefined,
         organizationId: query.organizationId,
+        onLeaveIds: await this.onLeaveIdsFor(query.organizationId),
       };
+      const onLeaveSet = new Set(filters.onLeaveIds);
 
       const sort = this.buildSort(
         query.sortBy ?? 'createdAt',
@@ -1824,6 +1902,11 @@ export class EmployeeService {
 
           return {
             ...item,
+            status: this.effectiveStatus(
+              item.status,
+              String(item._id),
+              onLeaveSet,
+            ),
             department: departmentNames.get(item.departmentCode) ?? null,
             jobTitle: jobTitleNames.get(item.jobTitleCode) ?? null,
             // The state they live in, not the stored `location` field.
