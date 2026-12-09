@@ -431,7 +431,7 @@ describe('CalendarService', () => {
 
     expect(calendarEventRepository.setRsvp).toHaveBeenCalledWith(
       EVENT_ID,
-      [GUEST_ID, GUEST_ID],
+      [GUEST_ID],
       'yes',
     );
     expect(calendarEventRepository.updateById).not.toHaveBeenCalled();
@@ -469,8 +469,8 @@ describe('CalendarService', () => {
         $and: expect.arrayContaining([
           {
             $or: [
-              { createdByUserId: { $in: [GUEST_ID, GUEST_ID] } },
-              { 'invitees.inviteeId': { $in: [GUEST_ID, GUEST_ID] } },
+              { createdByUserId: { $in: [GUEST_ID] } },
+              { 'invitees.inviteeId': { $in: [GUEST_ID] } },
             ],
           },
         ]),

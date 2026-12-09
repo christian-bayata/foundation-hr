@@ -654,11 +654,13 @@ export class CalendarService {
     }
   }
 
-  /** Ids the logged-in person may appear under on a meeting. */
+  /**
+   * The id the logged-in person appears under on a meeting. It follows the
+   * `user-type` mode: the admin id in admin mode, the employee id in employee
+   * mode, so a dual account never sees the other side's meetings.
+   */
   private identitiesOf(user: ICurrentUser): string[] {
-    return [user.userId, user.employeeId, user.adminUserId].filter(
-      (id): id is string => Boolean(id),
-    );
+    return [user.userId];
   }
 
   private isCreatorOrHost(

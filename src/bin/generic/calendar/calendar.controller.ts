@@ -15,6 +15,7 @@ import type { CurrentUser as ICurrentUser } from '../../../common';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { RoleGuard } from '../../../common/guards/role.guard';
+import { RequiresModule } from '../../../common/decorators/requires-module.decorator';
 import { SystemRole } from '../auth/enum/role.enum';
 import {
   CreateCalendarEventDto,
@@ -29,6 +30,7 @@ import { CalendarService } from './calendar.service';
 @Controller('calendar')
 @UseGuards(JwtAuthGuard, RoleGuard)
 @Roles(...Object.values(SystemRole))
+@RequiresModule('any')
 export class CalendarController {
   constructor(private readonly calendarService: CalendarService) {}
 

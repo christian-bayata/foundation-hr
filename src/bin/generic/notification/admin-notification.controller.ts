@@ -14,6 +14,7 @@ import { AppResponse } from '../../../common/response/app-response';
 import type { CurrentUser as ICurrentUser } from '../../../common/interfaces/request.interface';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { Roles } from '../../../common/decorators/roles.decorator';
+import { RequiresModule } from '../../../common/decorators/requires-module.decorator';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { RoleGuard } from '../../../common/guards/role.guard';
 import { SystemRole } from '../auth/enum/role.enum';
@@ -23,9 +24,12 @@ import {
   ListNotificationsQueryDto,
 } from './dto/notification.dto';
 
+// Admin mode: every admin (MSS included) reads and clears their own admin
+// notifications; broadcasting stays with owners and HR admins.
 @Controller('admin/notifications')
 @UseGuards(JwtAuthGuard, RoleGuard)
 @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
+@RequiresModule('any')
 export class AdminNotificationController {
   constructor(private readonly notificationService: NotificationService) {}
 

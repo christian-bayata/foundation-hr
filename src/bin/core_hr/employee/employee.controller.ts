@@ -271,8 +271,8 @@ export class EmployeeController {
     );
   }
 
+  // Employees read this on their onboarding documents page.
   @Get('onboarding/requirements/retrieve')
-  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
   async retrieveOnboardingSettings(@CurrentUser() user: ICurrentUser) {
     const data = await this.employeeService.getOnboardingRequirements(
       user.organizationId!,

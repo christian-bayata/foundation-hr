@@ -1,5 +1,6 @@
 import {
   Controller,
+  ForbiddenException,
   Get,
   Param,
   Patch,
@@ -18,11 +19,26 @@ import { ListNotificationsQueryDto } from './dto/notification.dto';
 export class NotificationController {
   constructor(private readonly notificationService: NotificationService) {}
 
+  /**
+   * Employee notifications belong to the employee side. A dual account in
+   * admin mode (`user-type: admin`) reads its admin notifications from
+   * /admin/notifications instead, so the two feeds never mix.
+   */
+  private assertEmployeeMode(user: ICurrentUser): void {
+    if (user.adminUserId && user.employeeId) {
+      throw new ForbiddenException(
+        'Admin mode reads notifications from /admin/notifications.',
+      );
+    }
+  }
+
   @Get('all')
   async getFeed(
     @CurrentUser() user: ICurrentUser,
     @Query() query: ListNotificationsQueryDto,
   ) {
+    this.assertEmployeeMode(user);
+
     const data = await this.notificationService.getFeed(
       user.userId,
       user.organizationId!,
@@ -38,6 +54,8 @@ export class NotificationController {
 
   @Get('unread-count')
   async getUnreadCount(@CurrentUser() user: ICurrentUser) {
+    this.assertEmployeeMode(user);
+
     const data = await this.notificationService.getUnreadCount(
       user.userId,
       user.organizationId!,
@@ -52,6 +70,8 @@ export class NotificationController {
 
   @Patch('read-all')
   async markAllRead(@CurrentUser() user: ICurrentUser) {
+    this.assertEmployeeMode(user);
+
     const data = await this.notificationService.markAllRead(
       user.userId,
       user.organizationId!,
@@ -65,6 +85,8 @@ export class NotificationController {
     @CurrentUser() user: ICurrentUser,
     @Query('deliveryId') deliveryId: string,
   ) {
+    this.assertEmployeeMode(user);
+
     const data = await this.notificationService.markRead(
       user.userId,
       deliveryId,
