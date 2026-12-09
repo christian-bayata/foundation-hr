@@ -161,6 +161,38 @@ export class EmployeeController {
     );
   }
 
+  @Patch('/suspend/:employeeId')
+  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
+  @HttpCode(HttpStatus.OK)
+  async suspendEmployee(
+    @CurrentUser() user: ICurrentUser,
+    @Param('employeeId') employeeId: string,
+  ) {
+    const data = await this.employeeService.suspendEmployee(
+      employeeId,
+      user.organizationId as string,
+      user,
+    );
+
+    return AppResponse.success('Employee suspended successfully', 200, data);
+  }
+
+  @Patch('/reactivate/:employeeId')
+  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
+  @HttpCode(HttpStatus.OK)
+  async reactivateEmployee(
+    @CurrentUser() user: ICurrentUser,
+    @Param('employeeId') employeeId: string,
+  ) {
+    const data = await this.employeeService.reactivateEmployee(
+      employeeId,
+      user.organizationId as string,
+      user,
+    );
+
+    return AppResponse.success('Employee reactivated successfully', 200, data);
+  }
+
   @Post('/invite')
   @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
   @HttpCode(HttpStatus.OK)

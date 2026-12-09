@@ -69,14 +69,17 @@ export class JwtAuthGuard implements CanActivate {
       organizationId: payload.organizationId,
     };
 
-    // Access tokens outlive a termination, so check the employee each time.
-    if (
-      payload.employeeId &&
-      (await this.isTerminatedEmployee(payload.employeeId))
-    ) {
+    // Access tokens outlive a termination or suspension, so check the
+    // employee each time.
+    const blockedStatus = payload.employeeId
+      ? await this.blockedEmployeeStatus(payload.employeeId)
+      : null;
+    if (blockedStatus) {
       if (!payload.adminUserId) {
         throw new UnauthorizedException(
-          'This account has been deactivated. Contact your HR administrator.',
+          blockedStatus === EmployeeStatus.SUSPENDED
+            ? 'This account has been suspended. Contact your HR administrator.'
+            : 'This account has been deactivated. Contact your HR administrator.',
         );
       }
       // Someone who also has an admin account keeps admin access only.
@@ -87,9 +90,11 @@ export class JwtAuthGuard implements CanActivate {
     return true;
   }
 
-  private async isTerminatedEmployee(employeeId: string): Promise<boolean> {
+  private async blockedEmployeeStatus(
+    employeeId: string,
+  ): Promise<EmployeeStatus | null> {
     if (!isValidObjectId(employeeId)) {
-      return false;
+      return null;
     }
 
     const employee = await this.connection
@@ -99,7 +104,10 @@ export class JwtAuthGuard implements CanActivate {
       .lean<{ status?: EmployeeStatus }>()
       .exec();
 
-    return employee?.status === EmployeeStatus.TERMINATED;
+    return employee?.status === EmployeeStatus.TERMINATED ||
+      employee?.status === EmployeeStatus.SUSPENDED
+      ? employee.status
+      : null;
   }
 
   private extractTokenFromHeader(request: {

@@ -1,6 +1,6 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Mongoose, QueryFilter } from 'mongoose';
+import { isValidObjectId, Mongoose, QueryFilter } from 'mongoose';
 import { AppResponse } from '../../../common/response/app-response';
 import { EmailService } from '../../../email/email.service';
 import { MailDispatcherDto } from '../../../email/dto/send-mail.dto';
@@ -1846,6 +1846,118 @@ export class EmployeeService {
       });
     } catch (error: any) {
       error.location = `EmployeeServices.${this.getOrganisationHierarchy.name} method`;
+      AppResponse.error(error);
+      throw error;
+    }
+  }
+
+  /**
+   * @Responsibility: Suspend an employee. A suspended employee cannot sign in
+   * or use the API; their sessions end immediately.
+   *
+   * @throws {403} Caller is not an admin, or targets themselves
+   * @throws {404} Employee not found in this organization
+   * @throws {400} Employee is not active
+   */
+  async suspendEmployee(
+    employeeId: string,
+    organizationId: string,
+    actor: ICurrentUser,
+  ): Promise<EmployeeDocument> {
+    return this.changeAccessStatus(
+      employeeId,
+      organizationId,
+      actor,
+      EmployeeStatus.SUSPENDED,
+    );
+  }
+
+  /**
+   * @Responsibility: Reactivate a suspended employee (status back to active).
+   *
+   * @throws {403} Caller is not an admin
+   * @throws {404} Employee not found in this organization
+   * @throws {400} Employee is not suspended
+   */
+  async reactivateEmployee(
+    employeeId: string,
+    organizationId: string,
+    actor: ICurrentUser,
+  ): Promise<EmployeeDocument> {
+    return this.changeAccessStatus(
+      employeeId,
+      organizationId,
+      actor,
+      EmployeeStatus.ACTIVE,
+    );
+  }
+
+  private async changeAccessStatus(
+    employeeId: string,
+    organizationId: string,
+    actor: ICurrentUser,
+    target: EmployeeStatus.SUSPENDED | EmployeeStatus.ACTIVE,
+  ): Promise<EmployeeDocument> {
+    try {
+      if (!actor?.adminUserId) {
+        AppResponse.error({
+          message: 'Only admins can suspend or reactivate employees',
+          status: HttpStatus.FORBIDDEN,
+        });
+      }
+      if (!isValidObjectId(employeeId)) {
+        AppResponse.error({
+          message: 'Employee not found',
+          status: HttpStatus.NOT_FOUND,
+        });
+      }
+
+      const employee = await this.employeeRepository.findOne({
+        _id: employeeId,
+        organizationId,
+      });
+      if (!employee) {
+        AppResponse.error({
+          message: 'Employee not found',
+          status: HttpStatus.NOT_FOUND,
+        });
+      }
+
+      const suspending = target === EmployeeStatus.SUSPENDED;
+      if (suspending && String(employee!._id) === actor.employeeId) {
+        AppResponse.error({
+          message: 'You cannot suspend yourself',
+          status: HttpStatus.FORBIDDEN,
+        });
+      }
+      if (suspending) {
+        if (
+          employee!.status !== EmployeeStatus.ACTIVE &&
+          employee!.status !== EmployeeStatus.ON_LEAVE
+        ) {
+          AppResponse.error({
+            message:
+              employee!.status === EmployeeStatus.SUSPENDED
+                ? 'Employee is already suspended'
+                : `Only active employees can be suspended (current status: ${employee!.status})`,
+            status: HttpStatus.BAD_REQUEST,
+          });
+        }
+      } else if (employee!.status !== EmployeeStatus.SUSPENDED) {
+        AppResponse.error({
+          message: 'Only suspended employees can be reactivated',
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+
+      // Clearing refresh tokens ends every session a suspended employee has.
+      const updated = await this.employeeRepository.updateById(
+        employeeId,
+        suspending ? { status: target, refreshTokens: [] } : { status: target },
+      );
+      return updated!;
+    } catch (error: any) {
+      error.location = `EmployeeServices.${this.changeAccessStatus.name} method`;
       AppResponse.error(error);
       throw error;
     }

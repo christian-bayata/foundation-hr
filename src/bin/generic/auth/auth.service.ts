@@ -727,7 +727,7 @@ export class AuthService {
    * lookups run together and either may be absent.
    */
   /**
-   * @Responsibility: Drop a terminated employee's identity from the principals.
+   * @Responsibility: Drop a terminated or suspended employee's identity from the principals.
    * A person who also has an admin account keeps that; a person who only had
    * the employee identity can no longer sign in.
    *
@@ -736,14 +736,20 @@ export class AuthService {
   private withoutTerminatedEmployee(
     principals: Required<AuthPrincipals>,
   ): Required<AuthPrincipals> {
-    if (principals.employee?.status !== EmployeeStatus.TERMINATED) {
+    const status = principals.employee?.status;
+    if (
+      status !== EmployeeStatus.TERMINATED &&
+      status !== EmployeeStatus.SUSPENDED
+    ) {
       return principals;
     }
 
     if (!principals.adminUser) {
       AppResponse.error({
         message:
-          'This account has been deactivated. Contact your HR administrator.',
+          status === EmployeeStatus.SUSPENDED
+            ? 'This account has been suspended. Contact your HR administrator.'
+            : 'This account has been deactivated. Contact your HR administrator.',
         status: HttpStatus.FORBIDDEN,
       });
     }

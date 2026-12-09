@@ -808,12 +808,12 @@ describe('EmployeeService', () => {
       expect(steps[0].isCompleted).toBe(true);
       expect(steps[0].completedAt).toBeInstanceOf(Date);
       expect(steps[0].startedAt).toBeInstanceOf(Date);
-      expect(steps[0].completionRequirements.every((r: any) => r.isCompleted)).toBe(
-        true,
-      );
-      expect(steps[0].completionRequirements.every((r: any) => r.completedAt)).toBe(
-        true,
-      );
+      expect(
+        steps[0].completionRequirements.every((r: any) => r.isCompleted),
+      ).toBe(true);
+      expect(
+        steps[0].completionRequirements.every((r: any) => r.completedAt),
+      ).toBe(true);
       // Step 2 remains untouched
       expect(steps[1].isCompleted).toBe(false);
     });
@@ -1348,6 +1348,78 @@ describe('EmployeeService', () => {
           service.saveOnboardingFinanceInformation(EMAIL, {} as any),
         ).rejects.toThrow(AppException);
       });
+    });
+  });
+
+  describe('suspendEmployee / reactivateEmployee', () => {
+    const empId = '507f1f77bcf86cd799439011';
+    const admin = { adminUserId: 'a1', employeeId: 'other' } as any;
+
+    it('suspends an active employee and ends their sessions', async () => {
+      employeeRepository.findOne.mockResolvedValue({
+        _id: empId,
+        status: 'active',
+      });
+      employeeRepository.updateById.mockResolvedValue({ status: 'suspended' });
+
+      await service.suspendEmployee(empId, 'org1', admin);
+
+      expect(employeeRepository.updateById).toHaveBeenCalledWith(empId, {
+        status: 'suspended',
+        refreshTokens: [],
+      });
+    });
+
+    it('rejects suspending a non-active employee', async () => {
+      employeeRepository.findOne.mockResolvedValue({
+        _id: empId,
+        status: 'draft',
+      });
+      await expect(
+        service.suspendEmployee(empId, 'org1', admin),
+      ).rejects.toBeDefined();
+      expect(employeeRepository.updateById).not.toHaveBeenCalled();
+    });
+
+    it('rejects non-admins and self-suspension', async () => {
+      await expect(
+        service.suspendEmployee(empId, 'org1', { employeeId: empId } as any),
+      ).rejects.toBeDefined();
+      employeeRepository.findOne.mockResolvedValue({
+        _id: empId,
+        status: 'active',
+      });
+      await expect(
+        service.suspendEmployee(empId, 'org1', {
+          adminUserId: 'a1',
+          employeeId: empId,
+        } as any),
+      ).rejects.toBeDefined();
+      expect(employeeRepository.updateById).not.toHaveBeenCalled();
+    });
+
+    it('reactivates a suspended employee to active', async () => {
+      employeeRepository.findOne.mockResolvedValue({
+        _id: empId,
+        status: 'suspended',
+      });
+      employeeRepository.updateById.mockResolvedValue({ status: 'active' });
+
+      await service.reactivateEmployee(empId, 'org1', admin);
+
+      expect(employeeRepository.updateById).toHaveBeenCalledWith(empId, {
+        status: 'active',
+      });
+    });
+
+    it('rejects reactivating an employee who is not suspended', async () => {
+      employeeRepository.findOne.mockResolvedValue({
+        _id: empId,
+        status: 'active',
+      });
+      await expect(
+        service.reactivateEmployee(empId, 'org1', admin),
+      ).rejects.toBeDefined();
     });
   });
 
