@@ -384,6 +384,7 @@ describe('EmployeeService', () => {
             documents: [],
             resetToken: {},
             personalDetails: { nationality: 'Nigerian', phone: '080' },
+            location: 'Kano',
             homeAddress: { state: 'Lagos', country: 'Nigeria' },
           },
         ],
@@ -392,6 +393,7 @@ describe('EmployeeService', () => {
 
       const { data }: any = await service.listEmployees({});
 
+      expect(data[0].location).toBe('Lagos');
       expect(data[0]).not.toHaveProperty('salary');
       expect(data[0]).not.toHaveProperty('financeInformation');
       expect(data[0]).not.toHaveProperty('documents');

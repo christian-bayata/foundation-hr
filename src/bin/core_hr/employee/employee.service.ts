@@ -1829,6 +1829,8 @@ export class EmployeeService {
             ...item,
             department: departmentNames.get(item.departmentCode) ?? null,
             jobTitle: jobTitleNames.get(item.jobTitleCode) ?? null,
+            // The state they live in, not the stored `location` field.
+            location: item.homeAddress?.state ?? null,
             // State and country are stored on the home address.
             personalDetails: {
               state: item.homeAddress?.state ?? null,
@@ -2220,6 +2222,9 @@ export class EmployeeService {
       return { firstName: direction, lastName: direction };
     }
 
-    return { [sortBy]: direction };
+    // `location` is shown from the home address state, so sort on that.
+    return {
+      [sortBy === 'location' ? 'homeAddress.state' : sortBy]: direction,
+    };
   }
 }
