@@ -544,17 +544,11 @@ export class EmployeeService {
           status: HttpStatus.NOT_FOUND,
         });
 
+      // An admin may edit anyone; an employee only themselves.
       if (
         user.employeeId &&
         user.employeeId !== employeeId &&
-        !(
-          [
-            SystemRole.COMPANY_OWNER,
-            SystemRole.HR_ADMIN,
-            SystemRole.HR_OPS,
-            SystemRole.DEPT_MANAGER,
-          ] as string[]
-        ).includes(user.userType ?? '')
+        !user.adminUserId
       ) {
         AppResponse.error({
           message: `You can only edit your own employee details.`,

@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -12,6 +13,7 @@ import { Connection, isValidObjectId } from 'mongoose';
 import { Employee } from '../../bin/core_hr/employee/entity/employee.schema';
 import { EmployeeStatus } from '../../bin/core_hr/employee/enum/employee.enum';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
+import { CurrentUser } from '../interfaces/request.interface';
 import { PrincipalType } from '../../bin/generic/auth/enum/principal-type.enum';
 
 export interface JwtPayload {
@@ -87,7 +89,51 @@ export class JwtAuthGuard implements CanActivate {
       request.user.principalType = PrincipalType.ADMIN;
     }
 
+    this.applyUserType(request, payload);
+
     return true;
+  }
+
+  /**
+   * Someone with both an admin and an employee account holds one token for
+   * both, so the `user-type` header says which experience a request is for:
+   * "admin" acts as the admin, anything else (or no header) acts as the
+   * employee. Admin-only people (the owner) and employee-only people have a
+   * single identity and are unaffected, except that asking for "admin" without
+   * an admin account is refused.
+   */
+  private applyUserType(
+    request: {
+      headers?: Record<string, string | string[] | undefined>;
+      user: CurrentUser;
+    },
+    payload: JwtPayload,
+  ): void {
+    const header = request.headers?.['user-type'];
+    const wantsAdmin =
+      String(Array.isArray(header) ? header[0] : (header ?? ''))
+        .trim()
+        .toLowerCase() === 'admin';
+    const user = request.user;
+
+    if (wantsAdmin && !payload.adminUserId) {
+      throw new ForbiddenException('This account has no admin access.');
+    }
+
+    // Only someone who is both (and whose employee record still works) has a
+    // choice to make.
+    if (!payload.adminUserId || !user.employeeId) {
+      return;
+    }
+
+    if (wantsAdmin) {
+      user.principalType = PrincipalType.ADMIN;
+      return;
+    }
+
+    user.userId = user.employeeId;
+    user.adminUserId = undefined;
+    user.principalType = PrincipalType.EMPLOYEE;
   }
 
   private async blockedEmployeeStatus(
