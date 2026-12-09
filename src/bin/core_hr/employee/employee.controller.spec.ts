@@ -6,6 +6,7 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import request from 'supertest';
 import { App } from 'supertest/types';
+import { RoleGuard } from '../../../common/guards/role.guard';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { EmailService } from '../../../email/email.service';
 import { hash } from 'bcryptjs';
@@ -122,6 +123,8 @@ describe('EmployeeController (integration)', () => {
           return true;
         },
       })
+      .overrideGuard(RoleGuard)
+      .useValue({ canActivate: () => true })
       .compile();
 
     app = module.createNestApplication();

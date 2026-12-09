@@ -84,4 +84,22 @@ export class MssContext {
       });
     }
   }
+
+  /** Keeps only the employees a restricted caller may see; all of them otherwise. */
+  static async filterEmployees<T extends { _id?: unknown }>(
+    employees: T[],
+  ): Promise<T[]> {
+    const ids = await MssContext.employeeIds();
+    if (!ids) return employees;
+    return employees.filter((employee) => ids.includes(String(employee._id)));
+  }
+
+  /**
+   * A query fragment limiting per-employee records (requests, leave) to the
+   * caller's direct reports. Empty when the caller is not restricted.
+   */
+  static async employeeFilter(): Promise<{ employeeId?: { $in: string[] } }> {
+    const ids = await MssContext.employeeIds();
+    return ids ? { employeeId: { $in: ids } } : {};
+  }
 }

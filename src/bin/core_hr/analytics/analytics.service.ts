@@ -1,4 +1,5 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import { MssContext } from '../../../common/mss/mss-context';
 import { QueryFilter } from 'mongoose';
 import { AppResponse } from '../../../common/response/app-response';
 import {
@@ -91,30 +92,36 @@ export class AnalyticsService {
       const yearStart = new Date(year, 0, 1);
       const yearEnd = new Date(year, 11, 31, 23, 59, 59, 999);
 
-      const employees = await this.employeeRepository.findByOrganization(
-        organizationId,
-        'employeeOnboardingSteps createdAt updatedAt',
+      const employees = await MssContext.filterEmployees(
+        await this.employeeRepository.findByOrganization(
+          organizationId,
+          'employeeOnboardingSteps createdAt updatedAt',
+        ),
       );
+      const mssFilter = await MssContext.employeeFilter();
 
       const [leaveCount, exitCount, latestLeave, latestExit] =
         await Promise.all([
           this.leaveRequestRepository.count({
             organizationId,
+            ...mssFilter,
             startDate: { $lte: yearEnd },
             endDate: { $gte: yearStart },
           }),
           this.requestRepository.count({
             organizationId,
+            ...mssFilter,
             requestType: RequestType.EMPLOYEE_TERMINATION,
           }),
           this.leaveRequestRepository.findAll(
-            { organizationId },
+            { organizationId, ...mssFilter },
             { createdAt: -1 },
             1,
           ),
           this.requestRepository.findAll(
             {
               organizationId,
+              ...mssFilter,
               requestType: RequestType.EMPLOYEE_TERMINATION,
             },
             { createdAt: -1 },
@@ -192,7 +199,9 @@ export class AnalyticsService {
   ) {
     try {
       const matching = this.filterEmployeeAnalysis(
-        await this.employeeRepository.findByOrganization(organizationId),
+        await MssContext.filterEmployees(
+          await this.employeeRepository.findByOrganization(organizationId),
+        ),
         query,
       );
       const { current, former } = this.splitWorkforce(matching);
@@ -246,7 +255,9 @@ export class AnalyticsService {
         this.settingsDomainOrganisationService.getEmployeeWorkflow(
           organizationId,
         ),
-        this.employeeRepository.findByOrganization(organizationId),
+        this.employeeRepository
+          .findByOrganization(organizationId)
+          .then((list) => MssContext.filterEmployees(list)),
         this.organizationDepartmentRepository.findByOrganization(
           organizationId,
           'code name',
@@ -365,7 +376,9 @@ export class AnalyticsService {
           { _id: organizationId },
           'leaveManagement leaveEntitlement',
         ),
-        this.employeeRepository.findByOrganization(organizationId),
+        this.employeeRepository
+          .findByOrganization(organizationId)
+          .then((list) => MssContext.filterEmployees(list)),
         this.organizationDepartmentRepository.findByOrganization(
           organizationId,
           'code name',
@@ -493,7 +506,9 @@ export class AnalyticsService {
             { _id: organizationId },
             'offboarding',
           ),
-          this.employeeRepository.findByOrganization(organizationId),
+          this.employeeRepository
+            .findByOrganization(organizationId)
+            .then((list) => MssContext.filterEmployees(list)),
           this.organizationDepartmentRepository.findByOrganization(
             organizationId,
             'code name',
@@ -501,6 +516,7 @@ export class AnalyticsService {
           this.requestRepository.findAll(
             {
               organizationId,
+              ...(await MssContext.employeeFilter()),
               requestType: RequestType.EMPLOYEE_TERMINATION,
             },
             { createdAt: -1 },

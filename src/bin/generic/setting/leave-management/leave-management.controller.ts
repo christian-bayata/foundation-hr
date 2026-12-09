@@ -10,6 +10,8 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { RequiresModule } from '../../../../common/decorators/requires-module.decorator';
+import { PermissionModule } from '../../auth/enum/module.enum';
 import { AppResponse, Roles } from '../../../../common';
 import { JwtAuthGuard } from '../../../../common/guards/jwt-auth.guard';
 import { RoleGuard } from '../../../../common/guards/role.guard';
@@ -27,6 +29,7 @@ import { AddLeaveRestrictedPeriodDto } from './dto/add-leave-restricted-period.d
 import { UpdateLeaveRestrictedPeriodDto } from './dto/update-leave-restricted-period.dto';
 import { LeaveRestrictedPeriodQueryDto } from './dto/leave-restricted-period-query.dto';
 
+@RequiresModule(PermissionModule.SETTINGS)
 @Controller('setting/leave-management')
 @UseGuards(JwtAuthGuard, RoleGuard)
 @RequiresSystemSettings()

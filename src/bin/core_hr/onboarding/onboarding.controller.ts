@@ -9,6 +9,8 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { RequiresModule } from '../../../common/decorators/requires-module.decorator';
+import { PermissionModule } from '../../generic/auth/enum/module.enum';
 import { AppResponse, Roles } from '../../../common';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { RoleGuard } from '../../../common/guards/role.guard';
@@ -26,6 +28,7 @@ import {
   UpdateEmployeeOnboardingStepDto,
 } from './dto/employee-onboarding.dto';
 
+@RequiresModule(PermissionModule.ONBOARDING)
 @Controller('onboarding')
 @UseGuards(JwtAuthGuard, RoleGuard)
 @RequiresSystemSettings()

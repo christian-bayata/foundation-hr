@@ -283,4 +283,110 @@ describe('RoleGuard', () => {
       await expect(guard.canActivate(context)).resolves.toBe(false);
     });
   });
+
+  describe('@RequiresModule', () => {
+    const modRole = (
+      parent: SystemRole,
+      perms: Record<string, { view: boolean; edit: boolean }>,
+    ) => ({
+      ...role(parent),
+      modulePermissions: new Map(Object.entries(perms)),
+    });
+
+    const moduleContext = (module: string, method: string) => {
+      const metadata = {
+        [ROLES_KEY]: [SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN],
+        [REQUIRES_SYSTEM_SETTINGS_KEY]: true,
+        requiresModule: module,
+      };
+      reflector.getAllAndOverride.mockImplementation(
+        (key: string) => (metadata as any)[key] ?? undefined,
+      );
+      return {
+        getHandler: () => 'handler',
+        getClass: () => 'class',
+        switchToHttp: () => ({
+          getRequest: () => ({
+            method,
+            user: { userId: USER_ID, organizationId: ORG_ID },
+          }),
+        }),
+      } as unknown as ExecutionContext;
+    };
+
+    const as = (roleDoc: any, over: Record<string, any> = {}) =>
+      userRoleRepository.findByUserAndOrganization.mockResolvedValue([
+        assignment({ roleId: roleDoc, ...over }),
+      ]);
+
+    it('lets a Dept Manager read a module their role can view', async () => {
+      as(
+        modRole(SystemRole.DEPT_MANAGER, {
+          leave: { view: true, edit: false },
+        }),
+      );
+      await expect(
+        guard.canActivate(moduleContext('leave', 'GET')),
+      ).resolves.toBe(true);
+    });
+
+    it('needs edit for writes', async () => {
+      as(
+        modRole(SystemRole.DEPT_MANAGER, {
+          leave: { view: true, edit: false },
+        }),
+      );
+      await expect(
+        guard.canActivate(moduleContext('leave', 'PATCH')),
+      ).resolves.toBe(false);
+      as(
+        modRole(SystemRole.DEPT_MANAGER, { leave: { view: true, edit: true } }),
+      );
+      await expect(
+        guard.canActivate(moduleContext('leave', 'PATCH')),
+      ).resolves.toBe(true);
+    });
+
+    it('denies a module the role does not grant', async () => {
+      as(
+        modRole(SystemRole.DEPT_MANAGER, { leave: { view: true, edit: true } }),
+      );
+      await expect(
+        guard.canActivate(moduleContext('reports', 'GET')),
+      ).resolves.toBe(false);
+    });
+
+    it('never counts the Employee system role', async () => {
+      as(modRole(SystemRole.EMPLOYEE, { leave: { view: true, edit: true } }));
+      await expect(
+        guard.canActivate(moduleContext('leave', 'GET')),
+      ).resolves.toBe(false);
+    });
+
+    it('keeps the HR Admin settings opt-out', async () => {
+      as(
+        modRole(SystemRole.HR_ADMIN, { settings: { view: true, edit: true } }),
+        {
+          systemSettings: false,
+        },
+      );
+      await expect(
+        guard.canActivate(moduleContext('settings', 'GET')),
+      ).resolves.toBe(false);
+    });
+
+    it('denies someone with no admin assignment (employee mode)', async () => {
+      userRoleRepository.findByUserAndOrganization.mockResolvedValue([]);
+      await expect(
+        guard.canActivate(moduleContext('leave', 'GET')),
+      ).resolves.toBe(false);
+    });
+
+    it('any lets every active non-employee admin role through', async () => {
+      as(modRole(SystemRole.DEPT_MANAGER, {}));
+      await expect(
+        guard.canActivate(moduleContext('any', 'GET')),
+      ).resolves.toBe(true);
+    });
+  });
 });

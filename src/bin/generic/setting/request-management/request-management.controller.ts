@@ -11,6 +11,8 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { RequiresModule } from '../../../../common/decorators/requires-module.decorator';
+import { PermissionModule } from '../../auth/enum/module.enum';
 import { AppResponse, Roles } from '../../../../common';
 import { JwtAuthGuard } from '../../../../common/guards/jwt-auth.guard';
 import { RoleGuard } from '../../../../common/guards/role.guard';
@@ -23,6 +25,7 @@ import { AddRequestWorkflowDto } from './dto/add-request-workflow.dto';
 import { UpdateRequestWorkflowDto } from './dto/update-request-workflow.dto';
 import { RequestWorkflowQueryDto } from './dto/request-workflow-query.dto';
 
+@RequiresModule(PermissionModule.SETTINGS)
 @Controller('setting/request-management')
 @UseGuards(JwtAuthGuard, RoleGuard)
 @RequiresSystemSettings()

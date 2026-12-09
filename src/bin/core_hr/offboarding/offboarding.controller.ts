@@ -9,6 +9,8 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { RequiresModule } from '../../../common/decorators/requires-module.decorator';
+import { PermissionModule } from '../../generic/auth/enum/module.enum';
 import { AppResponse, Roles } from '../../../common';
 import type { CurrentUser as ICurrentUser } from '../../../common';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
@@ -32,6 +34,7 @@ import {
 } from './dto/offboarding.dto';
 import { OffboardingService } from './offboarding.service';
 
+@RequiresModule(PermissionModule.OFFBOARDING)
 @Controller('offboarding')
 @UseGuards(JwtAuthGuard, RoleGuard)
 @RequiresSystemSettings()

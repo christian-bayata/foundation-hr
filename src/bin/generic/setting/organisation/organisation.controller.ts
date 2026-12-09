@@ -10,6 +10,8 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { RequiresModule } from '../../../../common/decorators/requires-module.decorator';
+import { PermissionModule } from '../../auth/enum/module.enum';
 import { Throttle } from '@nestjs/throttler';
 import {
   AppResponse,
@@ -60,6 +62,7 @@ import {
   orgGeneralInfoSchema,
 } from './dto/organisation.schemas';
 
+@RequiresModule(PermissionModule.SETTINGS)
 @Controller('setting/organization')
 @UseGuards(JwtAuthGuard, RoleGuard)
 @RequiresSystemSettings()

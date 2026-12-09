@@ -10,6 +10,8 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { RequiresModule } from '../../../../common/decorators/requires-module.decorator';
+import { PermissionModule } from '../../auth/enum/module.enum';
 import { AppResponse, Roles } from '../../../../common';
 import { JwtAuthGuard } from '../../../../common/guards/jwt-auth.guard';
 import { RoleGuard } from '../../../../common/guards/role.guard';
@@ -31,6 +33,7 @@ import { UpdateInternalVerificationDto } from './dto/update-internal-verificatio
 import { UpdateDataRetentionDto } from './dto/update-data-retention.dto';
 import { OffboardingItemQueryDto } from './dto/offboarding-item-query.dto';
 
+@RequiresModule(PermissionModule.SETTINGS)
 @Controller('setting/offboarding')
 @UseGuards(JwtAuthGuard, RoleGuard)
 @RequiresSystemSettings()

@@ -7,6 +7,8 @@ import {
   Patch,
   UseGuards,
 } from '@nestjs/common';
+import { RequiresModule } from '../../../../common/decorators/requires-module.decorator';
+import { PermissionModule } from '../../auth/enum/module.enum';
 import { AppResponse, Roles } from '../../../../common';
 import { JwtAuthGuard } from '../../../../common/guards/jwt-auth.guard';
 import { RoleGuard } from '../../../../common/guards/role.guard';
@@ -17,6 +19,7 @@ import { SystemRole } from '../../auth/enum/role.enum';
 import { SettingsDomainOrganisationService } from '../domain/settings.domain.organisation.service';
 import { UpdateNotificationPreferencesDto } from './dto/update-notification-preferences.dto';
 
+@RequiresModule(PermissionModule.SETTINGS)
 @Controller('setting/notifications')
 @UseGuards(JwtAuthGuard, RoleGuard)
 @RequiresSystemSettings()

@@ -1906,9 +1906,12 @@ export class EmployeeService {
    */
   async getOrganisationHierarchy(organizationId: string): Promise<any[]> {
     try {
-      const employees = await this.employeeRepository.findByOrganization(
-        organizationId,
-        '_id firstName lastName employeeUniqueId departmentCode jobTitleCode supervisorId lineManagerId',
+      // An MSS admin's chart only covers their direct reports.
+      const employees = await MssContext.filterEmployees(
+        await this.employeeRepository.findByOrganization(
+          organizationId,
+          '_id firstName lastName employeeUniqueId departmentCode jobTitleCode supervisorId lineManagerId',
+        ),
       );
 
       return employees.map((employee) => {

@@ -11,6 +11,8 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { RequiresModule } from '../../../common/decorators/requires-module.decorator';
+import { PermissionModule } from '../auth/enum/module.enum';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { RoleGuard } from '../../../common/guards/role.guard';
 import { Roles } from '../../../common/decorators/roles.decorator';
@@ -33,6 +35,7 @@ import type { ListCompanyAdminQuery } from './access-control/interface/company-a
 import { AppResponse } from '../../../common/response/app-response';
 import { UserRoleFlag } from './organisation/enum/organisation.enum';
 
+@RequiresModule(PermissionModule.SETTINGS)
 @Controller('setting')
 @UseGuards(JwtAuthGuard, RoleGuard)
 @RequiresSystemSettings()

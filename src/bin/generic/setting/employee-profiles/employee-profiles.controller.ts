@@ -10,6 +10,8 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { RequiresModule } from '../../../../common/decorators/requires-module.decorator';
+import { PermissionModule } from '../../auth/enum/module.enum';
 import { AppResponse, Roles } from '../../../../common';
 import { JwtAuthGuard } from '../../../../common/guards/jwt-auth.guard';
 import { RoleGuard } from '../../../../common/guards/role.guard';
@@ -27,6 +29,7 @@ import { AddResponsiblePartyDto } from './dto/add-responsible-party.dto';
 import { AddPensionFundAdministratorDto } from './dto/add-pension-fund-administrator.dto';
 import { UpdatePensionFundAdministratorDto } from './dto/update-pension-fund-administrator.dto';
 
+@RequiresModule(PermissionModule.SETTINGS)
 @Controller('setting/employee-profiles')
 @UseGuards(JwtAuthGuard, RoleGuard)
 @RequiresSystemSettings()

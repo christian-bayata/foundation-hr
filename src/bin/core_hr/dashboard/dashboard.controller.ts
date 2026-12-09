@@ -1,4 +1,5 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { RequiresModule } from '../../../common/decorators/requires-module.decorator';
 import { AppResponse, Roles } from '../../../common';
 import type { CurrentUser as ICurrentUser } from '../../../common';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
@@ -14,6 +15,7 @@ import {
   DashboardSummaryQueryDto,
 } from './dto/dashboard.dto';
 
+@RequiresModule('any')
 @Controller('dashboard')
 @UseGuards(JwtAuthGuard, RoleGuard)
 @RequiresSystemSettings()

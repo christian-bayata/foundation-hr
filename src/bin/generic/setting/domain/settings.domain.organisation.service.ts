@@ -1,4 +1,5 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import { MssContext } from '../../../../common/mss/mss-context';
 import { Types } from 'mongoose';
 import { OrganizationRepository } from '../../../core_hr/organization/repository/organization.repository';
 import { OrganizationDepartmentRepository } from '../../../core_hr/organization/repository/organization-department.repository';
@@ -660,6 +661,11 @@ export class SettingsDomainOrganisationService {
 
       for (const dto of dtos) {
         let result: unknown;
+        // An MSS admin may only rearrange their own team, and keep it theirs.
+        await MssContext.assertEmployee(dto.employeeId);
+        if (dto.supervisorId !== undefined || dto.lineManagerId === undefined) {
+          await MssContext.assertOwnSupervisor(dto.supervisorId ?? null);
+        }
         if (dto.lineManagerId !== undefined) {
           result = await this.employeeService.updateLineManager(
             dto.employeeId,

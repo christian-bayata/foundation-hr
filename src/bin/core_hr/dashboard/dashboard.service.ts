@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { MssContext } from '../../../common/mss/mss-context';
 import { QueryFilter } from 'mongoose';
 import { AppResponse } from '../../../common/response/app-response';
 import {
@@ -109,14 +110,18 @@ export class DashboardService {
         isMonthly,
       } = this.getIntervalBounds(interval, now);
 
+      const mssFilter = await MssContext.employeeFilter();
       const [employees, leaveRequests, exitRequests] = await Promise.all([
-        this.employeeRepository.findByOrganization(
-          organizationId,
-          'firstName lastName email employeeId avatarUrl employmentDate status departmentCode jobTitleCode createdAt updatedAt',
-        ),
+        this.employeeRepository
+          .findByOrganization(
+            organizationId,
+            'firstName lastName email employeeId avatarUrl employmentDate status departmentCode jobTitleCode createdAt updatedAt',
+          )
+          .then((list) => MssContext.filterEmployees(list)),
         this.leaveRequestRepository.findAll(
           {
             organizationId,
+            ...mssFilter,
             status: LeaveRequestStatus.APPROVED,
             startDate: { $lte: endOfMonth(now) },
             endDate: { $gte: currentStart },
@@ -126,6 +131,7 @@ export class DashboardService {
         this.requestRepository.findAll(
           {
             organizationId,
+            ...mssFilter,
             requestType: RequestType.EMPLOYEE_TERMINATION,
           } as QueryFilter<EmployeeRequestDocument>,
           { createdAt: -1 },
@@ -279,10 +285,12 @@ export class DashboardService {
       const limit = query.limit ?? DEFAULT_ONBOARDING_LIMIT;
 
       const [employees, jobTitles, departments] = await Promise.all([
-        this.employeeRepository.findByOrganization(
-          organizationId,
-          'firstName lastName email employeeId avatarUrl employmentDate status departmentCode jobTitleCode employeeOnboardingSteps createdAt updatedAt',
-        ),
+        this.employeeRepository
+          .findByOrganization(
+            organizationId,
+            'firstName lastName email employeeId avatarUrl employmentDate status departmentCode jobTitleCode employeeOnboardingSteps createdAt updatedAt',
+          )
+          .then((list) => MssContext.filterEmployees(list)),
         this.jobTitleRepository.findByOrganization(organizationId, 'code name'),
         this.organizationDepartmentRepository.findByOrganization(
           organizationId,
@@ -422,10 +430,12 @@ export class DashboardService {
       const dimension =
         query.dimension ?? DashboardDistributionDimension.DEPARTMENT;
       const [employees, departments] = await Promise.all([
-        this.employeeRepository.findByOrganization(
-          organizationId,
-          'firstName lastName email employeeId avatarUrl employmentDate status departmentCode jobTitleCode employeeType jobType workMode location createdAt updatedAt',
-        ),
+        this.employeeRepository
+          .findByOrganization(
+            organizationId,
+            'firstName lastName email employeeId avatarUrl employmentDate status departmentCode jobTitleCode employeeType jobType workMode location createdAt updatedAt',
+          )
+          .then((list) => MssContext.filterEmployees(list)),
         this.organizationDepartmentRepository.findByOrganization(
           organizationId,
           'code name',
@@ -499,15 +509,19 @@ export class DashboardService {
       const now = new Date();
       const windowStart = addDays(startOfDay(now), -(days - 1));
 
+      const mssFilter = await MssContext.employeeFilter();
       const [employees, leaveRequests, exitRequests, departments, jobTitles] =
         await Promise.all([
-          this.employeeRepository.findByOrganization(
-            organizationId,
-            'firstName lastName email employeeId avatarUrl employmentDate status departmentCode jobTitleCode employeeOnboardingSteps createdAt updatedAt',
-          ),
+          this.employeeRepository
+            .findByOrganization(
+              organizationId,
+              'firstName lastName email employeeId avatarUrl employmentDate status departmentCode jobTitleCode employeeOnboardingSteps createdAt updatedAt',
+            )
+            .then((list) => MssContext.filterEmployees(list)),
           this.leaveRequestRepository.findAll(
             {
               organizationId,
+              ...mssFilter,
               updatedAt: { $gte: windowStart },
             } as QueryFilter<LeaveRequestDocument>,
             { updatedAt: -1 },
@@ -515,6 +529,7 @@ export class DashboardService {
           this.requestRepository.findAll(
             {
               organizationId,
+              ...mssFilter,
               requestType: RequestType.EMPLOYEE_TERMINATION,
               updatedAt: { $gte: windowStart },
             } as QueryFilter<EmployeeRequestDocument>,
@@ -524,7 +539,10 @@ export class DashboardService {
             organizationId,
             'code name',
           ),
-          this.jobTitleRepository.findByOrganization(organizationId, 'code name'),
+          this.jobTitleRepository.findByOrganization(
+            organizationId,
+            'code name',
+          ),
         ]);
 
       const requestIds = exitRequests.map((request) => String(request._id));

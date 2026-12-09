@@ -8,6 +8,10 @@ import { Reflector } from '@nestjs/core';
 import { InjectConnection } from '@nestjs/mongoose';
 import { Connection, isValidObjectId } from 'mongoose';
 import { ROLES_KEY } from '../decorators/roles.decorator';
+import {
+  REQUIRES_MODULE_KEY,
+  RequiredModule,
+} from '../decorators/requires-module.decorator';
 import { REQUIRES_SYSTEM_SETTINGS_KEY } from '../decorators/requires-system-settings.decorator';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { SystemRole } from '../../bin/generic/auth/enum/role.enum';
@@ -47,6 +51,9 @@ export class RoleGuard implements CanActivate {
       REQUIRES_SYSTEM_SETTINGS_KEY,
       [context.getHandler(), context.getClass()],
     );
+    const requiredModule = this.reflector.getAllAndOverride<
+      RequiredModule | undefined
+    >(REQUIRES_MODULE_KEY, [context.getHandler(), context.getClass()]);
     const needsRoles = Boolean(requiredRoles?.length);
 
     if (!needsRoles && !requiresSystemSettings) {
@@ -74,6 +81,8 @@ export class RoleGuard implements CanActivate {
         return false;
       }
 
+      let denied = false;
+
       if (needsRoles) {
         const userRoles = await this.getUserSystemRoles(
           user.userId,
@@ -92,21 +101,37 @@ export class RoleGuard implements CanActivate {
           this.logger.warn(
             `RoleGuard: User ${user.userId} lacks required roles [${requiredRoles!.join(', ')}] in org ${organizationId}`,
           );
-          return false;
+          denied = true;
         }
       }
 
       if (
+        !denied &&
         requiresSystemSettings &&
         !(await this.hasSystemSettingsAccess(user.userId, organizationId))
       ) {
         this.logger.warn(
           `RoleGuard: User ${user.userId} lacks system settings access in org ${organizationId}`,
         );
-        return false;
+        denied = true;
       }
 
-      return true;
+      // An admin whose role grants the module is let through even when the
+      // route's system-role list did not name them.
+      if (
+        denied &&
+        requiredModule &&
+        (await this.hasModuleAccess(
+          user.userId,
+          organizationId,
+          requiredModule,
+          request.method,
+        ))
+      ) {
+        return true;
+      }
+
+      return !denied;
     } catch (error) {
       this.logger.error(`RoleGuard: Error checking roles`, error);
       return false;
@@ -142,6 +167,56 @@ export class RoleGuard implements CanActivate {
     }
 
     return [...new Set(systemRoles)];
+  }
+
+  /**
+   * Whether one of an admin's active roles grants a module: `view` for reads,
+   * `edit` for everything else. The owner always has it. A role that is only
+   * the Employee system role never qualifies, and an HR Admin who opted out of
+   * system settings keeps that restriction.
+   */
+  private async hasModuleAccess(
+    userId: string,
+    organizationId: string,
+    module: RequiredModule,
+    method: string | undefined,
+  ): Promise<boolean> {
+    if (await this.organizationRepository.isOwner(organizationId, userId)) {
+      return true;
+    }
+
+    const assignments = await this.userRoleRepository.findByUserAndOrganization(
+      userId,
+      organizationId,
+    );
+    const action = ['GET', 'HEAD', 'OPTIONS'].includes(
+      (method ?? '').toUpperCase(),
+    )
+      ? 'view'
+      : 'edit';
+
+    return assignments.filter(grantsAccess).some((assignment) => {
+      const role = assignment.roleId as unknown as RoleDocument;
+      if (!role || role.parentSystemRole === SystemRole.EMPLOYEE) {
+        return false;
+      }
+      if (
+        role.parentSystemRole === SystemRole.HR_ADMIN &&
+        assignment.systemSettings === false
+      ) {
+        return false;
+      }
+      if (module === 'any') {
+        return true;
+      }
+
+      const permissions = role.modulePermissions as unknown;
+      const entry =
+        permissions instanceof Map
+          ? permissions.get(module)
+          : (permissions as Record<string, any> | undefined)?.[module];
+      return entry?.[action] === true;
+    });
   }
 
   /**

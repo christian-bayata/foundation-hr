@@ -12,8 +12,11 @@ import {
   UseGuards,
   UsePipes,
 } from '@nestjs/common';
+import { RequiresModule } from '../../../common/decorators/requires-module.decorator';
+import { PermissionModule } from '../../generic/auth/enum/module.enum';
 import { Throttle } from '@nestjs/throttler';
 import { AppResponse, JoiValidationPipe, Public, Roles } from '../../../common';
+import { RoleGuard } from '../../../common/guards/role.guard';
 import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import type { CurrentUser as ICurrentUser, IRequest } from '../../../common';
@@ -53,8 +56,9 @@ import { ListEmployeesQueryDto } from './dto/list-employees.dto';
 import { MssContext } from '../../../common/mss/mss-context';
 import { SystemRole } from '../../generic/auth/enum/role.enum';
 
+@RequiresModule(PermissionModule.TALENT_MANAGEMENT)
 @Controller('employees')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RoleGuard)
 export class EmployeeController {
   constructor(private readonly employeeService: EmployeeService) {}
 

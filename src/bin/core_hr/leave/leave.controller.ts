@@ -9,6 +9,8 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
+import { RequiresModule } from '../../../common/decorators/requires-module.decorator';
+import { PermissionModule } from '../../generic/auth/enum/module.enum';
 import type { Response } from 'express';
 import { AppResponse, Roles } from '../../../common';
 import type { CurrentUser as ICurrentUser } from '../../../common';
@@ -26,6 +28,7 @@ import {
 } from './dto/leave.dto';
 import { LeaveService } from './leave.service';
 
+@RequiresModule(PermissionModule.LEAVE)
 @Controller('leave')
 @UseGuards(JwtAuthGuard, RoleGuard)
 @RequiresSystemSettings()
