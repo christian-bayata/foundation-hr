@@ -17,7 +17,11 @@ import {
 } from './dto/onboarding-basic-info.dto';
 import { OnboardingContactsDto } from './dto/onboarding-contacts.dto';
 import { OnboardingFinanceInformationDto } from './dto/onboarding-finance.dto';
-import { EmployeeStatus, OnboardingStep } from './enum/employee.enum';
+import {
+  ContactType,
+  EmployeeStatus,
+  OnboardingStep,
+} from './enum/employee.enum';
 import { EmployeeRepository } from './repository/employee.repository';
 import {
   EmployeeContact,
@@ -89,6 +93,26 @@ const DIRECTORY_SORT_FIELDS = [
   'location',
   'status',
   'createdAt',
+];
+
+const AUTH_PROFILE_EMPLOYEE_FIELDS = [
+  '_id',
+  'employeeId',
+  'firstName',
+  'middleName',
+  'lastName',
+  'email',
+  'avatarUrl',
+  'status',
+  'employeeType',
+  'jobType',
+  'workMode',
+  'contractDuration',
+  'salary',
+  'salaryCurrency',
+  'departmentCode',
+  'jobTitleCode',
+  'supervisorId',
 ];
 
 @Injectable()
@@ -239,6 +263,63 @@ export class EmployeeService {
       AppResponse.error(error);
       throw error;
     }
+  }
+
+  /**
+   * @Responsibility: Build the trimmed employee block returned by GET /auth/me.
+   * Keeps only what the app shell needs, adds department/job title names, the
+   * supervisor and profile completion flags, and drops sensitive data such as
+   * financeInformation.
+   *
+   * @param employee - The signed-in employee
+   * @returns {Promise<Record<string, any>>}
+   */
+  async buildAuthProfile(
+    employee: EmployeeDocument,
+  ): Promise<Record<string, any>> {
+    const plain: Record<string, any> =
+      typeof (employee as any).toObject === 'function'
+        ? (employee as any).toObject()
+        : { ...employee };
+
+    const orgId = plain.organizationId;
+    const [departments, jobTitles, supervisor] = await Promise.all([
+      orgId
+        ? this.organizationDepartmentRepository.findByOrganization(orgId)
+        : [],
+      orgId
+        ? this.jobTitleRepository.findByOrganization(orgId, 'code name')
+        : [],
+      this.resolveSupervisor(employee),
+    ]);
+
+    const profile: Record<string, any> = {};
+    for (const field of AUTH_PROFILE_EMPLOYEE_FIELDS) {
+      profile[field] = plain[field] ?? null;
+    }
+
+    return {
+      ...profile,
+      documents: plain.documents ?? [],
+      departmentName:
+        departments.find((d) => d.code === plain.departmentCode)?.name ?? null,
+      jobTitleName:
+        jobTitles.find((j) => j.code === plain.jobTitleCode)?.name ?? null,
+      supervisor,
+      profileCompletion: {
+        personalDetails: Boolean(
+          plain.onboarding?.completedSteps?.includes(
+            OnboardingStep.BASIC_INFORMATION,
+          ) || plain.personalDetails?.phone,
+        ),
+        documents: (plain.documents ?? []).length > 0,
+        emergencyContacts: (plain.contacts ?? []).some(
+          (contact: { type?: string }) =>
+            contact.type === ContactType.EMERGENCY_CONTACT,
+        ),
+        bankingInfo: Boolean(plain.financeInformation?.bankDetails),
+      },
+    };
   }
 
   /**

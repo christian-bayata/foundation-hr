@@ -16,6 +16,7 @@ import {
   Employee,
   EmployeeSchema,
 } from '../../core_hr/employee/entity/employee.schema';
+import { EmployeeModule } from '../../core_hr/employee/employee.module';
 import { LeaveModule } from '../../core_hr/leave/leave.module';
 
 @Module({
@@ -30,6 +31,7 @@ import { LeaveModule } from '../../core_hr/leave/leave.module';
     OrganizationModule,
     SettingModule,
     LeaveModule,
+    EmployeeModule,
   ],
   controllers: [AuthController],
   providers: [

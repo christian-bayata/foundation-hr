@@ -85,6 +85,13 @@ export class SettingService {
     return this.organisationDomainService.buildDefaultEmployeeWorkflow();
   }
 
+  getUserRoleDetails(userId: string, organizationId: string) {
+    return this.accessControlDomainService.getUserRoleDetails(
+      userId,
+      organizationId,
+    );
+  }
+
   /**
    * @Responsibility: Module-level facade to resolve a user's system roles within an organization
    *
@@ -425,9 +432,7 @@ export class SettingService {
    * @param organizationId - The organization to scope the query to
    * @returns {Promise<any[]>}
    */
-  getOrgOrganisationHierarchy(
-    organizationId: string,
-  ): Promise<any[]> {
+  getOrgOrganisationHierarchy(organizationId: string): Promise<any[]> {
     return this.organisationDomainService.getOrganisationHierarchy(
       organizationId,
     );

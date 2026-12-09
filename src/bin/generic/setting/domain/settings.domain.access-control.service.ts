@@ -274,7 +274,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
         }
       }
 
-      if (await this.organizationRepository.isOwner(userId, organizationId)) {
+      if (await this.organizationRepository.isOwner(organizationId, userId)) {
         systemRoles.push(SystemRole.COMPANY_OWNER);
       }
 
@@ -286,6 +286,79 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
       );
       throw error;
     }
+  }
+
+  /**
+   * @Responsibility: The roles an admin holds in an organization as role
+   * objects (same shape as the roles list, without `users`), plus the status of
+   * their assignment. Roles of a suspended or inactive assignment are omitted.
+   * The owner always gets the Owner role.
+   *
+   * @param userId - The admin's user id
+   * @param organizationId - The organization the roles are scoped to
+   * @returns {Promise<{ roles: Record<string, any>[]; status: string }>}
+   */
+  async getUserRoleDetails(
+    userId: string,
+    organizationId: string,
+  ): Promise<{ roles: Record<string, any>[]; status: string }> {
+    const assignments = await this.userRoleRepository.findByUserAndOrganization(
+      userId,
+      organizationId,
+    );
+    const granting = assignments.filter(grantsAccess);
+
+    const roles = new Map<string, Record<string, any>>();
+    for (const assignment of granting) {
+      const role = assignment.roleId as unknown as RoleDocument;
+      if (!role?._id) continue;
+      roles.set(String(role._id), this.toRoleView(role));
+    }
+
+    const isOwner = await this.organizationRepository.isOwner(
+      organizationId,
+      userId,
+    );
+    if (
+      isOwner &&
+      ![...roles.values()].some(
+        (r) => r.parentSystemRole === SystemRole.COMPANY_OWNER,
+      )
+    ) {
+      const ownerRole = (
+        await this.roleRepository.findSystemRoles(organizationId)
+      ).find((r) => r.parentSystemRole === SystemRole.COMPANY_OWNER);
+      if (ownerRole)
+        roles.set(String(ownerRole._id), this.toRoleView(ownerRole));
+    }
+
+    let status: string;
+    if (isOwner) {
+      status = AdminStatus.ACTIVE;
+    } else if (granting.length > 0) {
+      status = granting.some((a) => a.status === AdminStatus.ACTIVE)
+        ? AdminStatus.ACTIVE
+        : AdminStatus.CREATED;
+    } else {
+      // Only suspended or deactivated assignments (or none at all).
+      status =
+        assignments.length > 0 ? AdminStatus.SUSPENDED : AdminStatus.CREATED;
+    }
+
+    return { roles: [...roles.values()], status };
+  }
+
+  private toRoleView(role: RoleDocument): Record<string, any> {
+    const plain = role.toObject({ flattenMaps: true }) as Record<string, any>;
+    return {
+      _id: plain._id,
+      name: plain.name,
+      description: plain.description ?? null,
+      isSystemRole: plain.isSystemRole,
+      parentSystemRole: plain.parentSystemRole ?? null,
+      infoAccess: plain.infoAccess,
+      modulePermissions: plain.modulePermissions ?? {},
+    };
   }
 
   /**
@@ -304,7 +377,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
     organizationId: string,
   ): Promise<boolean> {
     try {
-      if (await this.organizationRepository.isOwner(userId, organizationId)) {
+      if (await this.organizationRepository.isOwner(organizationId, userId)) {
         return true;
       }
 

@@ -1423,6 +1423,46 @@ describe('EmployeeService', () => {
     });
   });
 
+  describe('buildAuthProfile', () => {
+    it('trims the record and adds completion flags', async () => {
+      const result = await service.buildAuthProfile({
+        _id: 'e1',
+        email: 'a@b.com',
+        firstName: 'A',
+        status: 'active',
+        organizationId: 'org1',
+        lineManagerId: 'x',
+        personalEmail: 'p@b.com',
+        financeInformation: { bankDetails: { accountNumber: '1' } },
+        contacts: [{ type: 'emergency_contact' }],
+        documents: [],
+        onboarding: { completedSteps: ['basic_information'] },
+      } as any);
+
+      expect(result).toMatchObject({
+        _id: 'e1',
+        email: 'a@b.com',
+        supervisor: null,
+        profileCompletion: {
+          personalDetails: true,
+          documents: false,
+          emergencyContacts: true,
+          bankingInfo: true,
+        },
+      });
+      for (const dropped of [
+        'financeInformation',
+        'contacts',
+        'lineManagerId',
+        'personalEmail',
+        'organizationId',
+        'onboarding',
+      ]) {
+        expect(result).not.toHaveProperty(dropped);
+      }
+    });
+  });
+
   describe('getOrganisationHierarchy', () => {
     const toDoc = (data: any) => ({
       _id: data._id,

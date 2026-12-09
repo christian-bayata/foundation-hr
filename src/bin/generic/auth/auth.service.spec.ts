@@ -10,6 +10,7 @@ import { OrganizationRepository } from '../../core_hr/organization/repository/or
 import { OrganizationService } from '../../core_hr/organization/organization.service';
 import { SettingService } from '../setting/setting.service';
 import { EmployeeRepository } from '../../core_hr/employee/repository/employee.repository';
+import { EmployeeService } from '../../core_hr/employee/employee.service';
 import { LeaveService } from '../../core_hr/leave/leave.service';
 import { PrincipalType } from './enum/principal-type.enum';
 import { SystemRole } from './enum/role.enum';
@@ -62,11 +63,13 @@ describe('AuthService (unified principal flow)', () => {
   };
   let settingService: {
     getUserSystemRoles: jest.Mock<AnyPromiseFn>;
+    getUserRoleDetails: jest.Mock<AnyPromiseFn>;
     findOrganizationForUser: jest.Mock<AnyPromiseFn>;
     initializeSystemRoles: jest.Mock<AnyPromiseFn>;
     assignCompanyOwner: jest.Mock<AnyPromiseFn>;
     buildDefaultEmployeeWorkflow: jest.Mock<() => any>;
   };
+  let employeeService: { buildAuthProfile: jest.Mock<AnyPromiseFn> };
   let leaveService: { getEmployeeLeaveBalance: jest.Mock<AnyPromiseFn> };
   let configService: { get: jest.Mock<(key: string) => string | undefined> };
 
@@ -170,6 +173,15 @@ describe('AuthService (unified principal flow)', () => {
         .fn<AnyPromiseFn>()
         .mockResolvedValue('acme'),
     };
+    employeeService = {
+      buildAuthProfile: jest
+        .fn<AnyPromiseFn>()
+        .mockImplementation(async (e: any) => ({
+          _id: e._id,
+          email: e.email,
+          firstName: e.firstName,
+        })),
+    };
     leaveService = {
       getEmployeeLeaveBalance: jest.fn<AnyPromiseFn>().mockResolvedValue({
         entitledDays: 25,
@@ -179,6 +191,19 @@ describe('AuthService (unified principal flow)', () => {
       }),
     };
     settingService = {
+      getUserRoleDetails: jest.fn<AnyPromiseFn>().mockResolvedValue({
+        status: 'active',
+        roles: [
+          {
+            _id: 'role-1',
+            name: 'Owner',
+            isSystemRole: true,
+            parentSystemRole: SystemRole.COMPANY_OWNER,
+            infoAccess: 'all',
+            modulePermissions: {},
+          },
+        ],
+      }),
       getUserSystemRoles: jest
         .fn<AnyPromiseFn>()
         .mockResolvedValue([SystemRole.COMPANY_OWNER]),
@@ -211,6 +236,7 @@ describe('AuthService (unified principal flow)', () => {
       providers: [
         AuthService,
         { provide: LeaveService, useValue: leaveService },
+        { provide: EmployeeService, useValue: employeeService },
         { provide: UserRepository, useValue: userRepository },
         { provide: EmployeeRepository, useValue: employeeRepository },
         { provide: TokenService, useValue: tokenService },
@@ -646,9 +672,19 @@ describe('AuthService (unified principal flow)', () => {
       );
       expect(result.adminData).toMatchObject({
         email: EMAIL,
-        role: [SystemRole.COMPANY_OWNER],
+        userId: ADMIN_ID,
+        status: 'active',
+        employeeId: EMPLOYEE_ID,
+        roles: [
+          expect.objectContaining({
+            parentSystemRole: SystemRole.COMPANY_OWNER,
+          }),
+        ],
       });
       expect(result.adminData.orgDetails).toMatchObject({ name: 'Acme' });
+      expect(result.adminData.orgDetails).not.toHaveProperty('billing');
+      expect(result.adminData).not.toHaveProperty('isEmailVerified');
+      expect(result.adminData).not.toHaveProperty('createdAt');
     });
 
     it('omits adminData for an employee-only person', async () => {

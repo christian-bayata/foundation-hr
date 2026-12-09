@@ -39,6 +39,7 @@ import { Product } from './enum/product.enum';
 import { UserType } from './enum/user.enum';
 import { v4 as uuidv4 } from 'uuid';
 import * as crypto from 'crypto';
+import { EmployeeService } from '../../core_hr/employee/employee.service';
 import { LeaveService } from '../../core_hr/leave/leave.service';
 
 const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -76,6 +77,7 @@ export class AuthService {
     @Inject(EmployeeRepository)
     private readonly employeeRepository: EmployeeRepository,
     @Inject(LeaveService) private readonly leaveService: LeaveService,
+    @Inject(EmployeeService) private readonly employeeService: EmployeeService,
   ) {}
 
   /**
@@ -512,8 +514,14 @@ export class AuthService {
       const response: AuthProfileResponse = {};
 
       if (employee) {
+        const employeeOrg = employee.organizationId
+          ? await this.organizationRepository.findOrg({
+              _id: employee.organizationId,
+            })
+          : null;
         response.employeeData = {
-          ...this.toPlainObject(employee, EMPLOYEE_PRIVATE_FIELDS),
+          ...(await this.employeeService.buildAuthProfile(employee)),
+          orgDetails: this.toOrgSummary(employeeOrg),
           leaveBalance: await this.leaveService.getEmployeeLeaveBalance(
             employee.organizationId,
             employee._id.toString(),
@@ -538,15 +546,24 @@ export class AuthService {
               })
             : null);
 
+        const roleDetails = organizationId
+          ? await this.settingService.getUserRoleDetails(
+              adminUserId,
+              organizationId,
+            )
+          : { roles: [], status: 'created' };
+
         response.adminData = {
-          ...this.toPlainObject(adminUser, ADMIN_PRIVATE_FIELDS),
-          role: organizationId
-            ? await this.settingService.getUserSystemRoles(
-                adminUserId,
-                organizationId,
-              )
-            : [],
-          orgDetails: organization,
+          _id: adminUserId,
+          userId: adminUserId,
+          firstName: adminUser.firstName,
+          lastName: adminUser.lastName,
+          email: adminUser.email,
+          avatarUrl: employee?.avatarUrl ?? null,
+          status: roleDetails.status,
+          employeeId: employee ? String(employee._id) : null,
+          roles: roleDetails.roles,
+          orgDetails: this.toOrgSummary(organization),
         };
       }
 
@@ -891,6 +908,36 @@ export class AuthService {
    * @Responsibility: Convert a principal document to a plain object without the
    * given sensitive fields
    */
+  /**
+   * @Responsibility: Keep only the organisation's identity and branding for
+   * GET /auth/me; settings pages fetch the rest from their own endpoints.
+   */
+  private toOrgSummary(
+    organization: OrganizationDocument | null,
+  ): Record<string, any> | null {
+    if (!organization) return null;
+    const org: Record<string, any> =
+      typeof (organization as any).toObject === 'function'
+        ? (organization as any).toObject()
+        : { ...organization };
+
+    return {
+      _id: org._id,
+      name: org.name,
+      slug: org.slug,
+      country: org.country,
+      timezone: org.timezone ?? null,
+      language: org.language ?? null,
+      products: org.products ?? [],
+      branding: {
+        logoUrl: org.branding?.logoUrl ?? null,
+        navigationBackgroundColor:
+          org.branding?.navigationBackgroundColor ?? null,
+        buttonColor: org.branding?.buttonColor ?? null,
+      },
+    };
+  }
+
   private toPlainObject(
     document: any,
     privateFields: string[],
