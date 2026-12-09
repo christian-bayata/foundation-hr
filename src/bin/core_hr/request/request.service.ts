@@ -1,4 +1,5 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import { MssContext } from '../../../common/mss/mss-context';
 import { QueryFilter, Types } from 'mongoose';
 import type { CurrentUser as ICurrentUser } from '../../../common';
 import {
@@ -111,6 +112,7 @@ export class RequestService {
       }
 
       const resolvedEmployeeId = employeeId!;
+      await MssContext.assertEmployee(resolvedEmployeeId);
       const employee =
         (await this.employeeRepository.findById(resolvedEmployeeId)) ??
         AppResponse.error({
@@ -314,10 +316,11 @@ export class RequestService {
 
   async getSummary(organizationId: string, user: ICurrentUser) {
     try {
+      const reportIds = await MssContext.employeeIds();
       const [your, employee] = await Promise.all([
         this.countSummary(this.buildWhere(organizationId, user, {}, 'your')),
         this.countSummary(
-          this.buildWhere(organizationId, user, {}, 'employee'),
+          this.buildWhere(organizationId, user, {}, 'employee', reportIds),
         ),
       ]);
 
@@ -670,7 +673,13 @@ export class RequestService {
     try {
       const batch = query.batch ?? 1;
       const limit = query.limit ?? 10;
-      const where = this.buildWhere(organizationId, user, query, scope);
+      const where = this.buildWhere(
+        organizationId,
+        user,
+        query,
+        scope,
+        scope === 'employee' ? await MssContext.employeeIds() : null,
+      );
 
       const { items, total } = await this.requestRepository.paginatedQuery(
         where,
@@ -695,11 +704,16 @@ export class RequestService {
     user: ICurrentUser,
     query: ListEmployeeRequestQueryDto,
     scope: RequestScope,
+    reportIds: string[] | null = null,
   ): MongoFilter {
     const conditions: Record<string, unknown>[] = [
       { organizationId },
       this.buildScopeFilter(user, scope),
     ];
+    // An MSS admin only sees their direct reports' requests.
+    if (reportIds) {
+      conditions.push({ employeeId: { $in: reportIds } });
+    }
 
     if (query.requestType) {
       conditions.push({ requestType: query.requestType });
@@ -800,6 +814,8 @@ export class RequestService {
         status: HttpStatus.FORBIDDEN,
       });
     }
+
+    await MssContext.assertEmployee(request!.employeeId);
 
     return request!;
   }

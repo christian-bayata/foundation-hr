@@ -1,4 +1,5 @@
-import { Module } from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+import { MssScopeMiddleware } from './common/mss/mss-scope.middleware';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { MongooseModule } from '@nestjs/mongoose';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
@@ -64,4 +65,8 @@ import { FeedbackModule } from './bin/performance_mgt/360-feedback/360-feedback.
     // { provide: APP_GUARD, useClass: RoleGuard },
   ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(MssScopeMiddleware).forRoutes('*');
+  }
+}

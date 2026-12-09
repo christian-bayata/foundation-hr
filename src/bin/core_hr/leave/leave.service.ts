@@ -1,4 +1,5 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import { MssContext } from '../../../common/mss/mss-context';
 import { QueryFilter } from 'mongoose';
 import type { CurrentUser as ICurrentUser } from '../../../common';
 import { AppResponse } from '../../../common/response/app-response';
@@ -122,7 +123,11 @@ export class LeaveService {
     try {
       const batch = query.batch ?? 1;
       const limit = query.limit ?? 10;
-      const where = this.buildRequestWhere(organizationId, query);
+      const where = this.buildRequestWhere(
+        organizationId,
+        query,
+        await MssContext.employeeIds(),
+      );
 
       const { items, total } = await this.leaveRequestRepository.paginatedQuery(
         where,
@@ -285,8 +290,10 @@ export class LeaveService {
       const selectedDepartment = departments.find(
         (department) => String(department._id) === query.departmentId,
       );
+      const reportIds = await MssContext.employeeIds();
       const employees = this.filterEmployees(allEmployees, query).filter(
         (employee) =>
+          (!reportIds || reportIds.includes(String(employee._id))) &&
           (!query.employeeId || String(employee._id) === query.employeeId) &&
           (!query.departmentId ||
             (!!selectedDepartment &&
@@ -431,7 +438,11 @@ export class LeaveService {
     query: ListLeaveRequestQueryDto,
   ): Promise<{ filename: string; content: string }> {
     try {
-      const where = this.buildRequestWhere(organizationId, query);
+      const where = this.buildRequestWhere(
+        organizationId,
+        query,
+        await MssContext.employeeIds(),
+      );
       const requests = await this.leaveRequestRepository.findAll(where, {
         createdAt: -1,
       });
@@ -784,8 +795,14 @@ export class LeaveService {
   private buildRequestWhere(
     organizationId: string,
     query: ListLeaveRequestQueryDto,
+    reportIds: string[] | null = null,
   ): MongoFilter {
     const conditions: Record<string, unknown>[] = [{ organizationId }];
+
+    // An MSS admin only sees their direct reports' requests.
+    if (reportIds) {
+      conditions.push({ employeeId: { $in: reportIds } });
+    }
 
     if (query.status) {
       conditions.push({ status: query.status });
@@ -838,6 +855,8 @@ export class LeaveService {
         status: HttpStatus.NOT_FOUND,
       });
     }
+
+    await MssContext.assertEmployee((request as LeaveRequestDocument).employeeId);
 
     return request as LeaveRequestDocument;
   }

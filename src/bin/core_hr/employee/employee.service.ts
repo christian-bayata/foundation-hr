@@ -38,6 +38,7 @@ import {
 } from './interface/employee.interface';
 import { EmployeeUtility } from './repository/employee.utility';
 import { OrganizationRepository } from '../organization/repository/organization.repository';
+import { MssContext } from '../../../common/mss/mss-context';
 import { SystemRole } from '../../generic/auth/enum/role.enum';
 import { EmployeeAcceptInviteDto } from './dto/invite-employees.dto';
 import { EmployeeSetPasswordDto } from './dto/set-password.dto';
@@ -356,8 +357,9 @@ export class EmployeeService {
   }
 
   /**
-   * @Responsibility: Check that a supervisor being assigned is a company admin
-   * of the organization. A blank value clears the assignment.
+   * @Responsibility: Check that a supervisor being assigned is an admin of the
+   * organization (holds an active role there), so Dept Managers and other MSS
+   * admins can supervise too. A blank value clears the assignment.
    *
    * @throws {404} Supervisor not found
    */
@@ -373,14 +375,7 @@ export class EmployeeService {
           organizationId,
         )
       : [];
-    const isAdmin = assignments.filter(grantsAccess).some((assignment) => {
-      const role = assignment.roleId as unknown as RoleDocument;
-      return (
-        assignment.isCompanyAdmin ||
-        role?.parentSystemRole === SystemRole.COMPANY_OWNER ||
-        role?.parentSystemRole === SystemRole.HR_ADMIN
-      );
-    });
+    const isAdmin = assignments.filter(grantsAccess).length > 0;
 
     if (!isAdmin) {
       AppResponse.error({
@@ -645,6 +640,14 @@ export class EmployeeService {
       const emails = [
         ...new Set(invitees.map((email) => email.trim().toLowerCase())),
       ];
+
+      // An MSS admin may only invite their own direct reports.
+      if (await MssContext.scope()) {
+        for (const email of emails) {
+          const invitee = await this.employeeRepository.findByEmail(email);
+          await MssContext.assertEmployee(invitee ? String(invitee._id) : null);
+        }
+      }
 
       const result = {
         invited: [] as { email: string; inviteId?: string }[],

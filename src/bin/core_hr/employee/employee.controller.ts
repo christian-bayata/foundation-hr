@@ -50,6 +50,7 @@ import {
   listEmployeeQuerySchema,
 } from './dto/employee.schemas';
 import { ListEmployeesQueryDto } from './dto/list-employees.dto';
+import { MssContext } from '../../../common/mss/mss-context';
 import { SystemRole } from '../../generic/auth/enum/role.enum';
 
 @Controller('employees')
@@ -65,6 +66,7 @@ export class EmployeeController {
     @Body() createEmployeeDto: CreateEmployeeDto,
   ) {
     createEmployeeDto.req = req;
+    await this.scopeSupervisor(createEmployeeDto, true);
     const data = await this.employeeService.createEmployee(createEmployeeDto);
 
     return AppResponse.success(
@@ -81,8 +83,11 @@ export class EmployeeController {
     @Req() req: IRequest,
     @Query() query: ListEmployeesQueryDto,
   ) {
+    const scope = await MssContext.scope();
     const data = await this.employeeService.listEmployees({
       ...query,
+      // An MSS admin only sees their direct reports.
+      ...(scope ? { supervisorId: scope.supervisorId } : {}),
       organizationId: req.user?.organizationId,
     });
 
@@ -109,6 +114,7 @@ export class EmployeeController {
     @Param('employeeId', new JoiValidationPipe(inviteIdParamSchema))
     employeeId: string,
   ) {
+    await MssContext.assertEmployee(employeeId);
     const data = await this.employeeService.getEmployee(employeeId);
 
     return AppResponse.success('Employee retrieved successfully', 200, data);
@@ -125,6 +131,8 @@ export class EmployeeController {
     createEmployeeDto: CreateEmployeeDto,
   ) {
     createEmployeeDto.req = req;
+    await MssContext.assertEmployee(employeeId);
+    await this.scopeSupervisor(createEmployeeDto, false);
     const data = await this.employeeService.saveDraft(
       employeeId,
       createEmployeeDto,
@@ -148,6 +156,11 @@ export class EmployeeController {
     employeeId: string,
     @Body() updateEmployeeDto: UpdateEmployeeDto,
   ) {
+    // Editing your own record is self-service, not an admin action.
+    if (employeeId !== user.employeeId) {
+      await MssContext.assertEmployee(employeeId);
+      await this.scopeSupervisor(updateEmployeeDto, false);
+    }
     const data = await this.employeeService.updateEmployeeDetails(
       employeeId,
       updateEmployeeDto,
@@ -168,6 +181,7 @@ export class EmployeeController {
     @CurrentUser() user: ICurrentUser,
     @Param('employeeId') employeeId: string,
   ) {
+    await MssContext.assertEmployee(employeeId);
     const data = await this.employeeService.suspendEmployee(
       employeeId,
       user.organizationId as string,
@@ -184,6 +198,7 @@ export class EmployeeController {
     @CurrentUser() user: ICurrentUser,
     @Param('employeeId') employeeId: string,
   ) {
+    await MssContext.assertEmployee(employeeId);
     const data = await this.employeeService.reactivateEmployee(
       employeeId,
       user.organizationId as string,
@@ -343,5 +358,25 @@ export class EmployeeController {
       200,
       data,
     );
+  }
+
+  /**
+   * Keep an MSS admin's writes inside their own team: a new employee goes under
+   * them, and nobody can be handed to another supervisor.
+   */
+  private async scopeSupervisor(
+    dto: { supervisorId?: string | null },
+    assignOnCreate: boolean,
+  ): Promise<void> {
+    const scope = await MssContext.scope();
+    if (!scope) return;
+
+    if (assignOnCreate && dto.supervisorId === undefined) {
+      dto.supervisorId = scope.supervisorId;
+      return;
+    }
+    if (dto.supervisorId !== undefined) {
+      await MssContext.assertOwnSupervisor(dto.supervisorId);
+    }
   }
 }

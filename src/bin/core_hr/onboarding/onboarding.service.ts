@@ -1,4 +1,5 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import { MssContext } from '../../../common/mss/mss-context';
 import { AppResponse } from '../../../common/response/app-response';
 import {
   AddEmployeeOnboardingDto,
@@ -63,6 +64,7 @@ export class OnboardingService {
     user?: ICurrentUser,
   ) {
     try {
+      await MssContext.assertEmployee(dto.employeeId);
       const employee =
         (await this.employeeRepository.findById(dto.employeeId)) ??
         AppResponse.error({
@@ -171,6 +173,7 @@ export class OnboardingService {
     user?: ICurrentUser,
   ) {
     try {
+      await MssContext.assertEmployee(dto.employeeId);
       const employee =
         (await this.employeeRepository.findById(dto.employeeId)) ??
         AppResponse.error({
@@ -261,6 +264,7 @@ export class OnboardingService {
     user?: ICurrentUser,
   ) {
     try {
+      await MssContext.assertEmployee(dto.employeeId);
       const employee =
         (await this.employeeRepository.findById(dto.employeeId)) ??
         AppResponse.error({
@@ -377,6 +381,7 @@ export class OnboardingService {
     dto: RetrieveEmployeeOnboardingDto,
   ) {
     try {
+      await MssContext.assertEmployee(dto.employeeId);
       const employee =
         (await this.employeeRepository.findById(dto.employeeId)) ??
         AppResponse.error({
@@ -500,6 +505,7 @@ export class OnboardingService {
     user?: ICurrentUser,
   ) {
     try {
+      await MssContext.assertEmployee(employeeId);
       const employee =
         (await this.employeeRepository.findById(employeeId)) ??
         AppResponse.error({
@@ -641,10 +647,19 @@ export class OnboardingService {
       const batch = query.batch ?? 1;
       const limit = query.limit ?? 10;
 
-      const [employees, jobTitles] = await Promise.all([
+      // An MSS admin only sees their direct reports.
+      const reportIds = await MssContext.employeeIds();
+
+      const [allEmployees, jobTitles] = await Promise.all([
         this.employeeRepository.findByOrganization(organizationId),
         this.jobTitleRepository.findByOrganization(organizationId, 'code name'),
       ]);
+
+      const employees = reportIds
+        ? allEmployees.filter((employee) =>
+            reportIds.includes(String(employee._id)),
+          )
+        : allEmployees;
 
       const jobTitleByCode = new Map(
         jobTitles.map((jobTitle) => [jobTitle.code, jobTitle]),

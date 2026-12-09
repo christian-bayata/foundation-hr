@@ -1,4 +1,5 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import { MssContext } from '../../../common/mss/mss-context';
 import { QueryFilter, Types } from 'mongoose';
 import type { CurrentUser as ICurrentUser } from '../../../common';
 import { AppResponse } from '../../../common/response/app-response';
@@ -642,6 +643,7 @@ export class OffboardingService {
     form: ExitFormInput,
     initiatedBy: ExitInitiatedBy,
   ) {
+    await MssContext.assertEmployee(employeeId);
     const employee =
       (await this.employeeRepository.findById(employeeId)) ??
       AppResponse.error({
@@ -1505,11 +1507,15 @@ export class OffboardingService {
       const exitReasonId = query.exitReasonId?.trim() || null;
       const departmentCode = query.departmentCode?.trim() || null;
 
-      const [requests, employees, departments, settings] = await Promise.all([
+      // An MSS admin's figures only cover their direct reports.
+      const reportIds = await MssContext.employeeIds();
+
+      const [requests, allEmployees, departments, settings] = await Promise.all([
         this.requestRepository.findAll(
           {
             organizationId,
             requestType: RequestType.EMPLOYEE_TERMINATION,
+            ...(reportIds && { employeeId: { $in: reportIds } }),
             ...(departmentCode && {
               'employee.departmentCode': departmentCode,
             }),
@@ -1526,6 +1532,11 @@ export class OffboardingService {
         ),
         this.getOffboardingSettings(organizationId),
       ]);
+      const employees = reportIds
+        ? allEmployees.filter((employee) =>
+            reportIds.includes(String(employee._id)),
+          )
+        : allEmployees;
       const requestIds = requests.map((request) => String(request._id));
       const trackings = await this.exitTrackingRepository.findByRequestIds(
         organizationId,
@@ -1794,6 +1805,12 @@ export class OffboardingService {
       { organizationId },
       { requestType: RequestType.EMPLOYEE_TERMINATION },
     ];
+
+    // An MSS admin only sees their direct reports' exits.
+    const reportIds = await MssContext.employeeIds();
+    if (reportIds) {
+      conditions.push({ employeeId: { $in: reportIds } });
+    }
 
     if (query.employeeId) {
       conditions.push({ employeeId: query.employeeId });
@@ -2722,6 +2739,8 @@ export class OffboardingService {
         status: HttpStatus.BAD_REQUEST,
       });
     }
+
+    await MssContext.assertEmployee(request!.employeeId);
 
     return request!;
   }
