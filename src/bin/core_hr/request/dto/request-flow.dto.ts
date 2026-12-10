@@ -37,6 +37,13 @@ import {
   WEEKLY_DIGEST_OPTIONS,
 } from '../util/reminder-policy';
 import type { ReminderPolicy } from '../util/reminder-policy';
+import {
+  ALLOW_EXPORT_OPTIONS,
+  KEEP_COMPLETED_YEARS_OPTIONS,
+  KEEP_WITHDRAWN_MONTHS_OPTIONS,
+  RESTRICTED_VISIBLE_TO_OPTIONS,
+} from '../util/visibility-policy';
+import type { VisibilityPolicy } from '../util/visibility-policy';
 
 export class RequestQueueQueryDto {
   @IsOptional()
@@ -711,33 +718,29 @@ export class UpdateTemplatesConfigDto {
 }
 
 export class UpdateVisibilityPolicyDto {
-  @IsOptional()
-  @IsString()
-  restrictedVisibility?: string;
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(RESTRICTED_VISIBLE_TO_OPTIONS)
+  restrictedVisibleTo?: VisibilityPolicy['restrictedVisibleTo'];
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsBoolean()
-  hideFromDirectory?: boolean;
+  hideRestrictedFromLists?: boolean;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsBoolean()
-  logEveryView?: boolean;
+  logViews?: boolean;
 
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  completedRetentionYears?: number;
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(KEEP_COMPLETED_YEARS_OPTIONS)
+  keepCompletedYears?: VisibilityPolicy['keepCompletedYears'];
 
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  withdrawnRetentionMonths?: number;
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(KEEP_WITHDRAWN_MONTHS_OPTIONS)
+  keepWithdrawnMonths?: VisibilityPolicy['keepWithdrawnMonths'];
 
-  @IsOptional()
-  @IsBoolean()
-  hrAdminOnlyExport?: boolean;
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(ALLOW_EXPORT_OPTIONS)
+  allowExport?: VisibilityPolicy['allowExport'];
 }
 
 export class RequestLogQueryDto {

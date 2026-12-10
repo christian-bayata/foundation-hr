@@ -1,4 +1,5 @@
 import type { ReminderPolicy } from '../util/reminder-policy';
+import type { VisibilityPolicy } from '../util/visibility-policy';
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
 import { SystemRole } from '../../../generic/auth/enum/role.enum';
@@ -280,23 +281,23 @@ export class RequestDelegationSettings {
 
 @Schema({ _id: false })
 export class RequestVisibilitySettings {
-  @Prop({ type: String, default: 'raisers_approvers_hr' })
-  restrictedVisibility: string;
+  @Prop({ type: String, default: 'raiser_approvers_hr' })
+  restrictedVisibleTo: VisibilityPolicy['restrictedVisibleTo'];
 
   @Prop({ type: Boolean, default: true })
-  hideFromDirectory: boolean;
+  hideRestrictedFromLists: boolean;
 
   @Prop({ type: Boolean, default: true })
-  logEveryView: boolean;
+  logViews: boolean;
 
-  @Prop({ type: Number, default: 7 })
-  completedRetentionYears: number;
+  @Prop({ type: String, default: '7' })
+  keepCompletedYears: VisibilityPolicy['keepCompletedYears'];
 
-  @Prop({ type: Number, default: 12 })
-  withdrawnRetentionMonths: number;
+  @Prop({ type: String, default: '12' })
+  keepWithdrawnMonths: VisibilityPolicy['keepWithdrawnMonths'];
 
-  @Prop({ type: Boolean, default: true })
-  hrAdminOnlyExport: boolean;
+  @Prop({ type: String, default: 'hr' })
+  allowExport: VisibilityPolicy['allowExport'];
 }
 
 @Schema({ _id: false })
@@ -341,8 +342,9 @@ export class RequestSettings {
   @Prop({ type: RequestDelegationSettings, default: {} })
   delegation: RequestDelegationSettings;
 
+  // Replaces the old `visibility` field, like `reminderPolicy` above.
   @Prop({ type: RequestVisibilitySettings, default: {} })
-  visibility: RequestVisibilitySettings;
+  visibilityPolicy: RequestVisibilitySettings;
 
   @Prop({ type: [RequestTemplateSettings], default: [] })
   templates: RequestTemplateSettings[];

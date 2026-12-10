@@ -88,6 +88,8 @@ import {
 import { RequestRepository } from './repository/request.repository';
 import { DEFAULT_REMINDER_POLICY } from './util/reminder-policy';
 import type { ReminderPolicy } from './util/reminder-policy';
+import { DEFAULT_VISIBILITY_POLICY } from './util/visibility-policy';
+import type { VisibilityPolicy } from './util/visibility-policy';
 import { RequestLetterService } from './request-letter.service';
 import { emptyTemplateTokens } from './util/template-tokens';
 
@@ -207,7 +209,7 @@ export class RequestFlowService {
         submittedAt: null,
         completedAt: null,
         closedAt: null,
-        visibility: await this.buildVisibility(organizationId, dto.requestType),
+        visibility: await this.buildVisibility(organizationId),
       };
 
       let request: EmployeeRequestDocument;
@@ -301,7 +303,7 @@ export class RequestFlowService {
         steps,
         completedAt: null,
         closedAt: null,
-        visibility: await this.buildVisibility(organizationId, dto.requestType),
+        visibility: await this.buildVisibility(organizationId),
         pipPlan:
           dto.requestType === RequestType.PERFORMANCE_IMPROVEMENT_PLAN
             ? {
@@ -563,7 +565,7 @@ export class RequestFlowService {
       const request = await this.getRequestOrFail(organizationId, requestId);
       this.assertCanAccessRequest(request, user);
       const settings = await this.settingsRepository.ensure(organizationId);
-      if (settings.visibility?.logEveryView !== false) {
+      if (this.toVisibilityView(settings).logViews) {
         await this.viewLogRepository.create({
           organizationId,
           requestId: String(request._id),
@@ -1128,21 +1130,22 @@ export class RequestFlowService {
         await this.settingsRepository.ensure(organizationId),
       );
       const settings = await this.settingsRepository.update(organizationId, {
-        visibility: {
+        visibilityPolicy: {
           ...current.visibility,
           ...Object.fromEntries(
             Object.entries(dto).filter(([, value]) => value !== undefined),
           ),
         },
       });
+      const policy = this.toVisibilityView(settings);
       await Promise.all(
         (await this.requestRepository.findAll({ organizationId } as MongoFilter, {})).map(
           (request) =>
             this.requestRepository.updateById(String(request._id), {
               visibility: {
-                restricted: settings.visibility.restrictedVisibility !== 'all',
-                hiddenFromDirectory: settings.visibility.hideFromDirectory,
-                logViews: settings.visibility.logEveryView,
+                restricted: true,
+                hiddenFromDirectory: policy.hideRestrictedFromLists,
+                logViews: policy.logViews,
                 retentionUntil: null,
               },
             }),
@@ -2439,15 +2442,18 @@ export class RequestFlowService {
     }));
   }
 
-  private buildVisibility(organizationId: string, requestType: RequestType) {
-    return this.settingsRepository.ensure(organizationId).then((settings) => ({
-      restricted:
-        settings.visibility?.restrictedVisibility !== 'all' ||
-        getRequestFormDefinition(requestType).restricted === true,
-      hiddenFromDirectory: settings.visibility?.hideFromDirectory ?? true,
-      logViews: settings.visibility?.logEveryView ?? true,
-      retentionUntil: null,
-    }));
+  private buildVisibility(organizationId: string) {
+    return this.settingsRepository.ensure(organizationId).then((settings) => {
+      const policy = this.toVisibilityView(settings);
+
+      // Every option limits who can see a request.
+      return {
+        restricted: true,
+        hiddenFromDirectory: policy.hideRestrictedFromLists,
+        logViews: policy.logViews,
+        retentionUntil: null,
+      };
+    });
   }
 
   private async resolveEmployeeId(
@@ -2975,6 +2981,17 @@ export class RequestFlowService {
     };
   }
 
+  private toVisibilityView(settings: RequestSettings): VisibilityPolicy {
+    const stored = settings.visibilityPolicy;
+    const keys = Object.keys(
+      DEFAULT_VISIBILITY_POLICY,
+    ) as (keyof VisibilityPolicy)[];
+
+    return Object.fromEntries(
+      keys.map((key) => [key, stored?.[key] ?? DEFAULT_VISIBILITY_POLICY[key]]),
+    ) as unknown as VisibilityPolicy;
+  }
+
   private toReminderView(settings: RequestSettings): ReminderPolicy {
     const stored = settings.reminderPolicy;
     const keys = Object.keys(DEFAULT_REMINDER_POLICY) as (keyof ReminderPolicy)[];
@@ -3022,17 +3039,7 @@ export class RequestFlowService {
           settings.delegation?.autoDelegateOnLeave ?? false,
         recordOnRequest: settings.delegation?.recordOnRequest ?? true,
       } satisfies RequestDelegationSettings,
-      visibility: {
-        restrictedVisibility:
-          settings.visibility?.restrictedVisibility ?? 'raisers_approvers_hr',
-        hideFromDirectory: settings.visibility?.hideFromDirectory ?? true,
-        logEveryView: settings.visibility?.logEveryView ?? true,
-        completedRetentionYears:
-          settings.visibility?.completedRetentionYears ?? 7,
-        withdrawnRetentionMonths:
-          settings.visibility?.withdrawnRetentionMonths ?? 12,
-        hrAdminOnlyExport: settings.visibility?.hrAdminOnlyExport ?? true,
-      },
+      visibility: this.toVisibilityView(settings),
       templates: (settings.templates ?? []).map((template) =>
         this.toTemplateView(template),
       ),

@@ -301,4 +301,25 @@ describe('RequestFlowService settings', () => {
       expect(settingsRepository.update).not.toHaveBeenCalled();
     });
   });
+
+  describe('visibility policy', () => {
+    it('gives defaults to an org with only the old visibility values', async () => {
+      settingsRepository.ensure.mockResolvedValue({
+        templates: [],
+        visibility: { completedRetentionYears: 2 },
+      });
+      typeConfigRepository.findByOrganization.mockResolvedValue([]);
+
+      const settings = await service.getSettings(ORG_ID);
+
+      expect(settings.visibility).toEqual({
+        restrictedVisibleTo: 'raiser_approvers_hr',
+        hideRestrictedFromLists: true,
+        logViews: true,
+        keepCompletedYears: '7',
+        keepWithdrawnMonths: '12',
+        allowExport: 'hr',
+      });
+    });
+  });
 });

@@ -400,7 +400,8 @@ export class RequestFlowSettingsController {
   @HttpCode(HttpStatus.OK)
   async updateVisibility(
     @CurrentUser() user: ICurrentUser,
-    @Body() dto: UpdateVisibilityPolicyDto,
+    @Body(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
+    dto: UpdateVisibilityPolicyDto,
   ) {
     const data = await this.requestFlowService.updateVisibilityPolicy(
       user.organizationId!,
