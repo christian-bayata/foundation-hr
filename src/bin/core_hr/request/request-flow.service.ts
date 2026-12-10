@@ -86,6 +86,8 @@ import {
   RequestViewLogRepository,
 } from './repository/request-flow.repository';
 import { RequestRepository } from './repository/request.repository';
+import { DEFAULT_REMINDER_POLICY } from './util/reminder-policy';
+import type { ReminderPolicy } from './util/reminder-policy';
 import { RequestLetterService } from './request-letter.service';
 import { emptyTemplateTokens } from './util/template-tokens';
 
@@ -263,7 +265,7 @@ export class RequestFlowService {
         dto.workflowId,
       );
       const now = new Date();
-      const dueAt = this.addDays(now, settings.reminder?.slaWorkingDays ?? 3);
+      const dueAt = this.addDays(now, settings.reminderPolicy?.slaWorkingDays ?? 3);
       const steps = this.buildSteps(workflow, employee, dto.direction, settings, now);
       const attachments = this.buildAttachments(dto.attachments, user, now);
       const requestNumber = await this.counterRepository.next(organizationId);
@@ -1074,13 +1076,16 @@ export class RequestFlowService {
       const current = this.toSettingsView(
         await this.settingsRepository.ensure(organizationId),
       );
+      const reminderPolicy = {
+        ...current.reminder,
+        ...Object.fromEntries(
+          Object.entries(dto).filter(([, value]) => value !== undefined),
+        ),
+      } as ReminderPolicy;
+      this.assertReminderOrder(reminderPolicy);
+
       const settings = await this.settingsRepository.update(organizationId, {
-        reminder: {
-          ...current.reminder,
-          ...Object.fromEntries(
-            Object.entries(dto).filter(([, value]) => value !== undefined),
-          ),
-        },
+        reminderPolicy,
       });
       return this.toSettingsView(settings).reminder;
     } catch (error: any) {
@@ -1186,7 +1191,8 @@ export class RequestFlowService {
             null,
             `${REQUEST_TYPE_LABELS[request.requestType]} request reminder sent`,
           );
-          if (settings.reminder?.notifyRequester !== false) {
+          const policy = this.toReminderView(settings);
+          if (policy.notifyRequester === 'every') {
             await this.notify(
               request,
               NotificationType.REQUEST_STEP_UPDATED,
@@ -1197,8 +1203,10 @@ export class RequestFlowService {
               request.createdBy?.userId,
             );
           }
-          if (settings.reminder?.escalateToNextApprover) {
+          if (policy.escalation === 'next') {
             await this.escalateInternal(organizationId, request, null);
+          } else if (policy.escalation === 'hr') {
+            await this.escalateToHr(request);
           }
         }
       }
@@ -2004,6 +2012,27 @@ export class RequestFlowService {
     return updated;
   }
 
+  /** Tells HR admins, leaving the request with its current approver. */
+  private async escalateToHr(request: EmployeeRequestDocument) {
+    const now = new Date();
+    const updated = (await this.requestRepository.updateById(
+      String(request._id),
+      {
+        lastEscalatedAt: now,
+        lastActivityAt: now,
+        escalationCount: (request.escalationCount ?? 0) + 1,
+      },
+    ))!;
+    await this.notify(
+      updated,
+      NotificationType.REQUEST_STEP_UPDATED,
+      NotificationActionType.APPROVE,
+      NotificationResolution.PENDING,
+      null,
+      `${REQUEST_TYPE_LABELS[request.requestType]} request was escalated to HR`,
+    );
+  }
+
   private async applyDecision(
     organizationId: string,
     user: ICurrentUser,
@@ -2279,7 +2308,7 @@ export class RequestFlowService {
             }),
           );
 
-    const dueDays = settings.reminder?.slaWorkingDays ?? 3;
+    const dueDays = settings.reminderPolicy?.slaWorkingDays ?? 3;
     return source.map((step, index) => {
       const assignee = this.resolveStepAssignee(step, employee);
       return {
@@ -2946,16 +2975,45 @@ export class RequestFlowService {
     };
   }
 
+  private toReminderView(settings: RequestSettings): ReminderPolicy {
+    const stored = settings.reminderPolicy;
+    const keys = Object.keys(DEFAULT_REMINDER_POLICY) as (keyof ReminderPolicy)[];
+
+    // `??` would turn a reminder that is switched off (null) back on.
+    return Object.fromEntries(
+      keys.map((key) => [
+        key,
+        stored?.[key] === undefined ? DEFAULT_REMINDER_POLICY[key] : stored[key],
+      ]),
+    ) as unknown as ReminderPolicy;
+  }
+
+  private assertReminderOrder(policy: ReminderPolicy): void {
+    const {
+      slaWorkingDays: sla,
+      firstReminderAfterDays: first,
+      secondReminderAfterDays: second,
+    } = policy;
+    let message: string | null = null;
+
+    if (first !== null && first >= sla) {
+      message = 'firstReminderAfterDays must be less than slaWorkingDays';
+    } else if (second !== null && first === null) {
+      message =
+        'secondReminderAfterDays must be null when firstReminderAfterDays is null';
+    } else if (second !== null && (second <= first! || second >= sla)) {
+      message =
+        'secondReminderAfterDays must be greater than firstReminderAfterDays and less than slaWorkingDays';
+    }
+
+    if (message) {
+      AppResponse.error({ message, status: HttpStatus.BAD_REQUEST });
+    }
+  }
+
   private toSettingsView(settings: RequestSettings) {
     return {
-      reminder: {
-        slaWorkingDays: settings.reminder?.slaWorkingDays ?? 3,
-        remindersAfterDays: settings.reminder?.remindersAfterDays ?? [1, 2],
-        escalateToNextApprover:
-          settings.reminder?.escalateToNextApprover ?? true,
-        notifyRequester: settings.reminder?.notifyRequester ?? true,
-        weeklyHrDigest: settings.reminder?.weeklyHrDigest ?? 'monday 08:00',
-      },
+      reminder: this.toReminderView(settings),
       delegation: {
         allowDelegation: settings.delegation?.allowDelegation ?? true,
         whoCanDelegate: settings.delegation?.whoCanDelegate ?? [],

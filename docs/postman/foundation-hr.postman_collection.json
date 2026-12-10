@@ -15,7 +15,7 @@
             "exec": [
               "const data = pm.response.json().data || {};",
               "const auth = data.employeeAuth || data.adminAuth;",
-              "if (auth) { pm.collectionVariables.set('accessToken', auth.accessToken); }"
+              "if (auth) { pm.environment.set('0_AUTH', auth.accessToken); }"
             ]
           }
         }
@@ -41,9 +41,9 @@
           }
         },
         "url": {
-          "raw": "{{baseUrl}}/auth/login",
+          "raw": "{{FOUNDATION_HR_STAGING_URL}}/auth/login",
           "host": [
-            "{{baseUrl}}"
+            "{{FOUNDATION_HR_STAGING_URL}}"
           ],
           "path": [
             "auth",
@@ -64,9 +64,9 @@
           }
         ],
         "url": {
-          "raw": "{{baseUrl}}/setting/request-management/templates-config/retrieve",
+          "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/request-management/templates-config/retrieve",
           "host": [
-            "{{baseUrl}}"
+            "{{FOUNDATION_HR_STAGING_URL}}"
           ],
           "path": [
             "setting",
@@ -92,9 +92,9 @@
           }
         ],
         "url": {
-          "raw": "{{baseUrl}}/setting/request-management/templates-config/update",
+          "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/request-management/templates-config/update",
           "host": [
-            "{{baseUrl}}"
+            "{{FOUNDATION_HR_STAGING_URL}}"
           ],
           "path": [
             "setting",
@@ -125,9 +125,9 @@
           }
         ],
         "url": {
-          "raw": "{{baseUrl}}/employees/suspend/{{employeeId}}",
+          "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/suspend/{{employeeId}}",
           "host": [
-            "{{baseUrl}}"
+            "{{FOUNDATION_HR_STAGING_URL}}"
           ],
           "path": [
             "employees",
@@ -148,9 +148,9 @@
           }
         ],
         "url": {
-          "raw": "{{baseUrl}}/employees/reactivate/{{employeeId}}",
+          "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/reactivate/{{employeeId}}",
           "host": [
-            "{{baseUrl}}"
+            "{{FOUNDATION_HR_STAGING_URL}}"
           ],
           "path": [
             "employees",
@@ -171,9 +171,9 @@
           }
         ],
         "url": {
-          "raw": "{{baseUrl}}/employees/status-summary",
+          "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/status-summary",
           "host": [
-            "{{baseUrl}}"
+            "{{FOUNDATION_HR_STAGING_URL}}"
           ],
           "path": [
             "employees",
@@ -188,26 +188,18 @@
     "bearer": [
       {
         "key": "token",
-        "value": "{{accessToken}}",
+        "value": "{{0_AUTH}}",
         "type": "string"
       }
     ]
   },
   "variable": [
     {
-      "key": "baseUrl",
-      "value": "http://localhost:6030/api/v1"
-    },
-    {
       "key": "email",
       "value": ""
     },
     {
       "key": "password",
-      "value": ""
-    },
-    {
-      "key": "accessToken",
       "value": ""
     },
     {

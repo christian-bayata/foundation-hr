@@ -5,6 +5,7 @@ import {
   IsBoolean,
   IsDateString,
   IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsNumber,
@@ -16,6 +17,7 @@ import {
   MaxLength,
   Min,
   ValidateNested,
+  ValidateIf,
 } from 'class-validator';
 import { SystemRole } from '../../../generic/auth/enum/role.enum';
 import {
@@ -27,6 +29,14 @@ import {
 } from '../../../generic/setting/request-management/enum/request-management.enum';
 import { RequestDirection, RequestStepActionKind } from '../enum/request-flow.enum';
 import { EmployeeRequestStatus } from '../enum/request.enum';
+import {
+  ESCALATION_OPTIONS,
+  NOTIFY_REQUESTER_OPTIONS,
+  REMINDER_AFTER_DAYS,
+  SLA_WORKING_DAYS,
+  WEEKLY_DIGEST_OPTIONS,
+} from '../util/reminder-policy';
+import type { ReminderPolicy } from '../util/reminder-policy';
 
 export class RequestQueueQueryDto {
   @IsOptional()
@@ -553,29 +563,31 @@ export class ToggleRequestTypeDto {
   enabled: boolean;
 }
 
+// Fields are optional, but only the reminder fields may be set to null.
 export class UpdateReminderPolicyDto {
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(SLA_WORKING_DAYS)
   slaWorkingDays?: number;
 
   @IsOptional()
-  @IsArray()
-  @IsInt({ each: true })
-  remindersAfterDays?: number[];
+  @IsIn(REMINDER_AFTER_DAYS)
+  firstReminderAfterDays?: number | null;
 
   @IsOptional()
-  @IsBoolean()
-  escalateToNextApprover?: boolean;
+  @IsIn(REMINDER_AFTER_DAYS)
+  secondReminderAfterDays?: number | null;
 
-  @IsOptional()
-  @IsBoolean()
-  notifyRequester?: boolean;
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(ESCALATION_OPTIONS)
+  escalation?: ReminderPolicy['escalation'];
 
-  @IsOptional()
-  @IsString()
-  weeklyHrDigest?: string;
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(NOTIFY_REQUESTER_OPTIONS)
+  notifyRequester?: ReminderPolicy['notifyRequester'];
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(WEEKLY_DIGEST_OPTIONS)
+  weeklyHrDigest?: ReminderPolicy['weeklyHrDigest'];
 }
 
 export class RunReminderDto {

@@ -246,4 +246,59 @@ describe('RequestFlowService settings', () => {
       });
     });
   });
+
+  describe('reminder policy', () => {
+    beforeEach(() => {
+      settingsRepository.update.mockImplementation(async (_org, data: any) => ({
+        templates: [],
+        ...data,
+      }));
+    });
+
+    it('gives defaults to an org with only the old reminder values', async () => {
+      settingsRepository.ensure.mockResolvedValue({
+        templates: [],
+        reminder: { slaWorkingDays: 10 },
+      });
+      typeConfigRepository.findByOrganization.mockResolvedValue([]);
+
+      const settings = await service.getSettings(ORG_ID);
+
+      expect(settings.reminder).toEqual({
+        slaWorkingDays: 3,
+        firstReminderAfterDays: 1,
+        secondReminderAfterDays: 2,
+        escalation: 'next',
+        notifyRequester: 'every',
+        weeklyHrDigest: 'monday',
+      });
+    });
+
+    it('keeps a reminder that is switched off as null', async () => {
+      settingsRepository.ensure.mockResolvedValue({ templates: [] });
+
+      await expect(
+        service.updateReminderPolicy(ORG_ID, {
+          firstReminderAfterDays: null,
+          secondReminderAfterDays: null,
+        }),
+      ).resolves.toMatchObject({
+        firstReminderAfterDays: null,
+        secondReminderAfterDays: null,
+      });
+    });
+
+    it.each([
+      [{ slaWorkingDays: 1 }],
+      [{ firstReminderAfterDays: null }],
+      [{ secondReminderAfterDays: 4 }],
+    ])('rejects %o against the default policy', async (change) => {
+      settingsRepository.ensure.mockResolvedValue({ templates: [] });
+
+      await expect(
+        service.updateReminderPolicy(ORG_ID, change),
+      ).rejects.toThrow();
+      expect(settingsRepository.update).not.toHaveBeenCalled();
+    });
+  });
 });

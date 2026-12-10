@@ -9,6 +9,7 @@ import {
   Post,
   Query,
   UseGuards,
+  ValidationPipe,
 } from '@nestjs/common';
 import { RequiresModule } from '../../../common/decorators/requires-module.decorator';
 import { PermissionModule } from '../../generic/auth/enum/module.enum';
@@ -209,7 +210,9 @@ export class RequestFlowSettingsController {
   @HttpCode(HttpStatus.OK)
   async updateReminderPolicy(
     @CurrentUser() user: ICurrentUser,
-    @Body() dto: UpdateReminderPolicyDto,
+    // Unknown fields (including the retired ones) are refused, not dropped.
+    @Body(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
+    dto: UpdateReminderPolicyDto,
   ) {
     const data = await this.requestFlowService.updateReminderPolicy(
       user.organizationId!,

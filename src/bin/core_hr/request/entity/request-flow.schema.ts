@@ -1,3 +1,4 @@
+import type { ReminderPolicy } from '../util/reminder-policy';
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
 import { SystemRole } from '../../../generic/auth/enum/role.enum';
@@ -242,17 +243,21 @@ export class RequestReminderSettings {
   @Prop({ type: Number, default: 3 })
   slaWorkingDays: number;
 
-  @Prop({ type: [Number], default: [1, 2] })
-  remindersAfterDays: number[];
+  // null means that reminder is off.
+  @Prop({ type: Number, default: 1 })
+  firstReminderAfterDays: number | null;
 
-  @Prop({ type: Boolean, default: true })
-  escalateToNextApprover: boolean;
+  @Prop({ type: Number, default: 2 })
+  secondReminderAfterDays: number | null;
 
-  @Prop({ type: Boolean, default: true })
-  notifyRequester: boolean;
+  @Prop({ type: String, default: 'next' })
+  escalation: ReminderPolicy['escalation'];
 
-  @Prop({ type: String, default: 'monday 08:00' })
-  weeklyHrDigest: string;
+  @Prop({ type: String, default: 'every' })
+  notifyRequester: ReminderPolicy['notifyRequester'];
+
+  @Prop({ type: String, default: 'monday' })
+  weeklyHrDigest: ReminderPolicy['weeklyHrDigest'];
 }
 
 @Schema({ _id: false })
@@ -328,8 +333,10 @@ export class RequestSettings {
   @Prop({ type: String, required: true, unique: true })
   organizationId: string;
 
+  // Replaces the old `reminder` field, so every organisation starts from the
+  // defaults without a migration.
   @Prop({ type: RequestReminderSettings, default: {} })
-  reminder: RequestReminderSettings;
+  reminderPolicy: RequestReminderSettings;
 
   @Prop({ type: RequestDelegationSettings, default: {} })
   delegation: RequestDelegationSettings;
