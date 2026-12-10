@@ -13,7 +13,6 @@ import { NotificationService } from '../../generic/notification/notification.ser
 import { SystemRole } from '../../generic/auth/enum/role.enum';
 import {
   ApproverRole,
-  DocumentSignatureRequirement,
   REQUEST_TYPE_LABELS,
   RequestType,
   RequestTypeDirection,
@@ -46,6 +45,7 @@ import {
   UpdateReminderPolicyDto,
   UpdateRequestDelegationDto,
   UpdateRequestTypeDto,
+  UpdateTemplatesConfigDto,
   UpdateVisibilityPolicyDto,
 } from './dto/request-flow.dto';
 import {
@@ -58,6 +58,7 @@ import {
   RequestDelegationSettings,
   RequestDocumentDocument,
   RequestSettings,
+  RequestTemplateSettings,
 } from './entity/request-flow.schema';
 import {
   RequestActivityType,
@@ -85,6 +86,8 @@ import {
   RequestViewLogRepository,
 } from './repository/request-flow.repository';
 import { RequestRepository } from './repository/request.repository';
+import { RequestLetterService } from './request-letter.service';
+import { emptyTemplateTokens } from './util/template-tokens';
 
 type FlowAction =
   | 'approve'
@@ -163,6 +166,8 @@ export class RequestFlowService {
     private readonly requestFormValidator: RequestFormValidatorService,
     @Inject(NotificationService)
     private readonly notificationService: NotificationService,
+    @Inject(RequestLetterService)
+    private readonly letterService: RequestLetterService,
   ) {}
 
   async saveDraft(
@@ -323,6 +328,8 @@ export class RequestFlowService {
           data as Partial<EmployeeRequest>,
         );
       }
+
+      request = await this.letterService.onCreated(request);
 
       if (dto.templateId) {
         await this.createRequestDocument(
@@ -1308,6 +1315,7 @@ export class RequestFlowService {
     }
   }
 
+  /** Creates a template, or updates the one whose id is sent. */
   async upsertTemplate(
     organizationId: string,
     user: ICurrentUser,
@@ -1315,42 +1323,21 @@ export class RequestFlowService {
   ) {
     try {
       const settings = await this.settingsRepository.ensure(organizationId);
-      const existing = settings.templates.find(
-        (template) => template.id === dto.id,
-      );
-      const signatureRequirement = this.normalizeSignatureRequirement(
-        dto.signatureRequirement ??
-          dto.signaturesNeeded ??
-          (dto.signatureRequired === undefined
-            ? existing?.signatureRequirement ??
-              (existing?.signatureRequired
-                ? DocumentSignatureRequirement.EMPLOYEE_AND_LINE_MANAGER
-                : DocumentSignatureRequirement.NONE)
-            : dto.signatureRequired
-              ? DocumentSignatureRequirement.EMPLOYEE_AND_LINE_MANAGER
-              : DocumentSignatureRequirement.NONE),
-      );
-      const body =
-        dto.body ?? dto.letterBody ?? dto.content ?? existing?.body ?? null;
+      const id = dto.id ?? new Types.ObjectId().toString();
+      const index = settings.templates.findIndex((item) => item.id === id);
+      const existing = settings.templates[index];
+      const template = {
+        id,
+        name: dto.name,
+        body: dto.body ?? existing?.body ?? '',
+        signatoryRoleIds:
+          dto.signatoryRoleIds ?? existing?.signatoryRoleIds ?? [],
+      };
+      const templates = [...settings.templates];
+      templates.splice(index === -1 ? templates.length : index, 1, template);
 
-      const templates = [
-        ...settings.templates.filter((template) => template.id !== dto.id),
-        {
-          id: dto.id,
-          requestType: dto.requestType ?? existing?.requestType ?? null,
-          name: dto.name,
-          url: dto.url ?? existing?.url ?? null,
-          body,
-          signatureRequirement,
-          signatureRequired:
-            signatureRequirement !== DocumentSignatureRequirement.NONE,
-          storeIssuedDocs: dto.storeIssuedDocs ?? existing?.storeIssuedDocs ?? true,
-        },
-      ];
-      const updated = await this.settingsRepository.update(organizationId, {
-        templates,
-      });
-      return updated.templates.find((template) => template.id === dto.id);
+      await this.settingsRepository.update(organizationId, { templates });
+      return this.toTemplateView(template);
     } catch (error: any) {
       error.location = `RequestFlowService.${this.upsertTemplate.name}`;
       AppResponse.error(error);
@@ -1358,8 +1345,22 @@ export class RequestFlowService {
     }
   }
 
+  /** Refused while a request type still issues letters from the template. */
   async deleteTemplate(organizationId: string, templateId: string) {
     try {
+      const types = await this.typeConfigRepository.findByOrganization(
+        organizationId,
+      );
+      const users = types.filter(
+        (type) => type.documentTemplateId === templateId,
+      );
+      if (users.length > 0) {
+        AppResponse.error({
+          message: `This template is used by: ${users.map((type) => type.label ?? type.type).join(', ')}. Choose another template for those request types first.`,
+          status: HttpStatus.CONFLICT,
+        });
+      }
+
       const settings = await this.settingsRepository.ensure(organizationId);
       await this.settingsRepository.update(organizationId, {
         templates: settings.templates.filter(
@@ -1369,6 +1370,32 @@ export class RequestFlowService {
       return 'Template deleted';
     } catch (error: any) {
       error.location = `RequestFlowService.${this.deleteTemplate.name}`;
+      AppResponse.error(error);
+      throw error;
+    }
+  }
+
+  async updateTemplatesConfig(
+    organizationId: string,
+    dto: UpdateTemplatesConfigDto,
+  ) {
+    try {
+      const current = this.toSettingsView(
+        await this.settingsRepository.ensure(organizationId),
+      ).templatesConfig;
+      // `letterhead: null` is a real value: back to the organisation name.
+      const changes = Object.fromEntries(
+        Object.entries(dto).filter(
+          ([key, value]) =>
+            value !== undefined && (value !== null || key === 'letterhead'),
+        ),
+      );
+      const settings = await this.settingsRepository.update(organizationId, {
+        templatesConfig: { ...current, ...changes },
+      });
+      return this.toSettingsView(settings).templatesConfig;
+    } catch (error: any) {
+      error.location = `RequestFlowService.${this.updateTemplatesConfig.name}`;
       AppResponse.error(error);
       throw error;
     }
@@ -1831,7 +1858,7 @@ export class RequestFlowService {
     dto: RequestActionDto,
   ) {
     const now = new Date();
-    const updated = (await this.requestRepository.updateById(
+    const saved = (await this.requestRepository.updateById(
       String(request._id),
       {
         status: EmployeeRequestStatus.CLOSED,
@@ -1847,6 +1874,7 @@ export class RequestFlowService {
         },
       },
     ))!;
+    const updated = await this.letterService.onCompleted(saved);
     await this.recordActivity(
       organizationId,
       String(request._id),
@@ -2036,7 +2064,7 @@ export class RequestFlowService {
       }
     }
 
-    const updated = (await this.requestRepository.updateById(
+    const saved = (await this.requestRepository.updateById(
       String(request._id),
       {
         steps,
@@ -2052,6 +2080,7 @@ export class RequestFlowService {
           : this.toWaitingOnSnapshot(request.createdBy, this.activeStep(steps)),
       },
     ))!;
+    const updated = await this.letterService.onCompleted(saved);
 
     await this.recordActivity(
       organizationId,
@@ -2692,6 +2721,9 @@ export class RequestFlowService {
       attachments: request.attachments ?? [],
       attachmentUrls: request.attachmentUrls ?? [],
       documentIds: request.documentIds ?? [],
+      documentTemplateId: request.documentTemplateId ?? null,
+      tokens: request.tokens ?? null,
+      issuedLetter: request.issuedLetter ?? null,
       pipPlan: request.pipPlan ?? null,
       visibility: request.visibility ?? null,
       effectiveDate: this.formatDate(request.effectiveDate),
@@ -2826,23 +2858,6 @@ export class RequestFlowService {
     return route!;
   }
 
-  private normalizeSignatureRequirement(
-    requirement?: DocumentSignatureRequirement,
-  ): DocumentSignatureRequirement {
-    switch (requirement) {
-      case DocumentSignatureRequirement.EMPLOYEE_AND_MANAGER:
-        return DocumentSignatureRequirement.EMPLOYEE_AND_LINE_MANAGER;
-      case DocumentSignatureRequirement.EMPLOYEE:
-        return DocumentSignatureRequirement.EMPLOYEE_ONLY;
-      case DocumentSignatureRequirement.HR_ADMIN:
-        return DocumentSignatureRequirement.HR_ADMIN_ONLY;
-      case undefined:
-        return DocumentSignatureRequirement.NONE;
-      default:
-        return requirement;
-    }
-  }
-
   private toRequestTypeDirection(direction?: string): RequestTypeDirection {
     return direction === RequestDirection.INCOMING
       ? RequestTypeDirection.FROM_EMPLOYEE
@@ -2960,27 +2975,25 @@ export class RequestFlowService {
           settings.visibility?.withdrawnRetentionMonths ?? 12,
         hrAdminOnlyExport: settings.visibility?.hrAdminOnlyExport ?? true,
       },
-      templates: (settings.templates ?? []).map((template) => {
-        const signatureRequirement = this.normalizeSignatureRequirement(
-          template.signatureRequirement ??
-            (template.signatureRequired
-              ? DocumentSignatureRequirement.EMPLOYEE_AND_LINE_MANAGER
-              : DocumentSignatureRequirement.NONE),
-        );
-        const plain =
-          typeof (template as any).toObject === 'function'
-            ? (template as any).toObject()
-            : template;
-        return {
-          ...plain,
-          requestType: template.requestType ?? null,
-          body: template.body ?? null,
-          letterBody: template.body ?? null,
-          signatureRequirement,
-          signatureRequired:
-            signatureRequirement !== DocumentSignatureRequirement.NONE,
-        };
-      }),
+      templates: (settings.templates ?? []).map((template) =>
+        this.toTemplateView(template),
+      ),
+      templatesConfig: {
+        letterhead: settings.templatesConfig?.letterhead ?? null,
+        signatureMethod:
+          settings.templatesConfig?.signatureMethod ?? 'draw_type',
+        storeIssuedDocs: settings.templatesConfig?.storeIssuedDocs ?? true,
+      },
+    };
+  }
+
+  private toTemplateView(template: RequestTemplateSettings) {
+    return {
+      id: template.id,
+      name: template.name,
+      body: template.body ?? '',
+      signatoryRoleIds: [...(template.signatoryRoleIds ?? [])],
+      tokens: emptyTemplateTokens(),
     };
   }
 

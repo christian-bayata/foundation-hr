@@ -51,6 +51,8 @@ import {
   UserRoleSchema,
 } from '../../generic/setting/access-control/entity/user-role.schema';
 
+import { RequestLetterService } from './request-letter.service';
+
 @Module({
   imports: [
     MongooseModule.forFeature([
@@ -91,6 +93,7 @@ import {
     UserRoleRepository,
     UserRepository,
     RequestFormValidatorService,
+    RequestLetterService,
   ],
   exports: [RequestService, RequestFlowService, RequestRepository],
 })

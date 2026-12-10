@@ -3,7 +3,6 @@ import { Document } from 'mongoose';
 import { SystemRole } from '../../../generic/auth/enum/role.enum';
 import {
   ApproverRole,
-  DocumentSignatureRequirement,
   RequestCustomFieldType,
   RequestType,
   RequestTypeDirection,
@@ -300,27 +299,25 @@ export class RequestTemplateSettings {
   @Prop({ type: String, required: true })
   id: string;
 
-  @Prop({ type: String, enum: Object.values(RequestType), default: null })
-  requestType: RequestType | null;
-
   @Prop({ type: String, required: true })
   name: string;
 
+  // Plain text with {{tokens}}; stored exactly as sent.
+  @Prop({ type: String, default: '' })
+  body: string;
+
+  @Prop({ type: [String], default: [] })
+  signatoryRoleIds: string[];
+}
+
+@Schema({ _id: false })
+export class RequestTemplatesConfig {
+  // null means the organisation name.
   @Prop({ type: String, default: null })
-  url: string | null;
+  letterhead: string | null;
 
-  @Prop({ type: String, default: null })
-  body: string | null;
-
-  @Prop({
-    type: String,
-    enum: Object.values(DocumentSignatureRequirement),
-    default: DocumentSignatureRequirement.NONE,
-  })
-  signatureRequirement: DocumentSignatureRequirement;
-
-  @Prop({ type: Boolean, default: false })
-  signatureRequired: boolean;
+  @Prop({ type: String, default: 'draw_type' })
+  signatureMethod: string;
 
   @Prop({ type: Boolean, default: true })
   storeIssuedDocs: boolean;
@@ -342,6 +339,9 @@ export class RequestSettings {
 
   @Prop({ type: [RequestTemplateSettings], default: [] })
   templates: RequestTemplateSettings[];
+
+  @Prop({ type: RequestTemplatesConfig, default: {} })
+  templatesConfig: RequestTemplatesConfig;
 
   createdAt?: Date;
   updatedAt?: Date;

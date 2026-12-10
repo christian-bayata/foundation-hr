@@ -375,6 +375,23 @@ export class EmployeeRequest {
   @Prop({ type: [String], default: [] })
   documentIds: string[];
 
+  @Prop({ type: String, default: null })
+  documentTemplateId: string | null;
+
+  // Template token values as they were when the request was created.
+  @Prop({ type: Object, default: null })
+  tokens: Record<string, string | null> | null;
+
+  // Copy of the template taken when the request completed.
+  @Prop({ type: Object, default: null })
+  issuedLetter: {
+    templateId: string;
+    body: string;
+    letterhead: string | null;
+    signatoryRoleIds: string[];
+    issuedAt: Date;
+  } | null;
+
   @Prop({ type: RequestPipPlanSnapshot, default: null })
   pipPlan: RequestPipPlanSnapshot | null;
 

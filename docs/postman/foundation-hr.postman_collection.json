@@ -54,19 +54,63 @@
       "response": []
     },
     {
-      "name": "Current user (GET /auth/me)",
+      "name": "Get templates config",
       "request": {
         "method": "GET",
-        "header": [],
+        "header": [
+          {
+            "key": "user-type",
+            "value": "admin"
+          }
+        ],
         "url": {
-          "raw": "{{baseUrl}}/auth/me",
+          "raw": "{{baseUrl}}/setting/request-management/templates-config/retrieve",
           "host": [
             "{{baseUrl}}"
           ],
           "path": [
-            "auth",
-            "me"
+            "setting",
+            "request-management",
+            "templates-config",
+            "retrieve"
           ]
+        }
+      }
+    },
+    {
+      "name": "Update templates config",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "user-type",
+            "value": "admin"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/setting/request-management/templates-config/update",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "setting",
+            "request-management",
+            "templates-config",
+            "update"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"letterhead\": \"La'Foundation Ltd\",\n  \"signatureMethod\": \"draw_type\",\n  \"storeIssuedDocs\": true\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
         }
       }
     },
@@ -74,7 +118,12 @@
       "name": "Suspend employee",
       "request": {
         "method": "PATCH",
-        "header": [],
+        "header": [
+          {
+            "key": "user-type",
+            "value": "admin"
+          }
+        ],
         "url": {
           "raw": "{{baseUrl}}/employees/suspend/{{employeeId}}",
           "host": [
@@ -92,7 +141,12 @@
       "name": "Reactivate employee",
       "request": {
         "method": "PATCH",
-        "header": [],
+        "header": [
+          {
+            "key": "user-type",
+            "value": "admin"
+          }
+        ],
         "url": {
           "raw": "{{baseUrl}}/employees/reactivate/{{employeeId}}",
           "host": [
@@ -102,6 +156,28 @@
             "employees",
             "reactivate",
             "{{employeeId}}"
+          ]
+        }
+      }
+    },
+    {
+      "name": "Employee status summary",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "user-type",
+            "value": "admin"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/employees/status-summary",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "employees",
+            "status-summary"
           ]
         }
       }

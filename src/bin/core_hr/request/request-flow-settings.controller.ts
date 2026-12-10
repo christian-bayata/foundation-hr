@@ -37,6 +37,7 @@ import {
   UpdateReminderPolicyDto,
   UpdateRequestDelegationDto,
   UpdateRequestTypeDto,
+  UpdateTemplatesConfigDto,
   UpdateVisibilityPolicyDto,
 } from './dto/request-flow.dto';
 import { RequestFlowService } from './request-flow.service';
@@ -349,6 +350,35 @@ export class RequestFlowSettingsController {
       query.templateId,
     );
     return AppResponse.success('Template deleted successfully', 200, data);
+  }
+
+  @Get('templates-config/retrieve')
+  async getTemplatesConfig(@CurrentUser() user: ICurrentUser) {
+    const settings = await this.requestFlowService.getSettings(
+      user.organizationId!,
+    );
+    return AppResponse.success(
+      'Templates config retrieved successfully',
+      200,
+      settings.templatesConfig,
+    );
+  }
+
+  @Patch('templates-config/update')
+  @HttpCode(HttpStatus.OK)
+  async updateTemplatesConfig(
+    @CurrentUser() user: ICurrentUser,
+    @Body() dto: UpdateTemplatesConfigDto,
+  ) {
+    const data = await this.requestFlowService.updateTemplatesConfig(
+      user.organizationId!,
+      dto,
+    );
+    return AppResponse.success(
+      'Templates config updated successfully',
+      200,
+      data,
+    );
   }
 
   @Get('visibility/retrieve')

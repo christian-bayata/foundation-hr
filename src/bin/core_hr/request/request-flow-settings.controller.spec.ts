@@ -164,7 +164,7 @@ describe('RequestFlowSettingsController (integration)', () => {
         id: 'template-1',
         name: 'Employment letter',
         body: 'Dear {{employeeName}}, your {{employmentDate}} letter is ready.',
-        signatureRequirement: 'employee_and_line_manager',
+        signatoryRoleIds: ['role1'],
       };
       service.upsertTemplate.mockResolvedValue(payload);
 
@@ -180,15 +180,10 @@ describe('RequestFlowSettingsController (integration)', () => {
       );
     });
 
-    it('rejects an unsupported signature requirement', async () => {
+    it('rejects signatory roles that are not a list', async () => {
       const response = await request(app.getHttpServer())
         .post('/setting/request-management/template/save')
-        .send({
-          id: 'template-1',
-          name: 'Employment letter',
-          body: 'Hello {{employeeName}}',
-          signatureRequirement: 'anyone',
-        });
+        .send({ name: 'Employment letter', signatoryRoleIds: 'role1' });
 
       expect(response.status).toBe(400);
       expect(service.upsertTemplate).not.toHaveBeenCalled();

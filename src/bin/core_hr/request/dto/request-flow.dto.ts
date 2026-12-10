@@ -663,45 +663,35 @@ export class RetrieveRequestDelegationDto {
 }
 
 export class RequestTemplateDto {
+  // Sent to edit an existing template; left out to create one.
+  @IsOptional()
   @IsString()
   @IsNotEmpty()
-  id: string;
-
-  @IsOptional()
-  @IsEnum(RequestType)
-  requestType?: RequestType;
+  id?: string;
 
   @IsString()
   @IsNotEmpty()
   name: string;
 
   @IsOptional()
-  @IsUrl()
-  url?: string;
-
-  @IsOptional()
   @IsString()
   body?: string;
 
   @IsOptional()
-  @IsString()
-  letterBody?: string;
+  @IsArray()
+  @IsString({ each: true })
+  signatoryRoleIds?: string[];
+}
 
+export class UpdateTemplatesConfigDto {
   @IsOptional()
   @IsString()
-  content?: string;
+  letterhead?: string | null;
 
   @IsOptional()
-  @IsEnum(DocumentSignatureRequirement)
-  signatureRequirement?: DocumentSignatureRequirement;
-
-  @IsOptional()
-  @IsEnum(DocumentSignatureRequirement)
-  signaturesNeeded?: DocumentSignatureRequirement;
-
-  @IsOptional()
-  @IsBoolean()
-  signatureRequired?: boolean;
+  @IsString()
+  @IsNotEmpty()
+  signatureMethod?: string;
 
   @IsOptional()
   @IsBoolean()

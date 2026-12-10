@@ -45,6 +45,10 @@ describe('RequestFlowService settings', () => {
       empty,
       empty,
       empty,
+      {
+        onCreated: async (request: any) => request,
+        onCompleted: async (request: any) => request,
+      } as any,
     );
   });
 
@@ -168,93 +172,77 @@ describe('RequestFlowService settings', () => {
   });
 
   describe('document templates', () => {
-    it('stores tokenised bodies and signature requirements without a request type', async () => {
-      const existingSettings = {
-        templates: [
-          {
-            id: 'legacy',
-            name: 'Legacy',
-            requestType: RequestType.QUERY_REQUEST,
-            signatureRequired: true,
-            storeIssuedDocs: true,
-          },
-        ],
-      };
-      settingsRepository.ensure.mockResolvedValue(existingSettings);
+    const BODY = '  Dear {{first_name}},\n\nThis letter confirms...  ';
+
+    beforeEach(() => {
       settingsRepository.update.mockImplementation(async (_org, data: any) => ({
-        ...existingSettings,
+        templates: [],
         ...data,
       }));
-
-      await service.upsertTemplate(ORG_ID, {} as any, {
-        id: 'template-1',
-        name: 'Employment letter',
-        body: 'Dear {{employeeName}}, your {{employmentDate}} letter is ready.',
-        signatureRequirement: 'employee_only' as any,
-      });
-
-      expect(settingsRepository.update).toHaveBeenCalledWith(
-        ORG_ID,
-        expect.objectContaining({
-          templates: expect.arrayContaining([
-            expect.objectContaining({
-              id: 'template-1',
-              requestType: null,
-              body: 'Dear {{employeeName}}, your {{employmentDate}} letter is ready.',
-              signatureRequirement: 'employee_only',
-              signatureRequired: true,
-            }),
-          ]),
-        }),
-      );
     });
 
-    it('normalizes signature requirement aliases', async () => {
+    it('creates a template with a new id and stores the body as sent', async () => {
       settingsRepository.ensure.mockResolvedValue({ templates: [] });
-      settingsRepository.update.mockImplementation(async (_org, data: any) => ({
-        templates: data.templates,
-      }));
 
-      await service.upsertTemplate(ORG_ID, {} as any, {
-        id: 'template-2',
-        name: 'Confirmation letter',
-        body: 'Hello {{employeeName}}',
-        signaturesNeeded: 'employee' as any,
+      const result: any = await service.upsertTemplate(ORG_ID, {} as any, {
+        name: 'Exit letter',
+        body: BODY,
+        signatoryRoleIds: ['role1'],
       });
 
-      expect(settingsRepository.update).toHaveBeenCalledWith(
-        ORG_ID,
-        expect.objectContaining({
-          templates: [
-            expect.objectContaining({
-              signatureRequirement: 'employee_only',
-            }),
-          ],
-        }),
-      );
+      expect(result).toMatchObject({
+        id: expect.any(String),
+        body: BODY,
+        signatoryRoleIds: ['role1'],
+        tokens: { first_name: null, today: null },
+      });
     });
 
-    it('converts legacy boolean signatures when reading settings', async () => {
+    it('updates the template whose id is sent, keeping omitted fields', async () => {
       settingsRepository.ensure.mockResolvedValue({
         templates: [
-          {
-            id: 'legacy',
-            name: 'Legacy',
-            requestType: RequestType.QUERY_REQUEST,
-            signatureRequired: true,
-            storeIssuedDocs: true,
-          },
+          { id: 't1', name: 'Old', body: BODY, signatoryRoleIds: ['role1'] },
         ],
       });
-      typeConfigRepository.findByOrganization.mockResolvedValue([]);
 
-      const settings = await service.getSettings(ORG_ID);
+      await service.upsertTemplate(ORG_ID, {} as any, {
+        id: 't1',
+        name: 'New',
+      });
 
-      expect(settings.templates[0]).toMatchObject({
-        requestType: RequestType.QUERY_REQUEST,
-        signatureRequirement: 'employee_and_line_manager',
-        signatureRequired: true,
-        body: null,
+      expect(settingsRepository.update).toHaveBeenCalledWith(ORG_ID, {
+        templates: [
+          { id: 't1', name: 'New', body: BODY, signatoryRoleIds: ['role1'] },
+        ],
+      });
+    });
+
+    it('refuses to delete a template a request type still uses', async () => {
+      typeConfigRepository.findByOrganization.mockResolvedValue([
+        { type: 'leave', label: 'Leave', documentTemplateId: 't1' },
+      ]);
+
+      await expect(service.deleteTemplate(ORG_ID, 't1')).rejects.toThrow(
+        'This template is used by: Leave',
+      );
+      expect(settingsRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('clears the letterhead without touching the other config', async () => {
+      const stored = {
+        templates: [],
+        templatesConfig: { letterhead: 'Acme', storeIssuedDocs: false },
+      };
+      settingsRepository.ensure.mockResolvedValue(stored);
+
+      const result = await service.updateTemplatesConfig(ORG_ID, {
+        letterhead: null,
+      });
+
+      expect(result).toEqual({
+        letterhead: null,
+        signatureMethod: 'draw_type',
+        storeIssuedDocs: false,
       });
     });
   });

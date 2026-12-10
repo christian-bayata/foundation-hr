@@ -67,6 +67,8 @@ interface RequestTypeWorkflowsView {
   workflows: RequestWorkflowView[];
 }
 
+import { RequestLetterService } from './request-letter.service';
+
 @Injectable()
 export class RequestService {
   private readonly logger = new Logger(RequestService.name);
@@ -88,6 +90,8 @@ export class RequestService {
     private readonly notificationService: NotificationService,
     @Inject(UserRepository)
     private readonly userRepository: UserRepository,
+    @Inject(RequestLetterService)
+    private readonly letterService: RequestLetterService,
   ) {}
 
   /**
@@ -179,7 +183,7 @@ export class RequestService {
       const lineManager =
         manager && manager.organizationId === organizationId ? manager : null;
 
-      const request = await this.requestRepository.create({
+      const created = await this.requestRepository.create({
         organizationId,
         requestType: dto.requestType,
         workflowId: workflow?.id ?? null,
@@ -219,6 +223,8 @@ export class RequestService {
         cancelledAt: null,
         cancellationReason: null,
       });
+
+      const request = await this.letterService.onCreated(created);
 
       this.logger.log(
         `Created ${dto.requestType} request ${String(request._id)} for employee ${resolvedEmployeeId} in org ${organizationId}`,
@@ -621,12 +627,13 @@ export class RequestService {
         }
       }
 
-      const updated = await this.requestRepository.updateById(requestId, {
+      const saved = await this.requestRepository.updateById(requestId, {
         steps,
         status,
         currentStepOrder,
         completedAt: requestCompletedAt,
       });
+      const updated = await this.letterService.onCompleted(saved!);
 
       this.logger.log(
         `Updated request ${requestId} step ${dto.stepId} with action ${dto.action}`,
@@ -1039,6 +1046,9 @@ export class RequestService {
       endDate: this.formatDate(request.endDate),
       details: request.details ?? {},
       attachmentUrls: request.attachmentUrls ?? [],
+      documentTemplateId: request.documentTemplateId ?? null,
+      tokens: request.tokens ?? null,
+      issuedLetter: request.issuedLetter ?? null,
       currentStep:
         activeStep && !isTerminal
           ? {

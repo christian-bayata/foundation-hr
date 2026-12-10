@@ -178,6 +178,10 @@ describe('RequestService', () => {
       requestFormValidator as any,
       notificationService as any,
       userRepository as any,
+      {
+        onCreated: async (request: any) => request,
+        onCompleted: async (request: any) => request,
+      } as any,
     );
   });
 
