@@ -1316,6 +1316,7 @@ export class EmployeeService {
     await this.notificationService.dispatch({
       organizationId,
       type: NotificationType.ONBOARDING_PROFILE_UPDATED,
+      subjectEmployeeId: String(employee._id),
       category: NotificationCategory.ONBOARDING,
       message: `${employeeName} updated their onboarding ${section}`,
       createdByUserId: user?.userId ?? String(employee._id),

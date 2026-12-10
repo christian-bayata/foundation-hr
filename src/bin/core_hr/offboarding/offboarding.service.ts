@@ -1108,6 +1108,7 @@ export class OffboardingService {
       await this.notificationService.dispatch({
         organizationId,
         type: NotificationType.EXIT_REQUEST_NUDGED,
+        subjectEmployeeId: request.employeeId,
         category: NotificationCategory.REQUEST,
         message: `Reminder: complete your exit process. Outstanding steps: ${outstandingSteps}`,
         createdByUserId: user?.userId ?? String(request.employeeId),
@@ -1249,6 +1250,7 @@ export class OffboardingService {
       await this.notificationService.dispatch({
         organizationId,
         type: NotificationType.OFFBOARDING_CHECKLIST_UPDATED,
+        subjectEmployeeId: request.employeeId,
         category: NotificationCategory.OFFBOARDING,
         message: `${request.employee?.employeeName ?? request.employeeId}'s exit checklist item "${itemLabel}" was ${dto.completed ? 'completed' : 'reopened'}`,
         createdByUserId: user.userId,
@@ -1388,6 +1390,7 @@ export class OffboardingService {
         await this.notificationService.dispatch({
           organizationId,
           type: NotificationType.OFFBOARDING_DOCUMENT_UPDATED,
+        subjectEmployeeId: request.employeeId,
           category: NotificationCategory.OFFBOARDING,
           message: `${request.employee?.employeeName ?? request.employeeId}'s exit document "${document.name}" was ${completed ? 'completed' : 'reopened'}`,
           createdByUserId: request.createdBy?.userId ?? request.employeeId,
@@ -1462,6 +1465,7 @@ export class OffboardingService {
       await this.notificationService.dispatch({
         organizationId,
         type: NotificationType.OFFBOARDING_COMPLETED,
+        subjectEmployeeId: request.employeeId,
         category: NotificationCategory.OFFBOARDING,
         message: `${request.employee?.employeeName ?? request.employeeId}'s offboarding was completed`,
         createdByUserId: user.userId,

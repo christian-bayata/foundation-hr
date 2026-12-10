@@ -41,6 +41,11 @@ export interface DispatchNotificationInput {
   metadata?: Record<string, unknown>;
   recipientUserIds?: string[];
   recipientEmails?: string[];
+  /**
+   * The employee this notification is about. Anything that would reach their
+   * own admin account goes to their employee inbox instead.
+   */
+  subjectEmployeeId?: string | null;
   includeAdmins?: boolean;
   excludeUserIds?: string[];
 }

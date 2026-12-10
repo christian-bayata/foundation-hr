@@ -31,6 +31,7 @@ describe('OnboardingService', () => {
   let employeeRepository: {
     findById: jest.Mock<AnyPromiseFn>;
     updateById: jest.Mock<AnyPromiseFn>;
+    deleteById: jest.Mock<AnyPromiseFn>;
     findByOrganization: jest.Mock<AnyPromiseFn>;
   };
   let jobTitleRepository: {
@@ -51,6 +52,7 @@ describe('OnboardingService', () => {
     employeeRepository = {
       findById: jest.fn(),
       updateById: jest.fn(),
+      deleteById: jest.fn(),
       findByOrganization: jest.fn(),
     };
     jobTitleRepository = {
@@ -714,7 +716,7 @@ describe('OnboardingService', () => {
   });
 
   describe('cancelEmployeeOnboarding', () => {
-    it('clears all onboarding steps for an employee', async () => {
+    it('deletes an employee who has not finished onboarding', async () => {
       employeeRepository.findById.mockResolvedValue(
         buildEmployee({
           employeeOnboardingSteps: [
@@ -722,7 +724,6 @@ describe('OnboardingService', () => {
           ],
         }),
       );
-      employeeRepository.updateById.mockResolvedValue(buildEmployee());
 
       const result: any = await service.cancelEmployeeOnboarding(ORG_ID, {
         employeeId: EMPLOYEE_ID,
@@ -732,9 +733,22 @@ describe('OnboardingService', () => {
       expect(result.steps).toEqual([]);
       expect(result.overallProgress).toBe(0);
       expect(result.cancelledAt).toBeInstanceOf(Date);
-      expect(employeeRepository.updateById).toHaveBeenCalledWith(EMPLOYEE_ID, {
-        employeeOnboardingSteps: [],
-      });
+      expect(employeeRepository.deleteById).toHaveBeenCalledWith(EMPLOYEE_ID);
+    });
+
+    it('refuses to delete an employee who completed onboarding', async () => {
+      employeeRepository.findById.mockResolvedValue(
+        buildEmployee({
+          employeeOnboardingSteps: [
+            { stepId: STEP_ID, stepName: 'Step 1', isCompleted: true },
+          ],
+        }),
+      );
+
+      await expect(
+        service.cancelEmployeeOnboarding(ORG_ID, { employeeId: EMPLOYEE_ID }),
+      ).rejects.toThrow(AppException);
+      expect(employeeRepository.deleteById).not.toHaveBeenCalled();
     });
 
     it('throws 404 when employee is not found', async () => {

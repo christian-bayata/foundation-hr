@@ -2547,6 +2547,7 @@ export class RequestFlowService {
     await this.notificationService.dispatch({
       organizationId: request.organizationId,
       type,
+      subjectEmployeeId: request.employeeId,
       category: NotificationCategory.REQUEST,
       message,
       createdByUserId: user?.userId ?? 'system',

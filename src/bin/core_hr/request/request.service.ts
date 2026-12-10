@@ -227,6 +227,7 @@ export class RequestService {
       await this.notificationService.dispatch({
         organizationId,
         type: NotificationType.REQUEST_SUBMITTED,
+        subjectEmployeeId: resolvedEmployeeId,
         category: NotificationCategory.REQUEST,
         message: `${employeeName} submitted a ${REQUEST_TYPE_LABELS[dto.requestType]} request`,
         createdByUserId: user.userId,
@@ -499,6 +500,7 @@ export class RequestService {
       await this.notificationService.dispatch({
         organizationId,
         type: NotificationType.REQUEST_CANCELLED,
+        subjectEmployeeId: request.employeeId,
         category: NotificationCategory.REQUEST,
         message: `${request.employee?.employeeName ?? request.employeeId}'s ${REQUEST_TYPE_LABELS[request.requestType]} request was cancelled`,
         createdByUserId: request.createdBy?.userId ?? request.employeeId,
@@ -936,6 +938,7 @@ export class RequestService {
     await this.notificationService.dispatch({
       organizationId: request.organizationId,
       type,
+      subjectEmployeeId: request.employeeId,
       category: NotificationCategory.REQUEST,
       message,
       createdByUserId: user.userId,

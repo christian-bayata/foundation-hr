@@ -1556,6 +1556,7 @@ export class LeaveService {
       type: isApproved
         ? NotificationType.LEAVE_REQUEST_APPROVED
         : NotificationType.LEAVE_REQUEST_REJECTED,
+      subjectEmployeeId: request.employeeId,
       category: NotificationCategory.LEAVE,
       message: `${employeeName}'s ${label} leave request was ${isApproved ? 'approved' : 'rejected'}`,
       createdByUserId: user.userId,

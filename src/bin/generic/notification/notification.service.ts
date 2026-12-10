@@ -1,5 +1,11 @@
-import { HttpStatus, Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { QueryFilter, Types } from 'mongoose';
+import {
+  HttpStatus,
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleInit,
+} from '@nestjs/common';
+import { QueryFilter, Types, isValidObjectId } from 'mongoose';
 import { AppResponse } from '../../../common/response/app-response';
 import { AdminStatus } from '../setting/access-control/enum/admin-status.enum';
 import { SystemRole } from '../auth/enum/role.enum';
@@ -33,11 +39,15 @@ import {
 } from './notification.utility';
 import type { ListNotificationsQueryDto } from './dto/notification.dto';
 
+import { EmployeeRepository } from '../../core_hr/employee/repository/employee.repository';
+
 @Injectable()
 export class NotificationService implements OnModuleInit {
   private readonly logger = new Logger(NotificationService.name);
 
   constructor(
+    @Inject(EmployeeRepository)
+    private readonly employeeRepository: EmployeeRepository,
     private readonly notificationRepository: NotificationRepository,
     private readonly deliveryRepository: NotificationDeliveryRepository,
     private readonly roleRepository: RoleRepository,
@@ -88,6 +98,7 @@ export class NotificationService implements OnModuleInit {
     }));
     const emailRecipients = await this.resolveRecipientsByEmails(
       input.recipientEmails ?? [],
+      input.organizationId,
     );
     const adminRecipients =
       input.includeAdmins === false
@@ -97,12 +108,23 @@ export class NotificationService implements OnModuleInit {
     const excluded = new Set(input.excludeUserIds ?? []);
     const recipientMap = new Map<string, NotificationRecipient>();
 
-    for (const recipient of [
+    const subject = await this.resolveSubject(input.subjectEmployeeId);
+
+    for (const candidate of [
       ...explicitRecipients,
       ...emailRecipients,
       ...adminRecipients,
     ]) {
-      if (!recipient.userId || excluded.has(recipient.userId)) {
+      if (!candidate.userId || excluded.has(candidate.userId)) {
+        continue;
+      }
+
+      const recipient =
+        subject && candidate.userId === subject.adminUserId
+          ? { ...candidate, userId: subject.employeeId }
+          : candidate;
+
+      if (excluded.has(recipient.userId)) {
         continue;
       }
 
@@ -208,20 +230,56 @@ export class NotificationService implements OnModuleInit {
   }
 
   /**
-   * @Responsibility: Resolve user ids from email addresses for employee-targeted
-   * notifications.
+   * @Responsibility: Find the admin account, if any, of the employee a
+   * notification is about.
+   */
+  private async resolveSubject(
+    employeeId?: string | null,
+  ): Promise<{ employeeId: string; adminUserId: string } | null> {
+    if (!employeeId || !isValidObjectId(employeeId)) {
+      return null;
+    }
+
+    const employee = await this.employeeRepository.findById(employeeId);
+    if (!employee?.email) {
+      return null;
+    }
+
+    const user = await this.userRepository.findUser(
+      { email: employee.email },
+      '_id',
+    );
+
+    return user?._id ? { employeeId, adminUserId: String(user._id) } : null;
+  }
+
+  /**
+   * @Responsibility: Resolve the employee inbox for employee-targeted
+   * notifications. The inbox is the employee id, also for people who have an
+   * admin account on the same email.
    *
    * @param emails - The email addresses
+   * @param organizationId - The organization id
    * @returns {Promise<NotificationRecipient[]>}
    */
   async resolveRecipientsByEmails(
     emails: string[],
+    organizationId: string,
   ): Promise<NotificationRecipient[]> {
     const recipients: NotificationRecipient[] = [];
 
     for (const rawEmail of emails) {
       const email = normaliseOptionalString(rawEmail);
       if (!email) {
+        continue;
+      }
+
+      const [employee] = await this.employeeRepository.findByOrganizationEmails(
+        [email],
+        [organizationId],
+      );
+      if (employee) {
+        recipients.push({ userId: String(employee._id), email });
         continue;
       }
 

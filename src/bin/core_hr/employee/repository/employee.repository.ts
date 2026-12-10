@@ -392,4 +392,8 @@ export class EmployeeRepository {
       conditions.length > 0 ? { $and: conditions } : {};
     return where;
   }
+
+  async deleteById(employeeId: string): Promise<void> {
+    await this.employeeModel.deleteOne({ _id: employeeId }).exec();
+  }
 }

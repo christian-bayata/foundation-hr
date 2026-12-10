@@ -144,9 +144,9 @@ export class CalendarReminderService implements OnModuleInit, OnModuleDestroy {
 
     const offset = eventOffset(event);
     const when = `${timeAt(start, offset)} on ${dateKeyAt(start, offset)}`;
-    const recipientUserIds = await Promise.all(
-      recipients.map(([id, person]) => this.loginIdOf(id, person)),
-    );
+    // The invitee id is the inbox: an employee id lands in the employee feed,
+    // an admin user id in the admin feed.
+    const recipientUserIds = recipients.map(([id]) => id);
 
     await this.notificationService.dispatch({
       organizationId: event.organizationId,
@@ -183,19 +183,5 @@ export class CalendarReminderService implements OnModuleInit, OnModuleDestroy {
         }),
       });
     }
-  }
-
-  /** Employees who also have an admin account sign in with the admin's id. */
-  private async loginIdOf(id: string, person: CalendarPerson): Promise<string> {
-    if (!person.isEmployeeRecord || !person.email) {
-      return id;
-    }
-
-    const user = await this.userRepository.findUser(
-      { email: person.email },
-      '_id',
-    );
-
-    return user ? String(user._id) : id;
   }
 }

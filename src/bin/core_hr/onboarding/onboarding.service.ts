@@ -120,6 +120,7 @@ export class OnboardingService {
       await this.notificationService.dispatch({
         organizationId,
         type: NotificationType.ONBOARDING_CREATED,
+        subjectEmployeeId: dto.employeeId,
         category: NotificationCategory.ONBOARDING,
         message: `${this.getEmployeeName(employee!)}'s onboarding was initialized`,
         createdByUserId: user?.userId ?? String(employee!._id),
@@ -197,11 +198,16 @@ export class OnboardingService {
         });
       }
 
+      if (steps.every((step) => step.isCompleted)) {
+        AppResponse.error({
+          message: 'Employee onboarding is already complete',
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+
       const cancelledAt = new Date();
 
-      await this.employeeRepository.updateById(dto.employeeId, {
-        employeeOnboardingSteps: [],
-      });
+      await this.employeeRepository.deleteById(dto.employeeId);
 
       this.logger.log(
         `Cancelled onboarding for employee ${dto.employeeId} in org ${organizationId}`,
@@ -228,7 +234,6 @@ export class OnboardingService {
           resolution: NotificationResolution.RESOLVED,
         },
         metadata: { cancellationReason: dto.reason ?? null },
-        recipientEmails: employee!.email ? [employee!.email] : [],
         excludeUserIds: user?.userId ? [user.userId] : [],
       });
 
@@ -331,6 +336,7 @@ export class OnboardingService {
       await this.notificationService.dispatch({
         organizationId,
         type: NotificationType.ONBOARDING_NUDGED,
+        subjectEmployeeId: dto.employeeId,
         category: NotificationCategory.ONBOARDING,
         message: `Reminder: complete your onboarding. Outstanding steps: ${outstandingSteps}`,
         createdByUserId: user?.userId ?? String(employee!._id),
@@ -588,6 +594,7 @@ export class OnboardingService {
       await this.notificationService.dispatch({
         organizationId,
         type: NotificationType.ONBOARDING_STEP_UPDATED,
+        subjectEmployeeId: employeeId,
         category: NotificationCategory.ONBOARDING,
         message: `${this.getEmployeeName(employee!)}'s onboarding step "${steps[stepIndex].stepName}" was ${isCompleted ? 'completed' : 'updated'}`,
         createdByUserId: user?.userId ?? String(employee!._id),

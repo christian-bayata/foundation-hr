@@ -35,13 +35,25 @@ export class EventAuthService {
       throw new Error('Invalid access token');
     }
 
+    // Same rule as the `user-type` header over HTTP: someone with both
+    // accounts is the employee unless they ask for "admin".
+    const requested =
+      socket.handshake.auth?.['user-type'] ??
+      socket.handshake.query?.['user-type'] ??
+      socket.handshake.headers?.['user-type'];
+    const asEmployee =
+      Boolean(payload.adminUserId && payload.employeeId) &&
+      String(requested ?? '')
+        .trim()
+        .toLowerCase() !== 'admin';
+
     return {
-      userId: payload.sub,
+      userId: asEmployee ? payload.employeeId! : payload.sub,
       email: payload.email,
       userType: payload.userType,
       principalType: payload.principalType,
       employeeId: payload.employeeId,
-      adminUserId: payload.adminUserId,
+      adminUserId: asEmployee ? undefined : payload.adminUserId,
       organizationId: payload.organizationId,
     };
   }

@@ -26,6 +26,12 @@ import { NotificationService } from './notification.service';
 import { NotificationController } from './notification.controller';
 import { AdminNotificationController } from './admin-notification.controller';
 
+import {
+  Employee,
+  EmployeeSchema,
+} from '../../core_hr/employee/entity/employee.schema';
+import { EmployeeRepository } from '../../core_hr/employee/repository/employee.repository';
+
 @Module({
   imports: [
     MongooseModule.forFeature([
@@ -35,6 +41,7 @@ import { AdminNotificationController } from './admin-notification.controller';
       { name: UserRole.name, schema: UserRoleSchema },
       { name: Organization.name, schema: OrganizationSchema },
       { name: User.name, schema: UserSchema },
+      { name: Employee.name, schema: EmployeeSchema },
     ]),
     EventModule,
   ],
@@ -47,6 +54,7 @@ import { AdminNotificationController } from './admin-notification.controller';
     UserRoleRepository,
     OrganizationRepository,
     UserRepository,
+    EmployeeRepository,
   ],
   exports: [NotificationService],
 })
