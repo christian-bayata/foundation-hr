@@ -121,6 +121,7 @@ export class RequestFlowController {
   async getTypeCatalog(@CurrentUser() user: ICurrentUser) {
     const data = await this.requestFlowService.getTypeCatalog(
       user.organizationId!,
+      user,
     );
     return AppResponse.success(
       'Request type catalog retrieved successfully',
@@ -388,16 +389,6 @@ export class RequestFlowController {
     return this.runAction(user, 'close-plan', dto, 'Plan closed successfully');
   }
 
-  @Patch('delegate')
-  @Roles(...MANAGEMENT_ROLES)
-  @HttpCode(HttpStatus.OK)
-  async delegate(
-    @CurrentUser() user: ICurrentUser,
-    @Body() dto: RequestActionDto,
-  ) {
-    return this.runAction(user, 'delegate', dto, 'Request delegated successfully');
-  }
-
   @Patch('escalate')
   @Roles(...MANAGEMENT_ROLES)
   @HttpCode(HttpStatus.OK)
@@ -435,6 +426,7 @@ export class RequestFlowController {
   ) {
     const data = await this.requestFlowService.listDocuments(
       user.organizationId!,
+      user,
       query.requestId,
     );
     return AppResponse.success(
@@ -452,6 +444,7 @@ export class RequestFlowController {
   ) {
     const data = await this.requestFlowService.getDocument(
       user.organizationId!,
+      user,
       query,
     );
     return AppResponse.success(
@@ -506,7 +499,6 @@ export class RequestFlowController {
       | 'nudge-employee'
       | 'review-record'
       | 'close-plan'
-      | 'delegate'
       | 'escalate',
     dto: RequestActionDto,
     message: string,

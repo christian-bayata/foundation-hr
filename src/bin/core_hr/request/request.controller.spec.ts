@@ -108,7 +108,10 @@ describe('RequestController (integration)', () => {
         requestType: 'staff_data_update',
         employeeId: '64f1b2c3d4e5f678901234cc',
         department: 'Engineering',
-        informationToUpdate: 'change_of_account_details',
+        fieldToUpdate: 'Next of kin',
+        currentValue: 'A',
+        newValue: 'B',
+        effectiveFrom: '2026-03-01',
       };
       requestService.addRequest.mockResolvedValue({ id: REQUEST_ID });
 
@@ -142,7 +145,10 @@ describe('RequestController (integration)', () => {
         .send({
           requestType: 'staff_data_update',
           employeeId: '64f1b2c3d4e5f678901234cc',
-          informationToUpdate: 'change_of_name',
+          fieldToUpdate: 'Next of kin',
+          currentValue: 'A',
+          newValue: 'B',
+          effectiveFrom: '2026-03-01',
           updateDetails: 'Not allowed',
         });
 
@@ -247,6 +253,7 @@ describe('RequestController (integration)', () => {
       expect(requestService.getRequest).toHaveBeenCalledWith(
         ORG_ID,
         REQUEST_ID,
+        expect.any(Object),
       );
     });
 
@@ -289,7 +296,10 @@ describe('RequestController (integration)', () => {
 
       expect(response.status).toBe(200);
       expect(response.body.data).toEqual(types);
-      expect(requestService.getRequestTypes).toHaveBeenCalledWith(ORG_ID);
+      expect(requestService.getRequestTypes).toHaveBeenCalledWith(
+        ORG_ID,
+        expect.any(Object),
+      );
     });
   });
 

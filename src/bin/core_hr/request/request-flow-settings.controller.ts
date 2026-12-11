@@ -25,23 +25,26 @@ import { CreateApprovalRouteDto } from '../../generic/setting/request-management
 import { UpdateApprovalRouteDto } from '../../generic/setting/request-management/dto/update-approval-route.dto';
 import { RetrieveRequestFormDto } from './dto/request.dto';
 import {
-  AddRequestDelegationDto,
   RequestExportQueryDto,
   RequestLogQueryDto,
   RequestTemplateDto,
   RequestTypeConfigDto,
-  RetrieveRequestDelegationDto,
   RunReminderDto,
   TemplateIdQueryDto,
   ToggleRequestTypeDto,
-  UpdateDelegationPolicyDto,
   UpdateReminderPolicyDto,
-  UpdateRequestDelegationDto,
   UpdateRequestTypeDto,
   UpdateTemplatesConfigDto,
   UpdateVisibilityPolicyDto,
 } from './dto/request-flow.dto';
 import { RequestFlowService } from './request-flow.service';
+
+// Unknown fields (including the retired ones) are refused, not dropped.
+const STRICT = new ValidationPipe({
+  transform: true,
+  whitelist: true,
+  forbidNonWhitelisted: true,
+});
 
 @RequiresModule(PermissionModule.SETTINGS)
 @Controller('setting/request-management')
@@ -55,7 +58,7 @@ export class RequestFlowSettingsController {
   @HttpCode(HttpStatus.CREATED)
   async createApprovalRoute(
     @CurrentUser() user: ICurrentUser,
-    @Body() dto: CreateApprovalRouteDto,
+    @Body(STRICT) dto: CreateApprovalRouteDto,
   ) {
     const data = await this.requestFlowService.createApprovalRoute(
       user.organizationId!,
@@ -84,7 +87,7 @@ export class RequestFlowSettingsController {
   @HttpCode(HttpStatus.OK)
   async updateApprovalRoute(
     @CurrentUser() user: ICurrentUser,
-    @Body() dto: UpdateApprovalRouteDto,
+    @Body(STRICT) dto: UpdateApprovalRouteDto,
   ) {
     const data = await this.requestFlowService.updateApprovalRoute(
       user.organizationId!,
@@ -142,7 +145,7 @@ export class RequestFlowSettingsController {
   @HttpCode(HttpStatus.OK)
   async upsertType(
     @CurrentUser() user: ICurrentUser,
-    @Body() dto: RequestTypeConfigDto,
+    @Body(STRICT) dto: RequestTypeConfigDto,
   ) {
     const data = await this.requestFlowService.upsertTypeConfig(
       user.organizationId!,
@@ -155,7 +158,7 @@ export class RequestFlowSettingsController {
   @HttpCode(HttpStatus.OK)
   async updateType(
     @CurrentUser() user: ICurrentUser,
-    @Body() dto: UpdateRequestTypeDto,
+    @Body(STRICT) dto: UpdateRequestTypeDto,
   ) {
     const data = await this.requestFlowService.updateType(
       user.organizationId!,
@@ -210,8 +213,7 @@ export class RequestFlowSettingsController {
   @HttpCode(HttpStatus.OK)
   async updateReminderPolicy(
     @CurrentUser() user: ICurrentUser,
-    // Unknown fields (including the retired ones) are refused, not dropped.
-    @Body(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
+    @Body(STRICT)
     dto: UpdateReminderPolicyDto,
   ) {
     const data = await this.requestFlowService.updateReminderPolicy(
@@ -236,84 +238,6 @@ export class RequestFlowSettingsController {
       dto,
     );
     return AppResponse.success('Reminders processed successfully', 200, data);
-  }
-
-  @Get('delegation/retrieve')
-  async getDelegationPolicy(@CurrentUser() user: ICurrentUser) {
-    const settings = await this.requestFlowService.getSettings(
-      user.organizationId!,
-    );
-    return AppResponse.success(
-      'Delegation policy retrieved successfully',
-      200,
-      settings.delegation,
-    );
-  }
-
-  @Patch('delegation/update')
-  @HttpCode(HttpStatus.OK)
-  async updateDelegationPolicy(
-    @CurrentUser() user: ICurrentUser,
-    @Body() dto: UpdateDelegationPolicyDto,
-  ) {
-    const data = await this.requestFlowService.updateDelegationPolicy(
-      user.organizationId!,
-      dto,
-    );
-    return AppResponse.success(
-      'Delegation policy updated successfully',
-      200,
-      data,
-    );
-  }
-
-  @Post('delegation/add')
-  @HttpCode(HttpStatus.CREATED)
-  async addDelegation(
-    @CurrentUser() user: ICurrentUser,
-    @Body() dto: AddRequestDelegationDto,
-  ) {
-    const data = await this.requestFlowService.addDelegation(
-      user.organizationId!,
-      user,
-      dto,
-    );
-    return AppResponse.success('Delegation added successfully', 201, data);
-  }
-
-  @Get('delegation/retrieve/all')
-  async listDelegations(@CurrentUser() user: ICurrentUser) {
-    const data = await this.requestFlowService.listDelegations(
-      user.organizationId!,
-    );
-    return AppResponse.success('Delegations retrieved successfully', 200, data);
-  }
-
-  @Patch('delegation/update/single')
-  @HttpCode(HttpStatus.OK)
-  async updateDelegation(
-    @CurrentUser() user: ICurrentUser,
-    @Query() params: RetrieveRequestDelegationDto,
-    @Body() dto: UpdateRequestDelegationDto,
-  ) {
-    const data = await this.requestFlowService.updateDelegation(
-      user.organizationId!,
-      { ...params, ...dto },
-    );
-    return AppResponse.success('Delegation updated successfully', 200, data);
-  }
-
-  @Delete('delegation/delete')
-  @HttpCode(HttpStatus.OK)
-  async deleteDelegation(
-    @CurrentUser() user: ICurrentUser,
-    @Query() query: RetrieveRequestDelegationDto,
-  ) {
-    const data = await this.requestFlowService.deleteDelegation(
-      user.organizationId!,
-      query.delegationId,
-    );
-    return AppResponse.success('Delegation deleted successfully', 200, data);
   }
 
   @Get('template/retrieve/all')
@@ -371,7 +295,7 @@ export class RequestFlowSettingsController {
   @HttpCode(HttpStatus.OK)
   async updateTemplatesConfig(
     @CurrentUser() user: ICurrentUser,
-    @Body() dto: UpdateTemplatesConfigDto,
+    @Body(STRICT) dto: UpdateTemplatesConfigDto,
   ) {
     const data = await this.requestFlowService.updateTemplatesConfig(
       user.organizationId!,
@@ -400,7 +324,7 @@ export class RequestFlowSettingsController {
   @HttpCode(HttpStatus.OK)
   async updateVisibility(
     @CurrentUser() user: ICurrentUser,
-    @Body(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
+    @Body(STRICT)
     dto: UpdateVisibilityPolicyDto,
   ) {
     const data = await this.requestFlowService.updateVisibilityPolicy(

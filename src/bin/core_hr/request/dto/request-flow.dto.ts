@@ -1,6 +1,8 @@
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
   IsArray,
   IsBoolean,
   IsDateString,
@@ -19,13 +21,11 @@ import {
   ValidateNested,
   ValidateIf,
 } from 'class-validator';
-import { SystemRole } from '../../../generic/auth/enum/role.enum';
 import {
   DocumentSignatureRequirement,
   RequestCustomFieldType,
   RequestType,
   RequestTypeDirection,
-  WhoMayRaiseOption,
 } from '../../../generic/setting/request-management/enum/request-management.enum';
 import { RequestDirection, RequestStepActionKind } from '../enum/request-flow.enum';
 import { EmployeeRequestStatus } from '../enum/request.enum';
@@ -430,73 +430,16 @@ export class RequestCustomFieldDto {
 }
 
 export class RequestTypeConfigDto {
+  // `type` and `requestType` mean the same; one of them is required.
+  @IsOptional()
   @IsString()
   @IsNotEmpty()
-  type: string;
+  type?: string;
 
   @IsOptional()
   @IsString()
-  label?: string;
-
-  @IsOptional()
-  @IsString()
-  category?: string;
-
-  @IsOptional()
-  @IsBoolean()
-  enabled?: boolean;
-
-  @IsOptional()
-  @IsBoolean()
-  restricted?: boolean;
-
-  @IsOptional()
-  @IsArray()
-  @IsEnum(SystemRole, { each: true })
-  whoMayRaise?: SystemRole[];
-
-  @IsOptional()
-  @IsEnum(WhoMayRaiseOption)
-  whoRaises?: WhoMayRaiseOption;
-
-  @IsOptional()
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => RequestCustomFieldDto)
-  customFields?: RequestCustomFieldDto[];
-
-  @IsOptional()
-  @IsEnum(RequestTypeDirection)
-  direction?: RequestTypeDirection;
-
-  @IsOptional()
-  @IsString()
-  routeId?: string;
-
-  @IsOptional()
-  @IsString()
-  formKey?: string;
-
-  @IsOptional()
-  @IsString()
-  description?: string;
-
-  @IsOptional()
-  @IsBoolean()
-  attachmentsRequired?: boolean;
-
-  @IsOptional()
-  @IsString()
-  defaultWorkflowId?: string;
-
-  @IsOptional()
-  @IsString()
-  documentTemplateId?: string;
-}
-
-export class UpdateRequestTypeDto {
-  @IsEnum(RequestType)
-  requestType: RequestType;
+  @IsNotEmpty()
+  requestType?: string;
 
   @IsOptional()
   @IsString()
@@ -518,14 +461,12 @@ export class UpdateRequestTypeDto {
   @IsBoolean()
   restricted?: boolean;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsArray()
-  @IsEnum(SystemRole, { each: true })
-  whoMayRaise?: SystemRole[];
-
-  @IsOptional()
-  @IsEnum(WhoMayRaiseOption)
-  whoRaises?: WhoMayRaiseOption;
+  @ArrayMinSize(1, { message: 'At least one raiser role is required.' })
+  @ArrayUnique({ message: 'Raiser roles must not contain duplicates.' })
+  @IsString({ each: true })
+  raiserRoleIds?: string[];
 
   @IsOptional()
   @IsArray()
@@ -539,7 +480,7 @@ export class UpdateRequestTypeDto {
 
   @IsOptional()
   @IsString()
-  routeId?: string;
+  routeId?: string | null;
 
   @IsOptional()
   @IsString()
@@ -557,14 +498,84 @@ export class UpdateRequestTypeDto {
   @IsString()
   defaultWorkflowId?: string;
 
+  // null removes the letter template.
   @IsOptional()
   @IsString()
-  documentTemplateId?: string;
+  documentTemplateId?: string | null;
+}
+
+export class UpdateRequestTypeDto {
+  @IsString()
+  @IsNotEmpty()
+  requestType: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(160)
+  label?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(120)
+  category?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  enabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  restricted?: boolean;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsArray()
+  @ArrayMinSize(1, { message: 'At least one raiser role is required.' })
+  @ArrayUnique({ message: 'Raiser roles must not contain duplicates.' })
+  @IsString({ each: true })
+  raiserRoleIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => RequestCustomFieldDto)
+  customFields?: RequestCustomFieldDto[];
+
+  @IsOptional()
+  @IsEnum(RequestTypeDirection)
+  direction?: RequestTypeDirection;
+
+  @IsOptional()
+  @IsString()
+  routeId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  formKey?: string;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  attachmentsRequired?: boolean;
+
+  @IsOptional()
+  @IsString()
+  defaultWorkflowId?: string;
+
+  // null removes the letter template.
+  @IsOptional()
+  @IsString()
+  documentTemplateId?: string | null;
 }
 
 export class ToggleRequestTypeDto {
-  @IsEnum(RequestType)
-  requestType: RequestType;
+  @IsString()
+  @IsNotEmpty()
+  requestType: string;
 
   @IsBoolean()
   enabled: boolean;
@@ -607,80 +618,6 @@ export class RunReminderDto {
   requestId?: string;
 }
 
-export class UpdateDelegationPolicyDto {
-  @IsOptional()
-  @IsBoolean()
-  allowDelegation?: boolean;
-
-  @IsOptional()
-  @IsArray()
-  @IsEnum(SystemRole, { each: true })
-  whoCanDelegate?: SystemRole[];
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  maxDays?: number;
-
-  @IsOptional()
-  @IsBoolean()
-  autoDelegateOnLeave?: boolean;
-
-  @IsOptional()
-  @IsBoolean()
-  recordOnRequest?: boolean;
-}
-
-export class AddRequestDelegationDto {
-  @IsString()
-  @IsNotEmpty()
-  fromUserId: string;
-
-  @IsString()
-  @IsNotEmpty()
-  toUserId: string;
-
-  @IsDateString()
-  startsAt: string;
-
-  @IsDateString()
-  endsAt: string;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(2000)
-  reason?: string;
-
-  @IsOptional()
-  @IsBoolean()
-  autoOnLeave?: boolean;
-}
-
-export class UpdateRequestDelegationDto {
-  @IsOptional()
-  @IsDateString()
-  startsAt?: string;
-
-  @IsOptional()
-  @IsDateString()
-  endsAt?: string;
-
-  @IsOptional()
-  @IsString()
-  reason?: string;
-
-  @IsOptional()
-  @IsString()
-  status?: 'active' | 'expired' | 'cancelled';
-}
-
-export class RetrieveRequestDelegationDto {
-  @IsString()
-  @IsNotEmpty()
-  delegationId: string;
-}
-
 export class RequestTemplateDto {
   // Sent to edit an existing template; left out to create one.
   @IsOptional()
@@ -708,23 +645,17 @@ export class UpdateTemplatesConfigDto {
   letterhead?: string | null;
 
   @IsOptional()
-  @IsString()
-  @IsNotEmpty()
-  signatureMethod?: string;
-
-  @IsOptional()
   @IsBoolean()
   storeIssuedDocs?: boolean;
 }
 
 export class UpdateVisibilityPolicyDto {
   @ValidateIf((_, value) => value !== undefined)
-  @IsIn(RESTRICTED_VISIBLE_TO_OPTIONS)
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayUnique()
+  @IsIn(RESTRICTED_VISIBLE_TO_OPTIONS, { each: true })
   restrictedVisibleTo?: VisibilityPolicy['restrictedVisibleTo'];
-
-  @ValidateIf((_, value) => value !== undefined)
-  @IsBoolean()
-  hideRestrictedFromLists?: boolean;
 
   @ValidateIf((_, value) => value !== undefined)
   @IsBoolean()

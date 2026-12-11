@@ -4,31 +4,31 @@ import {
 } from '../../../generic/setting/request-management/enum/request-management.enum';
 import {
   AmendmentChangeType,
-  AreaOfConcern,
   CancelHireReason,
   ChangeOfAddressDetailsDto,
   EmploymentAgreementAmendmentDetailsDto,
   EmploymentLetterRequestDetailsDto,
   EmploymentLetterType,
-  FinalSettlementOption,
+  ExtensionLength,
+  NoticePeriod,
   PayrollPaymentMethod,
   PerformanceRating,
   ProbationConfirmationLetterDetailsDto,
+  ProbationExtensionLength,
   QueryNature,
   ReimbursementCategory,
   ReimbursementDetailsDto,
+  RenewalTerms,
   RightToWorkDetailsDto,
   RightToWorkDocumentType,
   StaffDataField,
   TerminationReason,
   TypeOfMove,
-  YesNo,
 } from '../dto/forms';
 import {
   RequestFormDefinition,
   RequestFormDtoClass,
   RequestFormFieldDefinition,
-  RequestFormSelectOption,
 } from './request-form.types';
 
 const EMPLOYEE_CONTEXT = [
@@ -40,22 +40,6 @@ const EMPLOYEE_CONTEXT = [
 ];
 
 const STAFF_DATA_UPDATE_CONTEXT = ['employeeId', 'department'];
-
-const OPTION_LABEL_OVERRIDES: Record<string, string> = {
-  NATIONAL_ID: 'National ID',
-  ONE_OFF_PAYMENT: 'One-off payment',
-};
-
-const toOptions = (values: Record<string, string>): RequestFormSelectOption[] =>
-  Object.entries(values).map(([key, value]) => {
-    const [first, ...rest] = value.split('_');
-    return {
-      value,
-      label:
-        OPTION_LABEL_OVERRIDES[key] ??
-        [first.charAt(0).toUpperCase() + first.slice(1), ...rest].join(' '),
-    };
-  });
 
 const textField = (
   key: string,
@@ -70,10 +54,11 @@ const textField = (
   placeholder: `Enter ${label.toLowerCase()}`,
 });
 
+// Long text is the only optional kind of field.
 const textareaField = (
   key: string,
   label: string,
-  required = true,
+  required = false,
 ): RequestFormFieldDefinition => ({
   key,
   label,
@@ -86,43 +71,41 @@ const textareaField = (
 const dateField = (
   key: string,
   label: string,
-  required = true,
 ): RequestFormFieldDefinition => ({
   key,
   label,
   type: 'date',
-  required,
+  required: true,
   placeholder: `Select ${label.toLowerCase()}`,
 });
 
-const selectField = (
+const numberField = (
   key: string,
   label: string,
-  options: RequestFormSelectOption[],
-  required = true,
 ): RequestFormFieldDefinition => ({
   key,
   label,
-  type: 'select',
-  required,
-  options,
+  type: 'number',
+  required: true,
+  placeholder: `Enter ${label.toLowerCase()}`,
+});
+
+const dropdownField = (
+  key: string,
+  label: string,
+  options: Record<string, string>,
+): RequestFormFieldDefinition => ({
+  key,
+  label,
+  type: 'dropdown',
+  required: true,
+  options: Object.values(options),
   placeholder: `Select ${label.toLowerCase()}`,
 });
 
-const AMENDMENT_CHANGE_OPTIONS = toOptions(AmendmentChangeType);
-const AREA_OF_CONCERN_OPTIONS = toOptions(AreaOfConcern);
-const PERFORMANCE_RATING_OPTIONS = toOptions(PerformanceRating);
-const YES_NO_OPTIONS = toOptions(YesNo);
-const TYPE_OF_MOVE_OPTIONS = toOptions(TypeOfMove);
-const TERMINATION_REASON_OPTIONS = toOptions(TerminationReason);
-const FINAL_SETTLEMENT_OPTIONS = toOptions(FinalSettlementOption);
-const CANCEL_HIRE_REASON_OPTIONS = toOptions(CancelHireReason);
-const QUERY_NATURE_OPTIONS = toOptions(QueryNature);
-const STAFF_DATA_FIELD_OPTIONS = toOptions(StaffDataField);
-const REIMBURSEMENT_CATEGORY_OPTIONS = toOptions(ReimbursementCategory);
-const PAYROLL_PAYMENT_OPTIONS = toOptions(PayrollPaymentMethod);
-const EMPLOYMENT_LETTER_TYPE_OPTIONS = toOptions(EmploymentLetterType);
-const RIGHT_TO_WORK_DOCUMENT_OPTIONS = toOptions(RightToWorkDocumentType);
+const attachment = (key: string, label: string, required = false) => [
+  { key, label, required },
+];
 
 const definition = (
   requestType: RequestType,
@@ -143,24 +126,17 @@ export const FIGMA_FORM_DEFINITIONS: Record<
     RequestType.EMPLOYEE_TERMINATION,
     EMPLOYEE_CONTEXT,
     {
-      category: 'employee_lifecycle',
+      category: 'general',
       restricted: true,
       direction: 'outgoing',
-      approvalChainPreview: [
-        'Line manager',
-        'HR business partner',
-        'HR director',
-      ],
-      attachments: [
-        { key: 'terminationLetter', label: 'Termination letter', required: true },
-      ],
+      attachments: attachment('terminationLetter', 'Termination letter', true),
       primaryActionLabel: 'Submit termination request',
       fields: [
-        selectField('reason', 'Reason', TERMINATION_REASON_OPTIONS),
+        dropdownField('reason', 'Reason', TerminationReason),
         dateField('lastWorkingDay', 'Last working day'),
-        textField('noticePeriod', 'Notice period'),
-        selectField('finalSettlement', 'Final settlement', FINAL_SETTLEMENT_OPTIONS),
-        textareaField('background', 'Background', false),
+        dropdownField('noticePeriod', 'Notice period', NoticePeriod),
+        textField('finalSettlement', 'Final settlement'),
+        textareaField('background', 'Background'),
       ],
     },
   ),
@@ -171,20 +147,12 @@ export const FIGMA_FORM_DEFINITIONS: Record<
       category: 'onboarding',
       restricted: true,
       direction: 'outgoing',
-      approvalChainPreview: ['Hiring manager', 'HR business partner'],
-      attachments: [
-        {
-          key: 'offerWithdrawal',
-          label: 'Offer withdrawal confirmation',
-          required: false,
-        },
-      ],
+      attachments: attachment('offerWithdrawal', 'Offer withdrawal confirmation'),
       primaryActionLabel: 'Submit cancellation',
       fields: [
         dateField('agreedStartDate', 'Agreed start date'),
-        selectField('reason', 'Reason', CANCEL_HIRE_REASON_OPTIONS),
-        dateField('offerWithdrawnOn', 'Offer withdrawn on'),
-        textareaField('background', 'Background', false),
+        dropdownField('reason', 'Reason', CancelHireReason),
+        textareaField('background', 'Background'),
       ],
     },
   ),
@@ -195,11 +163,10 @@ export const FIGMA_FORM_DEFINITIONS: Record<
       category: 'employee_lifecycle',
       restricted: false,
       direction: 'self_service',
-      approvalChainPreview: ['Line manager', 'HR business partner'],
       attachments: [],
       primaryActionLabel: 'Submit confirmation request',
       fields: [
-        textareaField('location', 'Location'),
+        textareaField('location', 'Location', true),
       ],
     },
   ),
@@ -208,22 +175,15 @@ export const FIGMA_FORM_DEFINITIONS: Record<
     EMPLOYEE_CONTEXT,
     {
       category: 'employee_lifecycle',
-      restricted: true,
+      restricted: false,
       direction: 'outgoing',
-      approvalChainPreview: ['Line manager', 'HR business partner'],
-      attachments: [
-        {
-          key: 'probationReview',
-          label: 'Probation review document',
-          required: false,
-        },
-      ],
+      attachments: attachment('probationReview', 'Probation review document', true),
       primaryActionLabel: 'Submit confirmation letter',
       fields: [
         dateField('probationEnded', 'Probation ended'),
         dateField('confirmedFrom', 'Confirmed from'),
-        selectField('performanceRating', 'Performance rating', PERFORMANCE_RATING_OPTIONS),
-        textareaField('lineManagerSummary', 'Line manager summary'),
+        dropdownField('performanceRating', 'Performance rating', PerformanceRating),
+        textareaField('lineManagerSummary', "Line manager's summary"),
       ],
     },
   ),
@@ -232,19 +192,16 @@ export const FIGMA_FORM_DEFINITIONS: Record<
     EMPLOYEE_CONTEXT,
     {
       category: 'contract',
-      restricted: true,
+      restricted: false,
       direction: 'outgoing',
-      approvalChainPreview: ['Line manager', 'HR business partner', 'Legal'],
-      attachments: [
-        { key: 'amendmentDocument', label: 'Amendment document', required: false },
-      ],
+      attachments: attachment('amendmentDocument', 'Amendment document'),
       primaryActionLabel: 'Submit amendment',
       fields: [
-        selectField('whatsChanging', "What's changing", AMENDMENT_CHANGE_OPTIONS),
+        dropdownField('whatsChanging', "What's changing", AmendmentChangeType),
         textField('currentValue', 'Current value'),
         textField('newValue', 'New value'),
         dateField('effectiveFrom', 'Effective from'),
-        textareaField('reasonForChange', 'Reason for change'),
+        textareaField('reasonForChange', 'Reason for this change'),
       ],
     },
   ),
@@ -253,17 +210,15 @@ export const FIGMA_FORM_DEFINITIONS: Record<
     EMPLOYEE_CONTEXT,
     {
       category: 'contract',
-      restricted: true,
+      restricted: false,
       direction: 'outgoing',
-      approvalChainPreview: ['Line manager', 'HR business partner'],
-      attachments: [
-        { key: 'extensionAgreement', label: 'Extension agreement', required: false },
-      ],
+      attachments: attachment('extensionAgreement', 'Extension agreement'),
       primaryActionLabel: 'Submit extension',
       fields: [
         dateField('currentAgreementEnds', 'Current agreement ends'),
-        textField('extendByMonths', 'Extend by months'),
+        dropdownField('extendByMonths', 'Extend by', ExtensionLength),
         dateField('newEndDate', 'New end date'),
+        textareaField('reasonForExtension', 'Reason for extension'),
       ],
     },
   ),
@@ -272,18 +227,16 @@ export const FIGMA_FORM_DEFINITIONS: Record<
     EMPLOYEE_CONTEXT,
     {
       category: 'contract',
-      restricted: true,
+      restricted: false,
       direction: 'outgoing',
-      approvalChainPreview: ['Line manager', 'HR business partner', 'Legal'],
-      attachments: [
-        { key: 'renewalAgreement', label: 'Renewal agreement', required: false },
-      ],
+      attachments: attachment('renewalAgreement', 'Renewal agreement'),
       primaryActionLabel: 'Submit renewal',
       fields: [
         dateField('currentAgreementEnds', 'Current agreement ends'),
         dateField('newStartDate', 'New start date'),
         dateField('newEndDate', 'New end date'),
-        selectField('termsChanging', 'Terms changing', YES_NO_OPTIONS),
+        dropdownField('termsChanging', 'Terms changing', RenewalTerms),
+        textareaField('reasonForRenewal', 'Reason for renewal'),
       ],
     },
   ),
@@ -291,22 +244,18 @@ export const FIGMA_FORM_DEFINITIONS: Record<
     RequestType.EMPLOYEE_MOBILITY,
     EMPLOYEE_CONTEXT,
     {
-      category: 'employee_lifecycle',
-      restricted: true,
+      category: 'general',
+      restricted: false,
       direction: 'outgoing',
-      approvalChainPreview: [
-        'Current line manager',
-        'New line manager',
-        'HR business partner',
-      ],
       attachments: [],
       primaryActionLabel: 'Submit mobility request',
       fields: [
-        selectField('typeOfMove', 'Type of move', TYPE_OF_MOVE_OPTIONS),
+        dropdownField('typeOfMove', 'Type of move', TypeOfMove),
         textField('newJobTitle', 'New job title'),
         textField('newDepartment', 'New department'),
         textField('newLineManager', 'New line manager'),
         dateField('effectiveFrom', 'Effective from'),
+        textareaField('justification', 'Justification'),
       ],
     },
   ),
@@ -315,17 +264,15 @@ export const FIGMA_FORM_DEFINITIONS: Record<
     EMPLOYEE_CONTEXT,
     {
       category: 'employee_lifecycle',
-      restricted: true,
+      restricted: false,
       direction: 'outgoing',
-      approvalChainPreview: ['Line manager', 'HR business partner'],
-      attachments: [
-        { key: 'probationReview', label: 'Probation review document', required: false },
-      ],
+      attachments: attachment('probationReview', 'Probation review document', true),
       primaryActionLabel: 'Submit extension',
       fields: [
         dateField('currentProbationEnds', 'Current probation ends'),
-        textField('extendByMonths', 'Extend by months'),
+        dropdownField('extendByMonths', 'Extend by', ProbationExtensionLength),
         dateField('newEndDate', 'New end date'),
+        textareaField('reasonForExtension', 'Reason for extension'),
       ],
     },
   ),
@@ -336,17 +283,14 @@ export const FIGMA_FORM_DEFINITIONS: Record<
       category: 'employee_data',
       restricted: false,
       direction: 'self_service',
-      approvalChainPreview: ['HR business partner'],
-      attachments: [
-        { key: 'supportingDocument', label: 'Supporting document', required: false },
-      ],
+      attachments: attachment('supportingDocument', 'Supporting document', true),
       primaryActionLabel: 'Submit update',
       fields: [
-        selectField('fieldToUpdate', 'Field to update', STAFF_DATA_FIELD_OPTIONS),
+        dropdownField('fieldToUpdate', 'Field to update', StaffDataField),
         textField('currentValue', 'Current value'),
         textField('newValue', 'New value'),
         dateField('effectiveFrom', 'Effective from'),
-        textareaField('noteFromEmployee', 'Note from employee', false),
+        textareaField('noteFromEmployee', 'Note from employee'),
       ],
     },
   ),
@@ -357,17 +301,14 @@ export const FIGMA_FORM_DEFINITIONS: Record<
       category: 'employee_data',
       restricted: false,
       direction: 'self_service',
-      approvalChainPreview: ['HR business partner'],
-      attachments: [
-        { key: 'proofOfAddress', label: 'Proof of address', required: false },
-      ],
+      attachments: attachment('proofOfAddress', 'Proof of address', true),
       primaryActionLabel: 'Submit address change',
       fields: [
         textField('newAddress', 'New address'),
         textField('city', 'City'),
         textField('state', 'State'),
         dateField('effectiveFrom', 'Effective from'),
-        textareaField('noteFromEmployee', 'Note from employee', false),
+        textareaField('noteFromEmployee', 'Note from employee'),
       ],
     },
   ),
@@ -378,15 +319,14 @@ export const FIGMA_FORM_DEFINITIONS: Record<
       category: 'finance',
       restricted: false,
       direction: 'self_service',
-      approvalChainPreview: ['Line manager', 'Finance'],
-      attachments: [{ key: 'receipt', label: 'Receipt', required: true }],
+      attachments: attachment('receipt', 'Receipt', true),
       primaryActionLabel: 'Submit reimbursement',
       fields: [
-        selectField('category', 'Category', REIMBURSEMENT_CATEGORY_OPTIONS),
-        textField('amount', 'Amount'),
+        dropdownField('category', 'Category', ReimbursementCategory),
+        numberField('amount', 'Amount'),
         dateField('dateIncurred', 'Date incurred'),
-        selectField('payWith', 'Pay with', PAYROLL_PAYMENT_OPTIONS),
-        textareaField('purpose', 'Purpose'),
+        dropdownField('payWith', 'Pay with', PayrollPaymentMethod),
+        textareaField('purpose', 'What this was for'),
       ],
     },
   ),
@@ -397,15 +337,14 @@ export const FIGMA_FORM_DEFINITIONS: Record<
       category: 'documents',
       restricted: false,
       direction: 'self_service',
-      approvalChainPreview: ['HR business partner'],
       attachments: [],
       primaryActionLabel: 'Request letter',
       fields: [
-        selectField('letterType', 'Letter type', EMPLOYMENT_LETTER_TYPE_OPTIONS),
+        dropdownField('letterType', 'Letter type', EmploymentLetterType),
         textField('addressedTo', 'Addressed to'),
-        textareaField('purpose', 'Purpose'),
+        textField('purpose', 'Purpose'),
         dateField('neededBy', 'Needed by'),
-        textareaField('noteFromEmployee', 'Note from employee', false),
+        textareaField('noteFromEmployee', 'Note from employee'),
       ],
     },
   ),
@@ -414,23 +353,16 @@ export const FIGMA_FORM_DEFINITIONS: Record<
     EMPLOYEE_CONTEXT,
     {
       category: 'compliance',
-      restricted: true,
+      restricted: false,
       direction: 'incoming',
-      approvalChainPreview: ['HR compliance'],
-      attachments: [
-        {
-          key: 'rightToWorkDocument',
-          label: 'Right to work document',
-          required: true,
-        },
-      ],
+      attachments: attachment('rightToWorkDocument', 'Right to work document', true),
       primaryActionLabel: 'Submit document',
       fields: [
-        selectField('documentType', 'Document type', RIGHT_TO_WORK_DOCUMENT_OPTIONS),
+        dropdownField('documentType', 'Document type', RightToWorkDocumentType),
         textField('documentNumber', 'Document number'),
         dateField('issuedOn', 'Issued on'),
-        dateField('expiresOn', 'Expires on'),
-        textareaField('noteFromEmployee', 'Note from employee', false),
+        dateField('expiresOn', 'Expires'),
+        textareaField('noteFromEmployee', 'Note from employee'),
       ],
     },
   ),
@@ -439,23 +371,16 @@ export const FIGMA_FORM_DEFINITIONS: Record<
     EMPLOYEE_CONTEXT,
     {
       category: 'performance',
-      restricted: true,
+      restricted: false,
       direction: 'outgoing',
-      approvalChainPreview: ['Line manager', 'HR business partner'],
-      attachments: [
-        {
-          key: 'improvementPlanDocument',
-          label: 'Improvement plan document',
-          required: false,
-        },
-      ],
+      attachments: attachment('improvementPlanDocument', 'Improvement plan document', true),
       primaryActionLabel: 'Submit improvement plan',
       fields: [
-        selectField('areaOfConcern', 'Area of concern', AREA_OF_CONCERN_OPTIONS),
+        textField('areaOfConcern', 'Area of concern'),
         textField('objectives', 'Objectives'),
-        textareaField('supportProvided', 'Support provided'),
+        textField('supportProvided', 'Support provided'),
         dateField('reviewDate', 'Review date'),
-        textareaField('background', 'Background', false),
+        textareaField('background', 'Background'),
       ],
     },
   ),
@@ -464,18 +389,15 @@ export const FIGMA_FORM_DEFINITIONS: Record<
     EMPLOYEE_CONTEXT,
     {
       category: 'employee_relations',
-      restricted: true,
+      restricted: false,
       direction: 'outgoing',
-      approvalChainPreview: ['HR business partner'],
-      attachments: [
-        { key: 'supportingDocument', label: 'Supporting document', required: false },
-      ],
+      attachments: attachment('supportingDocument', 'Supporting document', true),
       primaryActionLabel: 'Send query',
       fields: [
-        selectField('natureOfQuery', 'Nature of query', QUERY_NATURE_OPTIONS),
+        dropdownField('natureOfQuery', 'Nature of query', QueryNature),
         dateField('incidentDate', 'Incident date'),
         dateField('responseDue', 'Response due'),
-        textareaField('queryDetails', 'Query details'),
+        textareaField('queryDetails', 'Details of the query', true),
       ],
     },
   ),

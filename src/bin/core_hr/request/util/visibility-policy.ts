@@ -1,8 +1,5 @@
-export const RESTRICTED_VISIBLE_TO_OPTIONS = [
-  'raiser_approvers_hr',
-  'approvers_hr',
-  'hr',
-] as const;
+// HR admins and whoever raised a request can always see it.
+export const RESTRICTED_VISIBLE_TO_OPTIONS = ['approvers', 'employee'] as const;
 export const KEEP_COMPLETED_YEARS_OPTIONS = [
   '1',
   '3',
@@ -19,8 +16,7 @@ export const KEEP_WITHDRAWN_MONTHS_OPTIONS = [
 export const ALLOW_EXPORT_OPTIONS = ['hr', 'hr_managers', 'none'] as const;
 
 export interface VisibilityPolicy {
-  restrictedVisibleTo: (typeof RESTRICTED_VISIBLE_TO_OPTIONS)[number];
-  hideRestrictedFromLists: boolean;
+  restrictedVisibleTo: (typeof RESTRICTED_VISIBLE_TO_OPTIONS)[number][];
   logViews: boolean;
   keepCompletedYears: (typeof KEEP_COMPLETED_YEARS_OPTIONS)[number];
   keepWithdrawnMonths: (typeof KEEP_WITHDRAWN_MONTHS_OPTIONS)[number];
@@ -28,8 +24,7 @@ export interface VisibilityPolicy {
 }
 
 export const DEFAULT_VISIBILITY_POLICY: VisibilityPolicy = {
-  restrictedVisibleTo: 'raiser_approvers_hr',
-  hideRestrictedFromLists: true,
+  restrictedVisibleTo: ['approvers'],
   logViews: true,
   keepCompletedYears: '7',
   keepWithdrawnMonths: '12',

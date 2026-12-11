@@ -94,6 +94,7 @@ export class RequestController {
     const data = await this.requestService.getRequest(
       user.organizationId!,
       dto.requestId,
+      user,
     );
     return AppResponse.success('Request retrieved successfully', 200, data);
   }
@@ -117,6 +118,7 @@ export class RequestController {
   async retrieveRequestTypes(@CurrentUser() user: ICurrentUser) {
     const data = await this.requestService.getRequestTypes(
       user.organizationId!,
+      user,
     );
     return AppResponse.success(
       'Request types retrieved successfully',

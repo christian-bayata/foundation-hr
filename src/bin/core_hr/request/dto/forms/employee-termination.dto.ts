@@ -7,7 +7,11 @@ import {
   Matches,
   MaxLength,
 } from 'class-validator';
-import { FinalSettlementOption, TerminationType } from './form-option.enums';
+import {
+  NoticePeriod,
+  TerminationReason,
+  TerminationType,
+} from './form-option.enums';
 export class EmployeeTerminationDetailsDto {
   @IsDateString({}, { message: 'Termination date must be a valid date.' })
   @Matches(/^\d{4}-\d{2}-\d{2}$/, {
@@ -38,6 +42,7 @@ export class EmployeeTerminationDetailsDto {
   @IsOptional()
   exitInterviewDate?: string;
 
+  @IsEnum(TerminationReason, { message: 'Reason is not valid.' })
   @IsString({ message: 'Reason must be a string.' })
   @Matches(/\S/, { message: 'Reason is required.' })
   @MaxLength(2000, { message: 'Reason must be at most 2000 characters.' })
@@ -53,19 +58,15 @@ export class EmployeeTerminationDetailsDto {
   @IsOptional()
   lastWorkingDay?: string;
 
-  @IsString({ message: 'Notice period must be a string.' })
-  @Matches(/\S/, { message: 'Notice period is required.' })
-  @MaxLength(2000, {
-    message: 'Notice period must be at most 2000 characters.',
-  })
+  @IsEnum(NoticePeriod, { message: 'Notice period is not valid.' })
   @IsNotEmpty({ message: 'Notice period is required.' })
   @IsOptional()
-  noticePeriod?: string;
+  noticePeriod?: NoticePeriod;
 
-  @IsEnum(FinalSettlementOption, { message: 'Final settlement is not valid.' })
+  @IsString({ message: 'Final settlement must be a string.' })
   @IsNotEmpty({ message: 'Final settlement is required.' })
   @IsOptional()
-  finalSettlement?: FinalSettlementOption;
+  finalSettlement?: string;
 
   @IsString({ message: 'Background must be a string.' })
   @MaxLength(2000, { message: 'Background must be at most 2000 characters.' })

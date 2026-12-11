@@ -12,11 +12,9 @@ import {
 import { NotificationService } from '../../generic/notification/notification.service';
 import { SystemRole } from '../../generic/auth/enum/role.enum';
 import {
-  ApproverRole,
   REQUEST_TYPE_LABELS,
   RequestType,
   RequestTypeDirection,
-  WHO_MAY_RAISE_ROLES,
 } from '../../generic/setting/request-management/enum/request-management.enum';
 import { SettingsDomainOrganisationService } from '../../generic/setting/domain/settings.domain.organisation.service';
 import { EmployeeRepository } from '../employee/repository/employee.repository';
@@ -24,7 +22,6 @@ import { CreateApprovalRouteDto } from '../../generic/setting/request-management
 import { UpdateApprovalRouteDto } from '../../generic/setting/request-management/dto/update-approval-route.dto';
 import {
   ApprovalChainPreviewDto,
-  AddRequestDelegationDto,
   AddRequestDocumentDto,
   IssueRequestDocumentDto,
   RegisterRequestAttachmentDto,
@@ -35,15 +32,12 @@ import {
   RequestQueueQueryDto,
   RequestTemplateDto,
   RequestTypeConfigDto,
-  RetrieveRequestDelegationDto,
   RetrieveRequestDocumentDto,
   RunReminderDto,
   SaveRequestDraftDto,
   SubmitRequestDto,
   ToggleRequestTypeDto,
-  UpdateDelegationPolicyDto,
   UpdateReminderPolicyDto,
-  UpdateRequestDelegationDto,
   UpdateRequestTypeDto,
   UpdateTemplatesConfigDto,
   UpdateVisibilityPolicyDto,
@@ -55,14 +49,13 @@ import {
 } from './entity/request.schema';
 import {
   RequestActivity,
-  RequestDelegationSettings,
   RequestDocumentDocument,
   RequestSettings,
   RequestTemplateSettings,
+  RequestTypeConfig,
 } from './entity/request-flow.schema';
 import {
   RequestActivityType,
-  RequestDelegationStatus,
   RequestDirection,
   RequestDisplayState,
   RequestDocumentStatus,
@@ -79,7 +72,6 @@ import {
   ApprovalRouteRepository,
   RequestActivityRepository,
   RequestCounterRepository,
-  RequestDelegationRepository,
   RequestDocumentRepository,
   RequestSettingsRepository,
   RequestTypeConfigRepository,
@@ -91,6 +83,12 @@ import type { ReminderPolicy } from './util/reminder-policy';
 import { DEFAULT_VISIBILITY_POLICY } from './util/visibility-policy';
 import type { VisibilityPolicy } from './util/visibility-policy';
 import { RequestLetterService } from './request-letter.service';
+import {
+  ACKNOWLEDGEMENT_STEP_ID,
+  RequestActor,
+  RequestApprovalService,
+} from './request-approval.service';
+import { RequestDefaultsService } from './request-defaults.service';
 import { emptyTemplateTokens } from './util/template-tokens';
 
 type FlowAction =
@@ -106,7 +104,6 @@ type FlowAction =
   | 'nudge-employee'
   | 'review-record'
   | 'close-plan'
-  | 'delegate'
   | 'escalate';
 
 type MongoFilter = QueryFilter<EmployeeRequestDocument>;
@@ -152,8 +149,6 @@ export class RequestFlowService {
     private readonly activityRepository: RequestActivityRepository,
     @Inject(RequestDocumentRepository)
     private readonly documentRepository: RequestDocumentRepository,
-    @Inject(RequestDelegationRepository)
-    private readonly delegationRepository: RequestDelegationRepository,
     @Inject(RequestViewLogRepository)
     private readonly viewLogRepository: RequestViewLogRepository,
     @Inject(RequestTypeConfigRepository)
@@ -172,6 +167,10 @@ export class RequestFlowService {
     private readonly notificationService: NotificationService,
     @Inject(RequestLetterService)
     private readonly letterService: RequestLetterService,
+    @Inject(RequestApprovalService)
+    private readonly approval: RequestApprovalService,
+    @Inject(RequestDefaultsService)
+    private readonly defaults: RequestDefaultsService,
   ) {}
 
   async saveDraft(
@@ -209,7 +208,7 @@ export class RequestFlowService {
         submittedAt: null,
         completedAt: null,
         closedAt: null,
-        visibility: await this.buildVisibility(organizationId),
+        ...(await this.typeSnapshot(organizationId, dto.requestType)),
       };
 
       let request: EmployeeRequestDocument;
@@ -260,19 +259,43 @@ export class RequestFlowService {
         dto.employeeId ?? user.employeeId,
       );
       const employee = await this.getEmployeeSnapshot(employeeId);
-      const settings = await this.settingsRepository.ensure(organizationId);
-      const workflow = await this.selectWorkflow(
-        organizationId,
-        dto.requestType,
-        dto.workflowId,
+      await this.defaults.ensure(organizationId);
+      const config = await this.getTypeOrFail(organizationId, dto.requestType);
+      this.approval.assertCanRaise(
+        config,
+        await this.approval.actor(organizationId, user),
+        employeeId,
       );
+      const settings = await this.settingsRepository.ensure(organizationId);
       const now = new Date();
-      const dueAt = this.addDays(now, settings.reminderPolicy?.slaWorkingDays ?? 3);
-      const steps = this.buildSteps(workflow, employee, dto.direction, settings, now);
+      const slaDays = settings.reminderPolicy?.slaWorkingDays ?? 3;
+      const dueAt = this.addDays(now, slaDays);
+      const { workflow, steps } = await this.planSteps(
+        organizationId,
+        config,
+        dto,
+        employee,
+        settings,
+        now,
+      );
       const attachments = this.buildAttachments(dto.attachments, user, now);
       const requestNumber = await this.counterRepository.next(organizationId);
       const raisedBy = this.toPartySnapshot(user);
       const sentTo = this.buildSentTo(dto.direction, employee, raisedBy);
+      const typeSnapshot = await this.typeSnapshot(
+        organizationId,
+        dto.requestType,
+      );
+      const { active, automatic } = await this.approval.advance(
+        {
+          organizationId,
+          employeeId,
+          createdBy: raisedBy as EmployeeRequest['createdBy'],
+          ...typeSnapshot,
+        },
+        steps,
+        now,
+      );
       const data: Record<string, unknown> = {
         organizationId,
         requestType: dto.requestType,
@@ -291,7 +314,10 @@ export class RequestFlowService {
         endDate: this.parseDate(dto.endDate),
         attachments,
         attachmentUrls: attachments.map((attachment) => attachment.url),
-        status: EmployeeRequestStatus.PENDING,
+        // Nothing left for anyone to do: straight to completion.
+        status: active
+          ? EmployeeRequestStatus.PENDING
+          : EmployeeRequestStatus.APPROVED,
         isDraft: false,
         draftSavedAt: null,
         submittedAt: now,
@@ -299,11 +325,12 @@ export class RequestFlowService {
         raisedAt: now,
         dueAt,
         lastActivityAt: now,
-        currentStepOrder: steps[0]?.order ?? 1,
+        currentStepOrder: active?.order ?? steps.length,
         steps,
-        completedAt: null,
+        automaticSteps: automatic,
+        completedAt: active ? null : now,
         closedAt: null,
-        visibility: await this.buildVisibility(organizationId),
+        ...typeSnapshot,
         pipPlan:
           dto.requestType === RequestType.PERFORMANCE_IMPROVEMENT_PLAN
             ? {
@@ -361,8 +388,12 @@ export class RequestFlowService {
       await this.notify(
         request,
         NotificationType.REQUEST_SUBMITTED,
-        NotificationActionType.APPROVE,
-        NotificationResolution.PENDING,
+        active
+          ? NotificationActionType.APPROVE
+          : NotificationActionType.VIEW,
+        active
+          ? NotificationResolution.PENDING
+          : NotificationResolution.RESOLVED,
         user,
         `${employee.employeeName ?? employeeId}'s ${REQUEST_TYPE_LABELS[dto.requestType]} request was submitted`,
       );
@@ -381,26 +412,24 @@ export class RequestFlowService {
   ) {
     try {
       const definition = getRequestFormDefinition(dto.requestType);
-      const workflow = await this.selectWorkflow(
-        organizationId,
-        dto.requestType,
-        dto.workflowId,
-      );
+      await this.defaults.ensure(organizationId);
+      const config = await this.getTypeOrFail(organizationId, dto.requestType);
       const employee = dto.employeeId
         ? await this.getEmployeeSnapshot(dto.employeeId)
         : null;
       const settings = await this.settingsRepository.ensure(organizationId);
-      const steps = this.buildSteps(
-        workflow,
+      const { workflow, steps } = await this.planSteps(
+        organizationId,
+        config,
+        dto,
         employee,
-        dto.direction,
         settings,
         new Date(),
       );
 
       return {
         requestType: dto.requestType,
-        label: REQUEST_TYPE_LABELS[dto.requestType],
+        label: config.label,
         direction: dto.direction,
         workflow: {
           id: workflow.id,
@@ -409,14 +438,13 @@ export class RequestFlowService {
         steps: steps.map((step) => ({
           order: step.order,
           responsibleParty: step.responsibleParty,
+          approverRoleId: step.approverRoleId ?? null,
           action: step.action,
           assigneeUserId: step.assigneeUserId,
           assigneeRole: step.assigneeRole,
           dueAt: this.formatDateTime(step.dueAt),
         })),
-        preview:
-          definition.approvalChainPreview ??
-          steps.map((step) => step.responsibleParty ?? 'Approver'),
+        preview: steps.map((step) => step.responsibleParty ?? 'Approver'),
         attachments: definition.attachments ?? [],
         primaryActionLabel:
           definition.primaryActionLabel ??
@@ -537,7 +565,12 @@ export class RequestFlowService {
     query: RequestQueueQueryDto,
   ) {
     try {
-      const where = this.buildQueueFilter(organizationId, user, query);
+      const actor = await this.approval.actor(organizationId, user);
+      const queue = this.buildQueueFilter(organizationId, user, actor, query);
+      const visible = await this.approval.listFilter(organizationId, actor);
+      const where = (
+        visible ? { $and: [queue, visible] } : queue
+      ) as MongoFilter;
       const { items, total } = await this.requestRepository.paginatedQuery(
         where,
         { createdAt: -1 },
@@ -563,7 +596,7 @@ export class RequestFlowService {
   ) {
     try {
       const request = await this.getRequestOrFail(organizationId, requestId);
-      this.assertCanAccessRequest(request, user);
+      await this.assertCanAccessRequest(request, user);
       const settings = await this.settingsRepository.ensure(organizationId);
       if (this.toVisibilityView(settings).logViews) {
         await this.viewLogRepository.create({
@@ -598,7 +631,7 @@ export class RequestFlowService {
   ) {
     try {
       const request = await this.getRequestOrFail(organizationId, requestId);
-      this.assertCanAccessRequest(request, user);
+      await this.assertCanAccessRequest(request, user);
       const activities = await this.activityRepository.findByRequest(
         String(request._id),
       );
@@ -632,7 +665,7 @@ export class RequestFlowService {
   ) {
     try {
       const request = await this.getRequestOrFail(organizationId, requestId);
-      this.assertCanAccessRequest(request, user);
+      await this.assertCanAccessRequest(request, user);
       return await this.toFlowView(request);
     } catch (error: any) {
       error.location = `RequestFlowService.${this.listAvailableActions.name}`;
@@ -649,7 +682,7 @@ export class RequestFlowService {
   ) {
     try {
       const request = await this.getRequestOrFail(organizationId, requestId);
-      this.assertCanAccessRequest(request, user);
+      await this.assertCanAccessRequest(request, user);
       const log = await this.viewLogRepository.create({
         organizationId,
         requestId: String(request._id),
@@ -683,7 +716,7 @@ export class RequestFlowService {
         organizationId,
         dto.requestId,
       );
-      this.assertCanAccessRequest(request, user);
+      await this.assertCanAccessRequest(request, user);
       const handler = this.actionHandlers[action];
       if (!handler) {
         AppResponse.error({
@@ -711,6 +744,7 @@ export class RequestFlowService {
         organizationId,
         dto.requestId ?? (dto.draftId as string),
       );
+      await this.assertCanAccessRequest(request, user);
       const attachments = [
         ...(request.attachments ?? []),
         ...this.buildAttachments([dto as RequestAttachmentDto], user, new Date()),
@@ -739,9 +773,14 @@ export class RequestFlowService {
     }
   }
 
-  async listDocuments(organizationId: string, requestId: string) {
+  async listDocuments(
+    organizationId: string,
+    user: ICurrentUser,
+    requestId: string,
+  ) {
     try {
       const request = await this.getRequestOrFail(organizationId, requestId);
+      await this.assertCanAccessRequest(request, user);
       const documents = await this.documentRepository.findByRequest(
         String(request._id),
       );
@@ -824,7 +863,11 @@ export class RequestFlowService {
     }
   }
 
-  async getDocument(organizationId: string, dto: RetrieveRequestDocumentDto) {
+  async getDocument(
+    organizationId: string,
+    user: ICurrentUser,
+    dto: RetrieveRequestDocumentDto,
+  ) {
     try {
       const document = await this.documentRepository.findById(dto.documentId);
       if (!document || document.organizationId !== organizationId) {
@@ -833,18 +876,17 @@ export class RequestFlowService {
           status: HttpStatus.NOT_FOUND,
         });
       }
-      if (dto.requestId) {
-        const request = await this.getRequestOrFail(
-          organizationId,
-          dto.requestId,
-        );
-        if (document!.requestId !== String(request._id)) {
-          AppResponse.error({
-            message: 'Request document not found',
-            status: HttpStatus.NOT_FOUND,
-          });
-        }
+      const request = await this.getRequestOrFail(
+        organizationId,
+        dto.requestId ?? document!.requestId,
+      );
+      if (document!.requestId !== String(request._id)) {
+        AppResponse.error({
+          message: 'Request document not found',
+          status: HttpStatus.NOT_FOUND,
+        });
       }
+      await this.assertCanAccessRequest(request, user);
       return this.toDocumentView(document!);
     } catch (error: any) {
       error.location = `RequestFlowService.${this.getDocument.name}`;
@@ -870,10 +912,12 @@ export class RequestFlowService {
         });
       }
 
+      await this.assertApproverRoles(organizationId, dto.approverRoleIds);
+
       const route = await this.approvalRouteRepository.create({
         organizationId,
         name,
-        approvers: dto.approvers,
+        approverRoleIds: dto.approverRoleIds,
       });
       return this.toApprovalRouteView(route);
     } catch (error: any) {
@@ -885,6 +929,7 @@ export class RequestFlowService {
 
   async getApprovalRoutes(organizationId: string) {
     try {
+      await this.defaults.ensure(organizationId);
       const routes = await this.approvalRouteRepository.findByOrganization(
         organizationId,
       );
@@ -920,10 +965,16 @@ export class RequestFlowService {
         }
       }
 
+      if (dto.approverRoleIds) {
+        await this.assertApproverRoles(organizationId, dto.approverRoleIds);
+      }
       const updated = await this.approvalRouteRepository.updateById(
         organizationId,
         dto.routeId,
-        { name, approvers: dto.approvers ?? route.approvers },
+        {
+          name,
+          approverRoleIds: dto.approverRoleIds ?? [...route.approverRoleIds],
+        },
       );
       return this.toApprovalRouteView(updated ?? route);
     } catch (error: any) {
@@ -936,6 +987,7 @@ export class RequestFlowService {
   async deleteApprovalRoute(organizationId: string, routeId: string) {
     try {
       await this.getApprovalRouteOrFail(organizationId, routeId);
+      await this.assertNotInUse(organizationId, 'routeId', routeId, 'route');
       await this.approvalRouteRepository.deleteById(organizationId, routeId);
       return 'Approval route deleted';
     } catch (error: any) {
@@ -945,36 +997,32 @@ export class RequestFlowService {
     }
   }
 
-  async getTypeCatalog(organizationId: string) {
+  /** Every type, for the settings screens. With a user: only what they may raise. */
+  async getTypeCatalog(organizationId: string, user?: ICurrentUser) {
     try {
-      const configs = await this.typeConfigRepository.findByOrganization(
+      await this.defaults.ensure(organizationId);
+      let configs = await this.typeConfigRepository.findByOrganization(
         organizationId,
       );
-      const configMap = new Map(configs.map((config) => [config.type, config]));
+      if (user) {
+        const actor = await this.approval.actor(organizationId, user);
+        const held = new Set(actor.roles.map((role) => role.id));
+        configs = configs.filter(
+          (config) =>
+            config.enabled && config.raiserRoleIds.some((id) => held.has(id)),
+        );
+      }
 
       return {
-        requestTypes: Object.values(RequestType).map((type) => {
-          const definition = getRequestFormDefinition(type);
-          const config = configMap.get(type);
+        requestTypes: configs.map((config) => {
+          const definition = getRequestFormDefinition(
+            config.type as RequestType,
+          );
           return {
-            type,
-            label: config?.label ?? REQUEST_TYPE_LABELS[type],
-            category: config?.category ?? definition.category ?? 'general',
-            direction:
-              config?.direction ??
-              this.toRequestTypeDirection(definition.direction),
-            customFields: config?.customFields ?? [],
-            routeId: config?.routeId ?? null,
-            restricted: config?.restricted ?? definition.restricted ?? false,
-            enabled: config?.enabled ?? true,
-            whoMayRaise: config?.whoMayRaise ?? [],
-            formKey: config?.formKey ?? type,
-            description: config?.description ?? null,
-            attachmentsRequired:
-              config?.attachmentsRequired ??
-              Boolean(definition.attachments?.some((item) => item.required)),
-            primaryActionLabel: definition.primaryActionLabel ?? null,
-            fields: definition.fields,
+            ...this.toTypeConfigView(config),
+            formKey: config.formKey ?? config.type,
+            primaryActionLabel: definition?.primaryActionLabel ?? null,
+            fields: definition?.extendedFields ?? definition?.fields ?? [],
           };
         }),
       };
@@ -985,20 +1033,16 @@ export class RequestFlowService {
     }
   }
 
-  async upsertTypeConfig(
-    organizationId: string,
-    dto: RequestTypeConfigDto,
-  ) {
+  async upsertTypeConfig(organizationId: string, dto: RequestTypeConfigDto) {
     try {
-      const data = this.buildTypeConfigData(dto);
-      await this.ensureTypeLabel(organizationId, dto.type, data);
-
-      const config = await this.typeConfigRepository.upsert(
-        organizationId,
-        dto.type,
-        data,
-      );
-      return this.toTypeConfigView(config);
+      const type = dto.type ?? dto.requestType;
+      if (!type) {
+        AppResponse.error({
+          message: 'requestType is required',
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+      return await this.saveType(organizationId, type!, dto, false);
     } catch (error: any) {
       error.location = `RequestFlowService.${this.upsertTypeConfig.name}`;
       AppResponse.error(error);
@@ -1008,15 +1052,7 @@ export class RequestFlowService {
 
   async updateType(organizationId: string, dto: UpdateRequestTypeDto) {
     try {
-      const data = this.buildTypeConfigData(dto);
-      await this.ensureTypeLabel(organizationId, dto.requestType, data);
-
-      const config = await this.typeConfigRepository.upsert(
-        organizationId,
-        dto.requestType,
-        data,
-      );
-      return this.toTypeConfigView(config);
+      return await this.saveType(organizationId, dto.requestType, dto, true);
     } catch (error: any) {
       error.location = `RequestFlowService.${this.updateType.name}`;
       AppResponse.error(error);
@@ -1026,13 +1062,12 @@ export class RequestFlowService {
 
   async toggleType(organizationId: string, dto: ToggleRequestTypeDto) {
     try {
+      await this.defaults.ensure(organizationId);
+      await this.getTypeOrFail(organizationId, dto.requestType);
       const config = await this.typeConfigRepository.upsert(
         organizationId,
         dto.requestType,
-        {
-          label: REQUEST_TYPE_LABELS[dto.requestType],
-          enabled: dto.enabled,
-        },
+        { enabled: dto.enabled },
       );
       return this.toTypeConfigView(config);
     } catch (error: any) {
@@ -1055,6 +1090,7 @@ export class RequestFlowService {
 
   async getSettings(organizationId: string) {
     try {
+      await this.defaults.ensure(organizationId);
       const [settings, types] = await Promise.all([
         this.settingsRepository.ensure(organizationId),
         this.typeConfigRepository.findByOrganization(organizationId),
@@ -1097,30 +1133,6 @@ export class RequestFlowService {
     }
   }
 
-  async updateDelegationPolicy(
-    organizationId: string,
-    dto: UpdateDelegationPolicyDto,
-  ) {
-    try {
-      const current = this.toSettingsView(
-        await this.settingsRepository.ensure(organizationId),
-      );
-      const settings = await this.settingsRepository.update(organizationId, {
-        delegation: {
-          ...current.delegation,
-          ...Object.fromEntries(
-            Object.entries(dto).filter(([, value]) => value !== undefined),
-          ),
-        },
-      });
-      return this.toSettingsView(settings).delegation;
-    } catch (error: any) {
-      error.location = `RequestFlowService.${this.updateDelegationPolicy.name}`;
-      AppResponse.error(error);
-      throw error;
-    }
-  }
-
   async updateVisibilityPolicy(
     organizationId: string,
     dto: UpdateVisibilityPolicyDto,
@@ -1137,20 +1149,6 @@ export class RequestFlowService {
           ),
         },
       });
-      const policy = this.toVisibilityView(settings);
-      await Promise.all(
-        (await this.requestRepository.findAll({ organizationId } as MongoFilter, {})).map(
-          (request) =>
-            this.requestRepository.updateById(String(request._id), {
-              visibility: {
-                restricted: true,
-                hiddenFromDirectory: policy.hideRestrictedFromLists,
-                logViews: policy.logViews,
-                retentionUntil: null,
-              },
-            }),
-        ),
-      );
       return this.toSettingsView(settings).visibility;
     } catch (error: any) {
       error.location = `RequestFlowService.${this.updateVisibilityPolicy.name}`;
@@ -1222,110 +1220,6 @@ export class RequestFlowService {
     }
   }
 
-  async addDelegation(
-    organizationId: string,
-    user: ICurrentUser,
-    dto: AddRequestDelegationDto,
-  ) {
-    try {
-      const settings = await this.settingsRepository.ensure(organizationId);
-      if (settings.delegation?.allowDelegation === false) {
-        AppResponse.error({
-          message: 'Delegation is disabled for this organization',
-          status: HttpStatus.BAD_REQUEST,
-        });
-      }
-      const startsAt = new Date(dto.startsAt);
-      const endsAt = new Date(dto.endsAt);
-      if (endsAt <= startsAt) {
-        AppResponse.error({
-          message: 'Delegation end date must be after its start date',
-          status: HttpStatus.BAD_REQUEST,
-        });
-      }
-      const maxDays = settings.delegation?.maxDays ?? 30;
-      const days = (endsAt.getTime() - startsAt.getTime()) / 86_400_000;
-      if (days > maxDays) {
-        AppResponse.error({
-          message: `Delegation cannot exceed ${maxDays} days`,
-          status: HttpStatus.BAD_REQUEST,
-        });
-      }
-
-      const delegation = await this.delegationRepository.create({
-        organizationId,
-        fromUserId: dto.fromUserId,
-        toUserId: dto.toUserId,
-        startsAt,
-        endsAt,
-        reason: this.normalise(dto.reason),
-        status: RequestDelegationStatus.ACTIVE,
-        autoOnLeave: dto.autoOnLeave ?? false,
-        createdByUserId: user.userId,
-      });
-      return this.toDelegationView(delegation);
-    } catch (error: any) {
-      error.location = `RequestFlowService.${this.addDelegation.name}`;
-      AppResponse.error(error);
-      throw error;
-    }
-  }
-
-  async listDelegations(organizationId: string) {
-    try {
-      const delegations =
-        await this.delegationRepository.findByOrganization(organizationId);
-      return {
-        data: delegations.map((delegation) =>
-          this.toDelegationView(delegation),
-        ),
-        count: delegations.length,
-      };
-    } catch (error: any) {
-      error.location = `RequestFlowService.${this.listDelegations.name}`;
-      AppResponse.error(error);
-      throw error;
-    }
-  }
-
-  async updateDelegation(
-    organizationId: string,
-    dto: UpdateRequestDelegationDto & RetrieveRequestDelegationDto,
-  ) {
-    try {
-      const delegation = await this.getDelegationOrFail(
-        organizationId,
-        dto.delegationId,
-      );
-      const updated = await this.delegationRepository.updateById(
-        dto.delegationId,
-        {
-          startsAt: dto.startsAt ? new Date(dto.startsAt) : undefined,
-          endsAt: dto.endsAt ? new Date(dto.endsAt) : undefined,
-          reason: dto.reason,
-          status: dto.status as RequestDelegationStatus | undefined,
-        },
-      );
-      return this.toDelegationView(updated ?? delegation);
-    } catch (error: any) {
-      error.location = `RequestFlowService.${this.updateDelegation.name}`;
-      AppResponse.error(error);
-      throw error;
-    }
-  }
-
-  async deleteDelegation(organizationId: string, delegationId: string) {
-    try {
-      await this.getDelegationOrFail(organizationId, delegationId);
-      await this.delegationRepository.deleteById(delegationId);
-      return 'Delegation deleted';
-    } catch (error: any) {
-      error.location = `RequestFlowService.${this.deleteDelegation.name}`;
-      AppResponse.error(error);
-      throw error;
-    }
-  }
-
   /** Creates a template, or updates the one whose id is sent. */
   async upsertTemplate(
     organizationId: string,
@@ -1359,18 +1253,12 @@ export class RequestFlowService {
   /** Refused while a request type still issues letters from the template. */
   async deleteTemplate(organizationId: string, templateId: string) {
     try {
-      const types = await this.typeConfigRepository.findByOrganization(
+      await this.assertNotInUse(
         organizationId,
+        'documentTemplateId',
+        templateId,
+        'template',
       );
-      const users = types.filter(
-        (type) => type.documentTemplateId === templateId,
-      );
-      if (users.length > 0) {
-        AppResponse.error({
-          message: `This template is used by: ${users.map((type) => type.label ?? type.type).join(', ')}. Choose another template for those request types first.`,
-          status: HttpStatus.CONFLICT,
-        });
-      }
 
       const settings = await this.settingsRepository.ensure(organizationId);
       await this.settingsRepository.update(organizationId, {
@@ -1494,7 +1382,6 @@ export class RequestFlowService {
     'nudge-employee': this.nudgeEmployee,
     'review-record': this.recordReview,
     'close-plan': this.closePlan,
-    delegate: this.delegateRequest,
     escalate: this.escalateRequest,
   };
 
@@ -1615,6 +1502,11 @@ export class RequestFlowService {
         status: HttpStatus.BAD_REQUEST,
       });
     }
+    this.approval.assertCanAct(
+      await this.approval.actor(organizationId, user),
+      request,
+      steps[index],
+    );
     steps[index] = {
       ...steps[index],
       status: EmployeeRequestStepStatus.QUERIED,
@@ -1630,12 +1522,25 @@ export class RequestFlowService {
         steps,
         status: EmployeeRequestStatus.QUERIED,
         lastActivityAt: now,
-        waitingOn: this.toWaitingOnSnapshot(
-          dto.queryTarget === 'employee'
-            ? { name: request.employee?.employeeName ?? null }
-            : request.createdBy,
-          steps[index],
-        ),
+        waitingOn: {
+          userId:
+            dto.queryTarget === 'employee'
+              ? null
+              : (request.createdBy?.userId ?? null),
+          employeeId:
+            dto.queryTarget === 'employee'
+              ? request.employeeId
+              : (request.createdBy?.employeeId ?? null),
+          name:
+            dto.queryTarget === 'employee'
+              ? (request.employee?.employeeName ?? null)
+              : (request.createdBy?.name ?? null),
+          role: null,
+          roleId: null,
+          stepId: steps[index].stepId,
+          stepOrder: steps[index].order,
+          delegatedFromUserId: null,
+        },
       },
     ))!;
     await this.recordActivity(
@@ -1674,14 +1579,17 @@ export class RequestFlowService {
       });
     }
     const now = new Date();
-    const steps = this.sortedSteps(request).map((step, index) => {
-      if (step.status === EmployeeRequestStepStatus.APPROVED) return step;
+    // Approved steps, and those the system marked, stay as they are.
+    const steps = this.sortedSteps(request).map((step) => {
+      if (
+        step.status === EmployeeRequestStepStatus.APPROVED ||
+        step.autoReason
+      ) {
+        return step;
+      }
       return {
         ...step,
-        status:
-          index === 0 || this.activeStepIndex(this.sortedSteps(request)) === index
-            ? EmployeeRequestStepStatus.IN_PROGRESS
-            : EmployeeRequestStepStatus.PENDING,
+        status: EmployeeRequestStepStatus.PENDING,
         actedByUserId: null,
         actedByName: null,
         comment: null,
@@ -1691,19 +1599,25 @@ export class RequestFlowService {
         completedAt: null,
       };
     });
-    const firstActive = steps.find(
-      (step) => step.status === EmployeeRequestStepStatus.IN_PROGRESS,
+    const { active, automatic } = await this.approval.advance(
+      request,
+      steps,
+      now,
     );
     const updated = (await this.requestRepository.updateById(
       String(request._id),
       {
         steps,
-        status: EmployeeRequestStatus.PENDING,
-        currentStepOrder: firstActive?.order ?? 1,
+        automaticSteps: [...(request.automaticSteps ?? []), ...automatic],
+        status: active
+          ? EmployeeRequestStatus.PENDING
+          : EmployeeRequestStatus.APPROVED,
+        currentStepOrder: active?.order ?? steps.length,
+        waitingOn: this.approval.waitingOn(request, active),
         resendCount: (request.resendCount ?? 0) + 1,
         lastActivityAt: now,
         closedAt: null,
-        completedAt: null,
+        completedAt: active ? null : now,
         details: dto.details
           ? { ...request.details, ...dto.details }
           : request.details,
@@ -1787,7 +1701,7 @@ export class RequestFlowService {
       NotificationResolution.PENDING,
       user,
       dto.note ?? `${REQUEST_TYPE_LABELS[request.requestType]} request needs attention`,
-      request.waitingOn?.userId ?? undefined,
+      await this.waitingRecipients(request),
     );
     return updated;
   }
@@ -1833,6 +1747,11 @@ export class RequestFlowService {
     const index = this.activeStepIndex(steps);
     const now = new Date();
     if (index !== -1) {
+      this.approval.assertCanAct(
+        await this.approval.actor(organizationId, user),
+        request,
+        steps[index],
+      );
       steps[index] = {
         ...steps[index],
         status: EmployeeRequestStepStatus.APPROVED,
@@ -1842,10 +1761,16 @@ export class RequestFlowService {
         completedAt: now,
       };
     }
+    const next = await this.approval.advance(request, steps, now);
     const updated = (await this.requestRepository.updateById(
       String(request._id),
       {
         steps,
+        automaticSteps: [
+          ...(request.automaticSteps ?? []),
+          ...next.automatic,
+        ],
+        waitingOn: this.approval.waitingOn(request, next.active),
         details: dto.details
           ? { ...request.details, ...dto.details }
           : request.details,
@@ -1896,66 +1821,6 @@ export class RequestFlowService {
     return updated;
   }
 
-  private async delegateRequest(
-    organizationId: string,
-    user: ICurrentUser,
-    request: EmployeeRequestDocument,
-    dto: RequestActionDto,
-  ) {
-    const delegateUserId = dto.delegateUserId;
-    if (!delegateUserId) {
-      AppResponse.error({
-        message: 'Delegate user ID is required',
-        status: HttpStatus.BAD_REQUEST,
-      });
-    }
-    const settings = await this.settingsRepository.ensure(organizationId);
-    if (settings.delegation?.allowDelegation === false) {
-      AppResponse.error({
-        message: 'Delegation is disabled for this organization',
-        status: HttpStatus.BAD_REQUEST,
-      });
-    }
-    const steps = this.sortedSteps(request);
-    const index = this.activeStepIndex(steps);
-    if (index === -1) {
-      AppResponse.error({
-        message: 'Request has no active step',
-        status: HttpStatus.BAD_REQUEST,
-      });
-    }
-    const fromUserId = steps[index].assigneeUserId ?? user.userId;
-    const delegation = await this.delegationRepository.create({
-      organizationId,
-      fromUserId,
-      toUserId: delegateUserId,
-      startsAt: dto.from ? new Date(dto.from) : new Date(),
-      endsAt: dto.to ? new Date(dto.to) : this.addDays(new Date(), 7),
-      reason: this.normalise(dto.reason ?? dto.note),
-      status: RequestDelegationStatus.ACTIVE,
-      createdByUserId: user.userId,
-    });
-    steps[index] = {
-      ...steps[index],
-      assigneeUserId: delegateUserId!,
-      delegatedFromUserId: fromUserId,
-      assigneeRole: steps[index].assigneeRole ?? null,
-    };
-    const updated = (await this.requestRepository.updateById(
-      String(request._id),
-      { steps, lastActivityAt: new Date() },
-    ))!;
-    await this.recordActivity(
-      organizationId,
-      String(request._id),
-      RequestActivityType.DELEGATED,
-      user,
-      dto.note ?? 'Request delegated',
-      { delegationId: String(delegation._id) },
-    );
-    return updated;
-  }
-
   private async escalateRequest(
     organizationId: string,
     user: ICurrentUser,
@@ -1981,24 +1846,28 @@ export class RequestFlowService {
     const steps = this.sortedSteps(request);
     const index = this.activeStepIndex(steps);
     const now = new Date();
+    let automatic = request.automaticSteps ?? [];
+    let waitingOn = request.waitingOn;
     if (index !== -1) {
-      steps[index] = {
-        ...steps[index],
-        status: EmployeeRequestStepStatus.ESCALATED,
-        escalatedAt: now,
-      };
-      const next = steps[index + 1];
-      if (next) {
-        next.status = EmployeeRequestStepStatus.IN_PROGRESS;
-        next.startedAt = next.startedAt ?? now;
+      const current = steps[index];
+      const before = current.status;
+      current.status = EmployeeRequestStepStatus.ESCALATED;
+      current.escalatedAt = now;
+      const next = await this.approval.advance(request, steps, now);
+      automatic = [...automatic, ...next.automatic];
+      if (next.active) {
+        waitingOn = this.approval.waitingOn(request, next.active);
       } else {
-        steps[index].status = EmployeeRequestStepStatus.IN_PROGRESS;
+        // Nowhere to escalate to: it stays with the current approver.
+        current.status = before;
       }
     }
     const updated = (await this.requestRepository.updateById(
       String(request._id),
       {
         steps,
+        automaticSteps: automatic,
+        waitingOn,
         lastEscalatedAt: now,
         lastActivityAt: now,
         escalationCount: (request.escalationCount ?? 0) + 1,
@@ -2065,6 +1934,11 @@ export class RequestFlowService {
 
     const now = new Date();
     const activeStep = steps[index];
+    this.approval.assertCanAct(
+      await this.approval.actor(organizationId, user),
+      request,
+      activeStep,
+    );
     steps[index] = {
       ...activeStep,
       status: stepStatus,
@@ -2080,19 +1954,27 @@ export class RequestFlowService {
 
     let status = terminalStatus;
     let completedAt: Date | null = null;
+    let active: RequestStepSnapshot | null = null;
+    let automatic = request.automaticSteps ?? [];
     if (rejected) {
       completedAt = now;
     } else {
-      const next = steps[index + 1];
-      if (next) {
-        next.status = EmployeeRequestStepStatus.IN_PROGRESS;
-        next.startedAt = next.startedAt ?? now;
+      const next = await this.approval.advance(request, steps, now);
+      active = next.active;
+      automatic = [...automatic, ...next.automatic];
+      if (active) {
         status =
           stepStatus === EmployeeRequestStepStatus.ACCEPTED
             ? EmployeeRequestStatus.ACTIVE
             : EmployeeRequestStatus.IN_PROGRESS;
       } else {
         completedAt = now;
+        // The final acknowledgement completes the request.
+        if (stepStatus === EmployeeRequestStepStatus.ACCEPTED) {
+          if (activeStep.stepId === ACKNOWLEDGEMENT_STEP_ID) {
+            status = EmployeeRequestStatus.APPROVED;
+          }
+        }
       }
     }
 
@@ -2100,16 +1982,13 @@ export class RequestFlowService {
       String(request._id),
       {
         steps,
+        automaticSteps: automatic,
         status,
-        currentStepOrder:
-          steps.find((step) => step.status === EmployeeRequestStepStatus.IN_PROGRESS)
-            ?.order ?? activeStep.order,
+        currentStepOrder: active?.order ?? activeStep.order,
         completedAt,
-        closedAt: rejected ? now : request.closedAt ?? null,
+        closedAt: rejected ? now : (request.closedAt ?? null),
         lastActivityAt: now,
-        waitingOn: rejected
-          ? null
-          : this.toWaitingOnSnapshot(request.createdBy, this.activeStep(steps)),
+        waitingOn: this.approval.waitingOn(request, active),
       },
     ))!;
     const updated = await this.letterService.onCompleted(saved);
@@ -2182,16 +2061,14 @@ export class RequestFlowService {
   private async syncWaitingOn(request: EmployeeRequestDocument) {
     const steps = this.sortedSteps(request);
     await this.requestRepository.updateById(String(request._id), {
-      waitingOn: this.toWaitingOnSnapshot(
-        request.createdBy,
-        this.activeStep(steps),
-      ),
+      waitingOn: this.approval.waitingOn(request, this.activeStep(steps)),
     });
   }
 
   private buildQueueFilter(
     organizationId: string,
     user: ICurrentUser,
+    actor: RequestActor,
     query: RequestQueueQueryDto,
   ): MongoFilter {
     const conditions: Record<string, unknown>[] = [
@@ -2225,7 +2102,14 @@ export class RequestFlowService {
         $or: [
           { 'steps.assigneeUserId': user.userId },
           { 'waitingOn.userId': user.userId },
-          { 'waitingOn.role': { $in: this.userRoleNames(user) } },
+          ...this.approval.roleClauses(actor, 'waitingOn.roleId'),
+          // Steps without an organization role (older workflows).
+          {
+            'waitingOn.roleId': null,
+            'waitingOn.role': {
+              $in: actor.roles.flatMap((role) => role.parentSystemRole ?? []),
+            },
+          },
         ],
       });
     }
@@ -2299,17 +2183,10 @@ export class RequestFlowService {
     settings: RequestSettings,
     startedAt: Date,
   ): RequestStepSnapshot[] {
-    const definition = getRequestFormDefinition(workflow.requestType);
     const source: WorkflowStepView[] =
       workflow.steps.length > 0
         ? [...workflow.steps].sort((a, b) => a.order - b.order)
-        : (definition.approvalChainPreview ?? ['HR admin']).map(
-            (label, index) => ({
-              id: `preview-${index + 1}`,
-              order: index + 1,
-              responsibleParty: label,
-            }),
-          );
+        : [{ id: 'preview-1', order: 1, responsibleParty: 'HR admin' }];
 
     const dueDays = settings.reminderPolicy?.slaWorkingDays ?? 3;
     return source.map((step, index) => {
@@ -2401,28 +2278,6 @@ export class RequestFlowService {
     return raisedBy;
   }
 
-  private toWaitingOnSnapshot(
-    party: {
-      userId?: string | null;
-      employeeId?: string | null;
-      name?: string | null;
-      email?: string | null;
-      role?: string | null;
-    } | null,
-    step: RequestStepSnapshot | null,
-  ): RequestWaitingOnSnapshot | null {
-    if (!step) return null;
-    return {
-      userId: step.assigneeUserId ?? party?.userId ?? null,
-      employeeId: step.assigneeEmployeeId ?? party?.employeeId ?? null,
-      name: party?.name ?? step.actedByName ?? null,
-      role: step.assigneeRole ?? step.responsibleParty ?? null,
-      stepId: step.stepId,
-      stepOrder: step.order,
-      delegatedFromUserId: step.delegatedFromUserId ?? null,
-    };
-  }
-
   private buildAttachments(
     attachments: RequestAttachmentDto[] | undefined,
     user: ICurrentUser,
@@ -2442,18 +2297,212 @@ export class RequestFlowService {
     }));
   }
 
-  private buildVisibility(organizationId: string) {
-    return this.settingsRepository.ensure(organizationId).then((settings) => {
-      const policy = this.toVisibilityView(settings);
-
-      // Every option limits who can see a request.
-      return {
-        restricted: true,
-        hiddenFromDirectory: policy.hideRestrictedFromLists,
-        logViews: policy.logViews,
+  /** What the request keeps from its type: restricted, and who it is about. */
+  private async typeSnapshot(organizationId: string, type: string) {
+    const [settings, config] = await Promise.all([
+      this.settingsRepository.ensure(organizationId),
+      this.typeConfigRepository.findByType(organizationId, type),
+    ]);
+    return {
+      typeDirection: config?.direction ?? null,
+      visibility: {
+        restricted: config?.restricted ?? false,
+        logViews: this.toVisibilityView(settings).logViews,
         retentionUntil: null,
-      };
-    });
+      },
+    };
+  }
+
+  private async getTypeOrFail(
+    organizationId: string,
+    type: string,
+  ): Promise<RequestTypeConfig> {
+    const config = await this.typeConfigRepository.findByType(
+      organizationId,
+      type,
+    );
+    if (!config) {
+      AppResponse.error({
+        message: 'Request type not found',
+        status: HttpStatus.NOT_FOUND,
+      });
+    }
+    return config!;
+  }
+
+  /** The type's approval route; a chosen or older workflow otherwise. */
+  private async planSteps(
+    organizationId: string,
+    config: RequestTypeConfig,
+    dto: { requestType: RequestType; workflowId?: string; direction: RequestDirection },
+    employee: Record<string, unknown> | null,
+    settings: RequestSettings,
+    now: Date,
+  ) {
+    const route =
+      dto.workflowId && dto.workflowId !== config.routeId
+        ? null
+        : await this.approval.buildRouteSteps(
+          config,
+          (employee?.employeeId as string | undefined) ?? null,
+          now,
+          settings.reminderPolicy?.slaWorkingDays ?? 3,
+        );
+    if (route) {
+      return { workflow: route, steps: route.steps };
+    }
+
+    const workflow = await this.selectWorkflow(
+      organizationId,
+      dto.requestType,
+      dto.workflowId,
+    );
+    return {
+      workflow,
+      steps: this.buildSteps(workflow, employee, dto.direction, settings, now),
+    };
+  }
+
+  private async assertApproverRoles(
+    organizationId: string,
+    roleIds: string[],
+  ): Promise<void> {
+    const roles = await this.approval.roles(organizationId);
+    for (const id of roleIds) {
+      const role = roles.find((item) => item.id === id);
+      if (!role || role.parentSystemRole === SystemRole.EMPLOYEE) {
+        AppResponse.error({
+          message: 'Approver role is not valid.',
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+    }
+  }
+
+  private async assertNotInUse(
+    organizationId: string,
+    key: 'routeId' | 'documentTemplateId',
+    value: string,
+    noun: 'route' | 'template',
+  ): Promise<void> {
+    const types = await this.typeConfigRepository.findByOrganization(
+      organizationId,
+    );
+    const users = types.filter((type) => type[key] === value);
+    if (users.length > 0) {
+      AppResponse.error({
+        message: `This ${noun} is used by: ${users.map((type) => type.label ?? type.type).join(', ')}. Choose another ${noun} for those request types first.`,
+        status: HttpStatus.CONFLICT,
+      });
+    }
+  }
+
+  private async saveType(
+    organizationId: string,
+    type: string,
+    dto: RequestTypeConfigDto | UpdateRequestTypeDto,
+    mustExist: boolean,
+  ) {
+    await this.defaults.ensure(organizationId);
+    const existing = await this.typeConfigRepository.findByType(
+      organizationId,
+      type,
+    );
+    if (!existing && mustExist) {
+      AppResponse.error({
+        message: 'Request type not found',
+        status: HttpStatus.NOT_FOUND,
+      });
+    }
+
+    const data = this.buildTypeConfigData(dto);
+    if (!existing && data.label === undefined) {
+      data.label = REQUEST_TYPE_LABELS[type as RequestType] ?? type;
+    }
+    await this.assertTypeIsValid(organizationId, existing, data);
+
+    const config = await this.typeConfigRepository.upsert(
+      organizationId,
+      type,
+      data,
+    );
+    return this.toTypeConfigView(config);
+  }
+
+  private async assertTypeIsValid(
+    organizationId: string,
+    existing: RequestTypeConfig | null,
+    data: Partial<RequestTypeConfig>,
+  ): Promise<void> {
+    const fail = (message: string) =>
+      AppResponse.error({ message, status: HttpStatus.BAD_REQUEST });
+    const direction =
+      data.direction ??
+      existing?.direction ??
+      RequestTypeDirection.TO_EMPLOYEE;
+    const raiserRoleIds = [
+      ...(data.raiserRoleIds ?? existing?.raiserRoleIds ?? []),
+    ];
+
+    if (raiserRoleIds.length === 0) {
+      fail('At least one raiser role is required.');
+    }
+    const roles = await this.approval.roles(organizationId);
+    const raisers = raiserRoleIds.map((id) =>
+      roles.find((role) => role.id === id),
+    );
+    if (raisers.some((role) => !role)) {
+      fail('Raiser role is not valid.');
+    }
+    if (direction === RequestTypeDirection.FROM_EMPLOYEE) {
+      const employee = this.approval.systemRole(roles, SystemRole.EMPLOYEE);
+      if (raiserRoleIds.length !== 1 || raiserRoleIds[0] !== employee?.id) {
+        fail('Only the Employee role raises a from_employee request.');
+      }
+    } else if (
+      raisers.some((role) => role?.parentSystemRole === SystemRole.EMPLOYEE)
+    ) {
+      fail('Employees cannot raise a request about someone else.');
+    }
+
+    if (
+      data.routeId &&
+      !(await this.approvalRouteRepository.findById(
+        organizationId,
+        data.routeId,
+      ))
+    ) {
+      fail('Approval route not found.');
+    }
+    if (data.documentTemplateId) {
+      const settings = await this.settingsRepository.ensure(organizationId);
+      if (
+        !settings.templates.some((item) => item.id === data.documentTemplateId)
+      ) {
+        fail('Template not found.');
+      }
+    }
+  }
+
+  private async waitingRecipients(
+    request: EmployeeRequestDocument,
+  ): Promise<string[]> {
+    const roleId = request.waitingOn?.roleId;
+    if (roleId) {
+      const role = (await this.approval.roles(request.organizationId)).find(
+        (item) => item.id === roleId,
+      );
+      return role
+        ? this.approval.eligibleHolders(
+            request.organizationId,
+            role,
+            await this.approval.subject(request.employeeId),
+          )
+        : [];
+    }
+    const userId =
+      request.waitingOn?.userId ?? request.waitingOn?.employeeId ?? null;
+    return userId ? [userId] : [];
   }
 
   private async resolveEmployeeId(
@@ -2568,17 +2617,6 @@ export class RequestFlowService {
     return draft;
   }
 
-  private async getDelegationOrFail(organizationId: string, delegationId: string) {
-    const delegation = await this.delegationRepository.findById(delegationId);
-    if (!delegation || delegation.organizationId !== organizationId) {
-      AppResponse.error({
-        message: 'Delegation not found',
-        status: HttpStatus.NOT_FOUND,
-      });
-    }
-    return delegation!;
-  }
-
   private async recordActivity(
     organizationId: string,
     requestId: string,
@@ -2605,9 +2643,10 @@ export class RequestFlowService {
     resolution: NotificationResolution,
     user: ICurrentUser | null,
     message: string,
-    recipientUserId?: string | null,
+    recipientUserId?: string | string[] | null,
     recipientEmails?: string[],
   ) {
+    const hidden = await this.approval.hiddenRecipientIds(request);
     await this.notificationService.dispatch({
       organizationId: request.organizationId,
       type,
@@ -2632,9 +2671,9 @@ export class RequestFlowService {
         requestType: request.requestType,
         status: request.status,
       },
-      recipientUserIds: recipientUserId ? [recipientUserId] : [],
-      recipientEmails,
-      excludeUserIds: user ? [user.userId] : [],
+      recipientUserIds: [recipientUserId ?? []].flat(),
+      recipientEmails: hidden.length > 0 ? [] : recipientEmails,
+      excludeUserIds: [...(user ? [user.userId] : []), ...hidden],
     });
   }
 
@@ -2689,6 +2728,7 @@ export class RequestFlowService {
     const active = this.activeStep(steps);
     const completed = steps.filter(
       (step) =>
+        !!step.autoReason ||
         step.status === EmployeeRequestStepStatus.APPROVED ||
         step.status === EmployeeRequestStepStatus.VERIFIED ||
         step.status === EmployeeRequestStepStatus.ACCEPTED,
@@ -2724,6 +2764,7 @@ export class RequestFlowService {
             assigneeUserId: active.assigneeUserId,
             assigneeEmployeeId: active.assigneeEmployeeId,
             assigneeRole: active.assigneeRole,
+            approverRoleId: active.approverRoleId ?? null,
             dueAt: this.formatDateTime(active.dueAt),
           }
         : null,
@@ -2736,7 +2777,8 @@ export class RequestFlowService {
         assigneeUserId: step.assigneeUserId,
         assigneeRole: step.assigneeRole,
         assigneeEmployeeId: step.assigneeEmployeeId,
-        delegatedFromUserId: step.delegatedFromUserId,
+        approverRoleId: step.approverRoleId ?? null,
+        autoReason: step.autoReason ?? null,
         dueAt: this.formatDateTime(step.dueAt),
         actedByUserId: step.actedByUserId,
         actedByName: step.actedByName,
@@ -2749,6 +2791,7 @@ export class RequestFlowService {
         verifiedAt: this.formatDateTime(step.verifiedAt),
         escalatedAt: this.formatDateTime(step.escalatedAt),
       })),
+      automaticSteps: request.automaticSteps ?? [],
       progress:
         steps.length === 0 ? 0 : Math.round((completed / steps.length) * 100),
       completedSteps: completed,
@@ -2797,7 +2840,7 @@ export class RequestFlowService {
     ) {
       return ['view'];
     }
-    const actions = ['view', 'withdraw', 'nudge', 'nudge_employee', 'delegate', 'escalate'];
+    const actions = ['view', 'withdraw', 'nudge', 'nudge_employee', 'escalate'];
     if (active?.action === RequestStepActionKind.VERIFY) actions.push('verify');
     else if (active?.action === RequestStepActionKind.ACCEPT)
       actions.push('accept', 'decline');
@@ -2830,43 +2873,17 @@ export class RequestFlowService {
     };
   }
 
-  private toDelegationView(delegation: {
-    _id: unknown;
-    organizationId: string;
-    fromUserId: string;
-    toUserId: string;
-    startsAt: Date;
-    endsAt: Date;
-    reason: string | null;
-    status: RequestDelegationStatus;
-    autoOnLeave: boolean;
-    createdAt?: Date;
-  }) {
-    return {
-      id: String(delegation._id),
-      organizationId: delegation.organizationId,
-      fromUserId: delegation.fromUserId,
-      toUserId: delegation.toUserId,
-      startsAt: this.formatDateTime(delegation.startsAt),
-      endsAt: this.formatDateTime(delegation.endsAt),
-      reason: delegation.reason,
-      status: delegation.status,
-      autoOnLeave: delegation.autoOnLeave,
-      createdAt: this.formatDateTime(delegation.createdAt),
-    };
-  }
-
   private toApprovalRouteView(route: {
     _id: unknown;
     name: string;
-    approvers: ApproverRole[];
+    approverRoleIds: string[];
     createdAt?: Date;
     updatedAt?: Date;
   }) {
     return {
       id: String(route._id),
       name: route.name,
-      approvers: route.approvers,
+      approverRoleIds: [...route.approverRoleIds],
       createdAt: this.formatDateTime(route.createdAt),
       updatedAt: this.formatDateTime(route.updatedAt),
     };
@@ -2905,15 +2922,15 @@ export class RequestFlowService {
     ) as Partial<T>;
   }
 
-  private buildTypeConfigData(dto: RequestTypeConfigDto | UpdateRequestTypeDto) {
+  private buildTypeConfigData(
+    dto: RequestTypeConfigDto | UpdateRequestTypeDto,
+  ): Partial<RequestTypeConfig> {
     return this.definedValues({
       label: dto.label,
       category: dto.category,
       enabled: dto.enabled,
       restricted: dto.restricted,
-      whoMayRaise: dto.whoRaises
-        ? WHO_MAY_RAISE_ROLES[dto.whoRaises]
-        : dto.whoMayRaise,
+      raiserRoleIds: dto.raiserRoleIds,
       customFields: dto.customFields?.map((field) => ({
         label: field.label,
         type: field.type,
@@ -2929,39 +2946,7 @@ export class RequestFlowService {
     });
   }
 
-  private async ensureTypeLabel(
-    organizationId: string,
-    type: string,
-    data: { label?: string },
-  ) {
-    if (data.label !== undefined) return;
-
-    const existing = await this.typeConfigRepository.findByType(
-      organizationId,
-      type,
-    );
-    if (!existing) {
-      data.label = REQUEST_TYPE_LABELS[type as RequestType] ?? type;
-    }
-  }
-
-  private toTypeConfigView(config: {
-    _id?: unknown;
-    type: string;
-    label: string;
-    category: string;
-    enabled: boolean;
-    restricted: boolean;
-    whoMayRaise: SystemRole[];
-    customFields?: { label: string; type: string; options?: string[] }[];
-    direction?: RequestTypeDirection;
-    routeId?: string | null;
-    formKey: string | null;
-    description: string | null;
-    attachmentsRequired: boolean;
-    defaultWorkflowId: string | null;
-    documentTemplateId: string | null;
-  }) {
+  private toTypeConfigView(config: RequestTypeConfig & { _id?: unknown }) {
     return {
       id: config._id ? String(config._id) : null,
       type: config.type,
@@ -2969,7 +2954,7 @@ export class RequestFlowService {
       category: config.category,
       enabled: config.enabled,
       restricted: config.restricted,
-      whoMayRaise: config.whoMayRaise,
+      raiserRoleIds: [...(config.raiserRoleIds ?? [])],
       customFields: config.customFields ?? [],
       direction: config.direction ?? RequestTypeDirection.TO_EMPLOYEE,
       routeId: config.routeId ?? null,
@@ -3031,22 +3016,12 @@ export class RequestFlowService {
   private toSettingsView(settings: RequestSettings) {
     return {
       reminder: this.toReminderView(settings),
-      delegation: {
-        allowDelegation: settings.delegation?.allowDelegation ?? true,
-        whoCanDelegate: settings.delegation?.whoCanDelegate ?? [],
-        maxDays: settings.delegation?.maxDays ?? 30,
-        autoDelegateOnLeave:
-          settings.delegation?.autoDelegateOnLeave ?? false,
-        recordOnRequest: settings.delegation?.recordOnRequest ?? true,
-      } satisfies RequestDelegationSettings,
       visibility: this.toVisibilityView(settings),
       templates: (settings.templates ?? []).map((template) =>
         this.toTemplateView(template),
       ),
       templatesConfig: {
         letterhead: settings.templatesConfig?.letterhead ?? null,
-        signatureMethod:
-          settings.templatesConfig?.signatureMethod ?? 'draw_type',
         storeIssuedDocs: settings.templatesConfig?.storeIssuedDocs ?? true,
       },
     };
@@ -3080,52 +3055,17 @@ export class RequestFlowService {
     };
   }
 
-  private assertCanAccessRequest(
+  private async assertCanAccessRequest(
     request: EmployeeRequestDocument,
     user: ICurrentUser,
-  ): void {
-    if (this.canAccessRequest(request, user)) return;
+  ): Promise<void> {
+    const actor = await this.approval.actor(request.organizationId, user);
+    if (await this.approval.canView(request, actor)) return;
 
     AppResponse.error({
       message: 'You do not have access to this request',
       status: HttpStatus.FORBIDDEN,
     });
-  }
-
-  private canAccessRequest(
-    request: EmployeeRequestDocument,
-    user: ICurrentUser,
-  ): boolean {
-    if (
-      request.createdBy?.userId === user.userId ||
-      request.raisedBy?.userId === user.userId ||
-      (!!user.employeeId && request.employeeId === user.employeeId)
-    ) {
-      return true;
-    }
-
-    const roles = this.userRoleNames(user);
-    if (
-      request.waitingOn?.userId === user.userId ||
-      (!!user.employeeId && request.waitingOn?.employeeId === user.employeeId) ||
-      (!!request.waitingOn?.role && roles.includes(request.waitingOn.role))
-    ) {
-      return true;
-    }
-
-    return this.sortedSteps(request).some(
-      (step) =>
-        step.assigneeUserId === user.userId ||
-        (!!user.employeeId && step.assigneeEmployeeId === user.employeeId) ||
-        (!!step.assigneeRole && roles.includes(step.assigneeRole)) ||
-        step.actedByUserId === user.userId,
-    );
-  }
-
-  private userRoleNames(user: ICurrentUser): string[] {
-    return Object.values(SystemRole).filter((role) =>
-      user.email?.toLowerCase().includes(role.split('_')[0]),
-    );
   }
 
   private normalise(value?: string | null): string | null {

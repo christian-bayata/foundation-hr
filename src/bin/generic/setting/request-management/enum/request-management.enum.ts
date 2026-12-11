@@ -1,5 +1,3 @@
-import { SystemRole } from '../../../auth/enum/role.enum';
-
 export enum RequestType {
   EMPLOYEE_TERMINATION = 'employee_termination',
   CANCEL_HIRE_BEFORE_START_DATE = 'cancel_hire_before_start_date',
@@ -45,14 +43,6 @@ export const REQUEST_TYPE_LABELS: Record<RequestType, string> = {
 
 export const REQUEST_TYPES: RequestType[] = Object.values(RequestType);
 
-export enum ApproverRole {
-  LINE_MANAGER = 'line_manager',
-  HEAD_OF_DEPARTMENT = 'head_of_department',
-  HR = 'hr',
-  FINANCE = 'finance',
-  IT = 'it',
-}
-
 export enum RequestTypeDirection {
   TO_EMPLOYEE = 'to_employee',
   FROM_EMPLOYEE = 'from_employee',
@@ -64,6 +54,7 @@ export enum RequestCustomFieldType {
   DROPDOWN = 'dropdown',
   DATE = 'date',
   NUMBER = 'number',
+  FILE = 'file',
 }
 
 export enum DocumentSignatureRequirement {
@@ -75,18 +66,3 @@ export enum DocumentSignatureRequirement {
   EMPLOYEE = 'employee',
   HR_ADMIN = 'hr_admin',
 }
-
-export enum WhoMayRaiseOption {
-  HR_ADMIN_ONLY = 'hr_admin_only',
-  HR_ADMIN_AND_MANAGER = 'hr_admin_and_manager',
-  ANY_EMPLOYEE = 'any_employee',
-}
-
-export const WHO_MAY_RAISE_ROLES: Record<WhoMayRaiseOption, SystemRole[]> = {
-  [WhoMayRaiseOption.HR_ADMIN_ONLY]: [SystemRole.HR_ADMIN],
-  [WhoMayRaiseOption.HR_ADMIN_AND_MANAGER]: [
-    SystemRole.HR_ADMIN,
-    SystemRole.DEPT_MANAGER,
-  ],
-  [WhoMayRaiseOption.ANY_EMPLOYEE]: [SystemRole.EMPLOYEE],
-};

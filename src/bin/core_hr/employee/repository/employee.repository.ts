@@ -51,6 +51,12 @@ export class EmployeeRepository {
     }
   }
 
+  /** The ids of the employees matching a manager condition. */
+  async findIds(where: QueryFilter<EmployeeDocument>): Promise<string[]> {
+    const employees = await this.employeeModel.find(where).select('_id');
+    return employees.map((employee) => String(employee._id));
+  }
+
   /**
    * @Responsibility: Repo to retrieve an employee by user-entered employee ID
    *

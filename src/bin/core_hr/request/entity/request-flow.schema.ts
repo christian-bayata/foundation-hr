@@ -2,22 +2,18 @@ import type { ReminderPolicy } from '../util/reminder-policy';
 import type { VisibilityPolicy } from '../util/visibility-policy';
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
-import { SystemRole } from '../../../generic/auth/enum/role.enum';
 import {
-  ApproverRole,
   RequestCustomFieldType,
   RequestType,
   RequestTypeDirection,
 } from '../../../generic/setting/request-management/enum/request-management.enum';
 import {
   RequestActivityType,
-  RequestDelegationStatus,
   RequestDocumentStatus,
 } from '../enum/request-flow.enum';
 
 export type RequestActivityDocument = RequestActivity & Document;
 export type RequestDocumentDocument = RequestDocument & Document;
-export type RequestDelegationDocument = RequestDelegation & Document;
 export type RequestViewLogDocument = RequestViewLog & Document;
 export type RequestTypeConfigDocument = RequestTypeConfig & Document;
 export type RequestSettingsDocument = RequestSettings & Document;
@@ -111,43 +107,6 @@ export class RequestDocument {
 }
 
 @Schema({ timestamps: true })
-export class RequestDelegation {
-  @Prop({ type: String, required: true })
-  organizationId: string;
-
-  @Prop({ type: String, required: true })
-  fromUserId: string;
-
-  @Prop({ type: String, required: true })
-  toUserId: string;
-
-  @Prop({ type: Date, required: true })
-  startsAt: Date;
-
-  @Prop({ type: Date, required: true })
-  endsAt: Date;
-
-  @Prop({ type: String, default: null })
-  reason: string | null;
-
-  @Prop({
-    type: String,
-    enum: Object.values(RequestDelegationStatus),
-    default: RequestDelegationStatus.ACTIVE,
-  })
-  status: RequestDelegationStatus;
-
-  @Prop({ type: Boolean, default: false })
-  autoOnLeave: boolean;
-
-  @Prop({ type: String, default: null })
-  createdByUserId: string | null;
-
-  createdAt?: Date;
-  updatedAt?: Date;
-}
-
-@Schema({ timestamps: true })
 export class RequestViewLog {
   @Prop({ type: String, required: true })
   organizationId: string;
@@ -204,8 +163,9 @@ export class RequestTypeConfig {
   @Prop({ type: Boolean, default: false })
   restricted: boolean;
 
-  @Prop({ type: [String], enum: Object.values(SystemRole), default: [] })
-  whoMayRaise: SystemRole[];
+  // Organization role ids.
+  @Prop({ type: [String], default: [] })
+  raiserRoleIds: string[];
 
   @Prop({ type: String, default: null })
   formKey: string | null;
@@ -262,30 +222,9 @@ export class RequestReminderSettings {
 }
 
 @Schema({ _id: false })
-export class RequestDelegationSettings {
-  @Prop({ type: Boolean, default: true })
-  allowDelegation: boolean;
-
-  @Prop({ type: [String], enum: Object.values(SystemRole), default: [] })
-  whoCanDelegate: SystemRole[];
-
-  @Prop({ type: Number, default: 30 })
-  maxDays: number;
-
-  @Prop({ type: Boolean, default: false })
-  autoDelegateOnLeave: boolean;
-
-  @Prop({ type: Boolean, default: true })
-  recordOnRequest: boolean;
-}
-
-@Schema({ _id: false })
 export class RequestVisibilitySettings {
-  @Prop({ type: String, default: 'raiser_approvers_hr' })
+  @Prop({ type: [String], default: ['approvers'] })
   restrictedVisibleTo: VisibilityPolicy['restrictedVisibleTo'];
-
-  @Prop({ type: Boolean, default: true })
-  hideRestrictedFromLists: boolean;
 
   @Prop({ type: Boolean, default: true })
   logViews: boolean;
@@ -322,9 +261,6 @@ export class RequestTemplatesConfig {
   @Prop({ type: String, default: null })
   letterhead: string | null;
 
-  @Prop({ type: String, default: 'draw_type' })
-  signatureMethod: string;
-
   @Prop({ type: Boolean, default: true })
   storeIssuedDocs: boolean;
 }
@@ -339,9 +275,6 @@ export class RequestSettings {
   @Prop({ type: RequestReminderSettings, default: {} })
   reminderPolicy: RequestReminderSettings;
 
-  @Prop({ type: RequestDelegationSettings, default: {} })
-  delegation: RequestDelegationSettings;
-
   // Replaces the old `visibility` field, like `reminderPolicy` above.
   @Prop({ type: RequestVisibilitySettings, default: {} })
   visibilityPolicy: RequestVisibilitySettings;
@@ -351,6 +284,10 @@ export class RequestSettings {
 
   @Prop({ type: RequestTemplatesConfig, default: {} })
   templatesConfig: RequestTemplatesConfig;
+
+  // Set once the default routes, templates and types have been added.
+  @Prop({ type: Number, default: 0 })
+  defaultsVersion: number;
 
   createdAt?: Date;
   updatedAt?: Date;
@@ -379,13 +316,9 @@ export class ApprovalRoute {
   @Prop({ type: String, required: true, trim: true })
   name: string;
 
-  @Prop({
-    type: [String],
-    enum: Object.values(ApproverRole),
-    required: true,
-    default: [],
-  })
-  approvers: ApproverRole[];
+  // Organization role ids, in approval order.
+  @Prop({ type: [String], required: true, default: [] })
+  approverRoleIds: string[];
 
   createdAt?: Date;
   updatedAt?: Date;
@@ -413,13 +346,6 @@ export const RequestDocumentSchema =
 RequestDocumentSchema.index(
   { requestId: 1, type: 1 },
   { name: 'request_document_request_type_idx' },
-);
-
-export const RequestDelegationSchema =
-  SchemaFactory.createForClass(RequestDelegation);
-RequestDelegationSchema.index(
-  { organizationId: 1, fromUserId: 1, toUserId: 1, status: 1 },
-  { name: 'request_delegation_lookup_idx' },
 );
 
 export const RequestViewLogSchema = SchemaFactory.createForClass(RequestViewLog);

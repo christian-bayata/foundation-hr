@@ -46,6 +46,7 @@ describe('RequestLetterService', () => {
     } as any,
     { findByOrganization: async () => [{ code: 'ds', name: 'Design' }] } as any,
     { findOrg: async () => ({ name: 'Acme' }) } as any,
+    { restrictedSignature: async () => null } as any,
   );
 
   beforeEach(() => jest.clearAllMocks());

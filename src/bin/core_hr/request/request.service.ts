@@ -68,6 +68,12 @@ interface RequestTypeWorkflowsView {
 }
 
 import { RequestLetterService } from './request-letter.service';
+import { RequestApprovalService } from './request-approval.service';
+import { RequestDefaultsService } from './request-defaults.service';
+import {
+  RequestSettingsRepository,
+  RequestTypeConfigRepository,
+} from './repository/request-flow.repository';
 
 @Injectable()
 export class RequestService {
@@ -92,6 +98,14 @@ export class RequestService {
     private readonly userRepository: UserRepository,
     @Inject(RequestLetterService)
     private readonly letterService: RequestLetterService,
+    @Inject(RequestApprovalService)
+    private readonly approval: RequestApprovalService,
+    @Inject(RequestDefaultsService)
+    private readonly defaults: RequestDefaultsService,
+    @Inject(RequestTypeConfigRepository)
+    private readonly typeConfigRepository: RequestTypeConfigRepository,
+    @Inject(RequestSettingsRepository)
+    private readonly settingsRepository: RequestSettingsRepository,
   ) {}
 
   /**
@@ -131,6 +145,26 @@ export class RequestService {
         });
       }
 
+      await this.defaults.ensure(organizationId);
+      const config = await this.typeConfigRepository.findByType(
+        organizationId,
+        dto.requestType,
+      );
+      // Off-boarding (`approvalOptional`) has its own permissions.
+      if (!options.approvalOptional) {
+        if (!config) {
+          AppResponse.error({
+            message: 'Request type not found',
+            status: HttpStatus.NOT_FOUND,
+          });
+        }
+        this.approval.assertCanRaise(
+          config!,
+          await this.approval.actor(organizationId, user),
+          resolvedEmployeeId,
+        );
+      }
+
       const [
         jobTitles,
         workflowResponse,
@@ -165,14 +199,40 @@ export class RequestService {
         (workflowResponse as { requestTypes: RequestTypeWorkflowsView[] })
           .requestTypes[0]?.workflows ?? [];
       const now = new Date();
+      const settings = await this.settingsRepository.ensure(organizationId);
+      const route =
+        config && (!dto.workflowId || dto.workflowId === config.routeId)
+          ? await this.approval.buildRouteSteps(
+              config,
+              resolvedEmployeeId,
+              now,
+              settings.reminderPolicy?.slaWorkingDays ?? 3,
+            )
+          : null;
       const skipApproval =
+        !route &&
         options.approvalOptional === true &&
         !dto.workflowId &&
         workflows.length === 0;
-      const workflow = skipApproval
-        ? null
-        : this.selectWorkflow(workflows, dto.workflowId);
-      const steps = workflow ? this.buildRequestSteps(workflow.steps, now) : [];
+      const workflow =
+        route ??
+        (skipApproval ? null : this.selectWorkflow(workflows, dto.workflowId));
+      const steps = route
+        ? route.steps
+        : workflow
+          ? this.buildRequestSteps(
+              workflow.steps as RequestWorkflowStepView[],
+              now,
+            )
+          : [];
+      const typeSnapshot = {
+        typeDirection: config?.direction ?? null,
+        visibility: {
+          restricted: config?.restricted ?? false,
+          logViews: settings.visibilityPolicy?.logViews ?? true,
+          retentionUntil: null,
+        },
+      };
       const jobTitle = employee!.jobTitleCode
         ? jobTitles.find((title) => title.code === employee!.jobTitleCode)
         : null;
@@ -182,6 +242,24 @@ export class RequestService {
         : ((await this.getAdminUserName(user)) ?? user.email);
       const lineManager =
         manager && manager.organizationId === organizationId ? manager : null;
+      const createdBy = {
+        userId: user.userId,
+        email: user.email,
+        employeeId: user.employeeId ?? null,
+        name: creatorName,
+      };
+      const { active, automatic } = await this.approval.advance(
+        {
+          organizationId,
+          employeeId: resolvedEmployeeId,
+          createdBy,
+          ...typeSnapshot,
+        },
+        steps,
+        now,
+      );
+      // Nothing left for anyone to do: approved on creation.
+      const complete = !active;
 
       const created = await this.requestRepository.create({
         organizationId,
@@ -202,24 +280,22 @@ export class RequestService {
           lineManager: lineManager ? this.getEmployeeName(lineManager) : null,
           employmentDate: employee!.employmentDate ?? null,
         },
-        createdBy: {
-          userId: user.userId,
-          email: user.email,
-          employeeId: user.employeeId ?? null,
-          name: creatorName,
-        },
+        createdBy,
+        ...typeSnapshot,
+        automaticSteps: automatic,
+        waitingOn: this.approval.waitingOn({ createdBy }, active),
         reason: this.normaliseOptionalString(dto.reason),
         effectiveDate: this.parseDate(dto.effectiveDate),
         endDate: this.parseDate(dto.endDate),
         details,
         attachmentUrls: dto.attachmentUrls ?? [],
-        status: skipApproval
+        status: complete
           ? EmployeeRequestStatus.APPROVED
           : EmployeeRequestStatus.PENDING,
-        currentStepOrder: steps[0]?.order ?? 0,
+        currentStepOrder: active?.order ?? steps.length,
         steps,
         submittedAt: now,
-        completedAt: skipApproval ? now : null,
+        completedAt: complete ? now : null,
         cancelledAt: null,
         cancellationReason: null,
       });
@@ -247,7 +323,7 @@ export class RequestService {
           type: NotificationEntityType.REQUEST,
           id: String(request._id),
         },
-        action: skipApproval
+        action: complete
           ? {
               type: NotificationActionType.VIEW,
               resolution: NotificationResolution.RESOLVED,
@@ -260,7 +336,10 @@ export class RequestService {
           requestType: request.requestType,
           status: request.status,
         },
-        excludeUserIds: [user.userId],
+        excludeUserIds: [
+          user.userId,
+          ...(await this.approval.hiddenRecipientIds(request)),
+        ],
       });
 
       return this.toRequestView(request);
@@ -277,10 +356,7 @@ export class RequestService {
     const definition = getRequestFormDefinition(dto.requestType);
     const values = dto as unknown as Record<string, unknown>;
     const details: Record<string, unknown> = {};
-    const fields = [
-      ...definition.fields,
-      ...(definition.extendedFields ?? []),
-    ];
+    const fields = [...definition.fields, ...(definition.extendedFields ?? [])];
 
     for (const field of fields) {
       const value = values[field.key];
@@ -294,9 +370,25 @@ export class RequestService {
     return details;
   }
 
-  async getRequest(organizationId: string, requestId: string) {
+  async getRequest(
+    organizationId: string,
+    requestId: string,
+    user?: ICurrentUser,
+  ) {
     try {
       const request = await this.findRequestOrFail(organizationId, requestId);
+      if (
+        user &&
+        !(await this.approval.canView(
+          request,
+          await this.approval.actor(organizationId, user),
+        ))
+      ) {
+        AppResponse.error({
+          message: 'You do not have access to this request',
+          status: HttpStatus.FORBIDDEN,
+        });
+      }
       return this.toRequestView(request);
     } catch (error: any) {
       error.location = `RequestService.${this.getRequest.name}`;
@@ -325,9 +417,19 @@ export class RequestService {
     try {
       const reportIds = await MssContext.employeeIds();
       const [your, employee] = await Promise.all([
-        this.countSummary(this.buildWhere(organizationId, user, {}, 'your')),
         this.countSummary(
-          this.buildWhere(organizationId, user, {}, 'employee', reportIds),
+          await this.onlyVisible(
+            organizationId,
+            user,
+            this.buildWhere(organizationId, user, {}, 'your'),
+          ),
+        ),
+        this.countSummary(
+          await this.onlyVisible(
+            organizationId,
+            user,
+            this.buildWhere(organizationId, user, {}, 'employee', reportIds),
+          ),
         ),
       ]);
 
@@ -339,34 +441,72 @@ export class RequestService {
     }
   }
 
-  async getRequestTypes(organizationId: string) {
+  async getRequestTypes(organizationId: string, user: ICurrentUser) {
     try {
+      await this.defaults.ensure(organizationId);
+      const actor = await this.approval.actor(organizationId, user);
+      const held = new Set(actor.roles.map((role) => role.id));
+      const configs = new Map(
+        (await this.typeConfigRepository.findByOrganization(organizationId))
+          .filter(
+            (config) =>
+              config.enabled && config.raiserRoleIds.some((id) => held.has(id)),
+          )
+          .map((config) => [config.type, config]),
+      );
       const response =
         (await this.settingsDomainOrganisationService.getRequestWorkflows(
           organizationId,
         )) as { requestTypes: RequestTypeWorkflowsView[] };
 
       return {
-        requestTypes: response.requestTypes.map((entry) => {
-          const defaultWorkflow =
-            entry.workflows.find((workflow) => workflow.isDefault) ??
-            entry.workflows[0] ??
-            null;
+        requestTypes: await Promise.all(
+          response.requestTypes
+            .filter((entry) => configs.has(entry.type))
+            .map(async (entry) => {
+              const route = await this.approval.buildRouteSteps(
+                configs.get(entry.type)!,
+                null,
+                new Date(),
+                0,
+              );
+              if (route) {
+                return {
+                  type: entry.type,
+                  label: configs.get(entry.type)!.label,
+                  hasWorkflow: true,
+                  defaultWorkflowId: null,
+                  defaultWorkflowName: route.name,
+                  workflows: [
+                    {
+                      id: route.id,
+                      name: route.name,
+                      isDefault: true,
+                      stepCount: route.steps.length,
+                    },
+                  ],
+                };
+              }
+              const defaultWorkflow =
+                entry.workflows.find((workflow) => workflow.isDefault) ??
+                entry.workflows[0] ??
+                null;
 
-          return {
-            type: entry.type,
-            label: entry.label,
-            hasWorkflow: entry.workflows.length > 0,
-            defaultWorkflowId: defaultWorkflow?.id ?? null,
-            defaultWorkflowName: defaultWorkflow?.name ?? null,
-            workflows: entry.workflows.map((workflow) => ({
-              id: workflow.id,
-              name: workflow.name,
-              isDefault: workflow.isDefault,
-              stepCount: workflow.steps.length,
-            })),
-          };
-        }),
+              return {
+                type: entry.type,
+                label: entry.label,
+                hasWorkflow: entry.workflows.length > 0,
+                defaultWorkflowId: defaultWorkflow?.id ?? null,
+                defaultWorkflowName: defaultWorkflow?.name ?? null,
+                workflows: entry.workflows.map((workflow) => ({
+                  id: workflow.id,
+                  name: workflow.name,
+                  isDefault: workflow.isDefault,
+                  stepCount: workflow.steps.length,
+                })),
+              };
+            }),
+        ),
       };
     } catch (error: any) {
       error.location = `RequestService.${this.getRequestTypes.name}`;
@@ -402,7 +542,7 @@ export class RequestService {
       const approvedWithoutWorkflow =
         options.allowWithoutApproval === true &&
         request.status === EmployeeRequestStatus.APPROVED &&
-        (request.steps ?? []).length === 0;
+        (request.steps ?? []).every((step) => step.autoReason);
 
       if (
         request.status !== EmployeeRequestStatus.PENDING &&
@@ -529,6 +669,7 @@ export class RequestService {
           requestType: request.requestType,
           status: EmployeeRequestStatus.CANCELLED,
         },
+        excludeUserIds: await this.approval.hiddenRecipientIds(request),
       });
 
       return this.toRequestView(updated!);
@@ -578,7 +719,13 @@ export class RequestService {
       }
 
       const now = new Date();
-      const completedAt = now;
+      if (dto.action !== EmployeeRequestStepAction.SKIP) {
+        this.approval.assertCanAct(
+          await this.approval.actor(organizationId, user),
+          request,
+          activeStep!,
+        );
+      }
 
       steps[activeIndex] = {
         ...activeStep!,
@@ -588,7 +735,7 @@ export class RequestService {
             : dto.action === EmployeeRequestStepAction.SKIP
               ? EmployeeRequestStepStatus.CLOSED
               : EmployeeRequestStepStatus.REJECTED,
-        completedAt,
+        completedAt: now,
         actedByUserId: user.userId,
         actedByName: user.email,
         comment: this.normaliseOptionalString(dto.comment),
@@ -597,30 +744,20 @@ export class RequestService {
       let status = request.status;
       let currentStepOrder = activeStep!.order;
       let requestCompletedAt: Date | null = request.completedAt ?? null;
+      let automatic = request.automaticSteps ?? [];
+      let waitingOn = request.waitingOn;
 
       if (dto.action === EmployeeRequestStepAction.REJECT) {
         status = EmployeeRequestStatus.REJECTED;
         requestCompletedAt = now;
-      } else if (dto.action === EmployeeRequestStepAction.SKIP) {
-        const nextStep = steps[activeIndex + 1];
-
-        if (nextStep) {
-          nextStep.status = EmployeeRequestStepStatus.IN_PROGRESS;
-          nextStep.startedAt = nextStep.startedAt ?? now;
-          status = EmployeeRequestStatus.IN_PROGRESS;
-          currentStepOrder = nextStep.order;
-        } else {
-          status = EmployeeRequestStatus.APPROVED;
-          requestCompletedAt = now;
-        }
+        waitingOn = null;
       } else {
-        const nextStep = steps[activeIndex + 1];
-
-        if (nextStep) {
-          nextStep.status = EmployeeRequestStepStatus.IN_PROGRESS;
-          nextStep.startedAt = nextStep.startedAt ?? now;
+        const next = await this.approval.advance(request, steps, now);
+        automatic = [...automatic, ...next.automatic];
+        waitingOn = this.approval.waitingOn(request, next.active);
+        if (next.active) {
           status = EmployeeRequestStatus.IN_PROGRESS;
-          currentStepOrder = nextStep.order;
+          currentStepOrder = next.active.order;
         } else {
           status = EmployeeRequestStatus.APPROVED;
           requestCompletedAt = now;
@@ -631,6 +768,8 @@ export class RequestService {
         steps,
         status,
         currentStepOrder,
+        automaticSteps: automatic,
+        waitingOn,
         completedAt: requestCompletedAt,
       });
       const updated = await this.letterService.onCompleted(saved!);
@@ -682,12 +821,16 @@ export class RequestService {
     try {
       const batch = query.batch ?? 1;
       const limit = query.limit ?? 10;
-      const where = this.buildWhere(
+      const where = await this.onlyVisible(
         organizationId,
         user,
-        query,
-        scope,
-        scope === 'employee' ? await MssContext.employeeIds() : null,
+        this.buildWhere(
+          organizationId,
+          user,
+          query,
+          scope,
+          scope === 'employee' ? await MssContext.employeeIds() : null,
+        ),
       );
 
       const { items, total } = await this.requestRepository.paginatedQuery(
@@ -706,6 +849,18 @@ export class RequestService {
       AppResponse.error(error);
       throw error;
     }
+  }
+
+  private async onlyVisible(
+    organizationId: string,
+    user: ICurrentUser,
+    where: MongoFilter,
+  ): Promise<MongoFilter> {
+    const visible = await this.approval.listFilter(
+      organizationId,
+      await this.approval.actor(organizationId, user),
+    );
+    return (visible ? { $and: [where, visible] } : where) as MongoFilter;
   }
 
   private buildWhere(
@@ -942,6 +1097,7 @@ export class RequestService {
         ? `${employeeName}'s ${label} request was approved`
         : `${employeeName}'s ${label} request moved to the next step`;
 
+    const hidden = await this.approval.hiddenRecipientIds(request);
     await this.notificationService.dispatch({
       organizationId: request.organizationId,
       type,
@@ -974,8 +1130,10 @@ export class RequestService {
       },
       recipientUserIds: terminal ? [request.createdBy?.userId] : [],
       recipientEmails:
-        terminal && request.employee?.email ? [request.employee.email] : [],
-      excludeUserIds: [user.userId],
+        terminal && request.employee?.email && hidden.length === 0
+          ? [request.employee.email]
+          : [],
+      excludeUserIds: [user.userId, ...hidden],
     });
   }
 
@@ -1002,7 +1160,8 @@ export class RequestService {
     const steps = [...(request.steps ?? [])].sort((a, b) => a.order - b.order);
     const totalSteps = steps.length;
     const approvedSteps = steps.filter(
-      (step) => step.status === EmployeeRequestStepStatus.APPROVED,
+      (step) =>
+        !!step.autoReason || step.status === EmployeeRequestStepStatus.APPROVED,
     ).length;
     const activeIndex = this.findActiveStepIndex(steps);
     const activeStep = activeIndex === -1 ? null : steps[activeIndex];
@@ -1073,12 +1232,16 @@ export class RequestService {
         actedByUserId: step.actedByUserId ?? null,
         actedByName: step.actedByName ?? null,
         comment: step.comment ?? null,
+        approverRoleId: step.approverRoleId ?? null,
+        autoReason: step.autoReason ?? null,
       })),
+      automaticSteps: request.automaticSteps ?? [],
       canUpdate:
         request.status === EmployeeRequestStatus.PENDING &&
-        activeIndex === 0 &&
         !steps.some(
-          (step) => step.status === EmployeeRequestStepStatus.APPROVED,
+          (step) =>
+            step.status === EmployeeRequestStepStatus.APPROVED &&
+            !step.autoReason,
         ),
       canCancel:
         request.status === EmployeeRequestStatus.PENDING ||

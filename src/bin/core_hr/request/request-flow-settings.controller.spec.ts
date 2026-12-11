@@ -62,26 +62,29 @@ describe('RequestFlowSettingsController (integration)', () => {
       const created = {
         id: ROUTE_ID,
         name: 'Standard approval',
-        approvers: ['line_manager', 'hr'],
+        approverRoleIds: ['r1', 'r2'],
       };
       service.createApprovalRoute.mockResolvedValue(created);
 
       const response = await request(app.getHttpServer())
         .post('/setting/request-management/route/create')
-        .send({ name: 'Standard approval', approvers: created.approvers });
+        .send({
+          name: 'Standard approval',
+          approverRoleIds: created.approverRoleIds,
+        });
 
       expect(response.status).toBe(201);
       expect(response.body.data).toEqual(created);
       expect(service.createApprovalRoute).toHaveBeenCalledWith(ORG_ID, {
         name: 'Standard approval',
-        approvers: created.approvers,
+        approverRoleIds: created.approverRoleIds,
       });
     });
 
-    it('rejects an unsupported approver role', async () => {
+    it('rejects the retired approver keys', async () => {
       const response = await request(app.getHttpServer())
         .post('/setting/request-management/route/create')
-        .send({ name: 'Invalid', approvers: ['ceo'] });
+        .send({ name: 'Invalid', approvers: ['hr'] });
 
       expect(response.status).toBe(400);
       expect(service.createApprovalRoute).not.toHaveBeenCalled();
@@ -99,11 +102,11 @@ describe('RequestFlowSettingsController (integration)', () => {
     });
 
     it('updates a route', async () => {
-      const payload = { routeId: ROUTE_ID, approvers: ['finance', 'it'] };
+      const payload = { routeId: ROUTE_ID, approverRoleIds: ['r1', 'r2'] };
       service.updateApprovalRoute.mockResolvedValue({
         id: ROUTE_ID,
         name: 'Finance approval',
-        approvers: payload.approvers,
+        approverRoleIds: payload.approverRoleIds,
       });
 
       const response = await request(app.getHttpServer())
@@ -117,7 +120,7 @@ describe('RequestFlowSettingsController (integration)', () => {
     it('rejects an empty approver list on update', async () => {
       const response = await request(app.getHttpServer())
         .patch('/setting/request-management/route/update')
-        .send({ routeId: ROUTE_ID, approvers: [] });
+        .send({ routeId: ROUTE_ID, approverRoleIds: [] });
 
       expect(response.status).toBe(400);
       expect(service.updateApprovalRoute).not.toHaveBeenCalled();
@@ -141,7 +144,7 @@ describe('RequestFlowSettingsController (integration)', () => {
         category: 'Letters',
         direction: 'from_employee',
         routeId: ROUTE_ID,
-        whoMayRaise: ['hr_admin', 'dept_manager'],
+        raiserRoleIds: ['r1', 'r2'],
         customFields: [
           { label: 'Reason', type: 'textarea' },
           { label: 'Letter type', type: 'dropdown', options: ['A', 'B'] },

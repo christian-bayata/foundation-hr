@@ -1,30 +1,3 @@
-export enum MobilityRequestType {
-  TRANSFER = 'transfer',
-  REDEPLOYMENT = 'redeployment',
-  CHANGE_OF_JOB_ROLE = 'change_of_job_role',
-  PROMOTION = 'promotion',
-  REDUNDANCY = 'redundancy',
-  TERMINATION = 'termination',
-}
-
-export enum PerformanceIssue {
-  POOR_QUALITY_OF_WORK = 'poor_quality_of_work',
-  MISSED_DEADLINES = 'missed_deadlines',
-  LOW_PRODUCTIVITY = 'low_productivity',
-  LACK_OF_INITIATIVE = 'lack_of_initiative',
-  FREQUENT_ERRORS = 'frequent_errors',
-  ATTENDANCE_ISSUES = 'attendance_issues',
-  INABILITY_TO_FOLLOW_INSTRUCTIONS = 'inability_to_follow_instructions',
-}
-
-export enum AreaOfConcern {
-  BEHAVIOURAL_ISSUES = 'behavioural_issues',
-  PERFORMANCE_ISSUES = 'performance_issues',
-  ATTENDANCE_ISSUES = 'attendance_issues',
-  SAFETY_AND_COMPLIANCE_ISSUES = 'safety_and_compliance_issues',
-  OTHERS = 'others',
-}
-
 export enum TerminationType {
   TERMINATION = 'termination',
   RESIGNATION = 'resignation',
@@ -35,99 +8,96 @@ export enum TerminationType {
   DEATH_OF_EMPLOYEE = 'death_of_employee',
 }
 
-export enum InformationToUpdate {
-  CHANGE_OF_ADDRESS = 'change_of_address',
-  MARITAL_STATUS = 'marital_status',
-  CHANGE_OF_ACCOUNT_DETAILS = 'change_of_account_details',
-  CHANGE_OF_NAME = 'change_of_name',
-  EDUCATIONAL_QUALIFICATIONS = 'educational_qualifications',
-  CHANGE_OF_EMERGENCY_CONTACT = 'change_of_emergency_contact',
-}
-
 export enum AmendmentChangeType {
-  SALARY = 'salary',
-  JOB_TITLE = 'job_title',
-  BENEFITS = 'benefits',
-  LOCATION = 'location',
+  SALARY = 'Salary',
+  JOB_TITLE = 'Job title',
+  BENEFITS = 'Benefits',
+  WORKING_HOURS = 'Working hours',
 }
 
 export enum PerformanceRating {
-  EXCEEDS_EXPECTATIONS = 'exceeds_expectations',
-  MEETS_EXPECTATIONS = 'meets_expectations',
-  NEEDS_IMPROVEMENT = 'needs_improvement',
-}
-
-export enum YesNo {
-  YES = 'yes',
-  NO = 'no',
+  EXCEEDS_EXPECTATIONS = 'Exceeds expectations',
+  MEETS_EXPECTATIONS = 'Meets expectations',
+  BELOW_EXPECTATIONS = 'Below expectations',
 }
 
 export enum TypeOfMove {
-  PROMOTION = 'promotion',
-  TRANSFER = 'transfer',
-  REDEPLOYMENT = 'redeployment',
+  PROMOTION = 'Promotion',
+  TRANSFER = 'Transfer',
+  REDEPLOYMENT = 'Redeployment',
 }
 
 export enum TerminationReason {
-  PERFORMANCE = 'performance',
-  MISCONDUCT = 'misconduct',
-  REDUNDANCY = 'redundancy',
-  RESIGNATION = 'resignation',
-  OTHER = 'other',
-}
-
-export enum FinalSettlementOption {
-  CALCULATE_AUTOMATICALLY = 'calculate_automatically',
-  MANUAL = 'manual',
+  PERFORMANCE = 'Performance',
+  MISCONDUCT = 'Misconduct',
+  REDUNDANCY = 'Redundancy',
+  RESIGNATION = 'Resignation',
 }
 
 export enum CancelHireReason {
-  ROLE_WITHDRAWN = 'role_withdrawn',
-  CANDIDATE_DECLINED = 'candidate_declined',
-  BUDGET = 'budget',
-  OTHER = 'other',
+  ROLE_WITHDRAWN = 'Role withdrawn',
+  FAILED_CHECKS = 'Failed checks',
+  CANDIDATE_DECLINED = 'Candidate declined',
 }
 
 export enum QueryNature {
-  ATTENDANCE = 'attendance',
-  CONDUCT = 'conduct',
-  PAY = 'pay',
-  PERFORMANCE = 'performance',
-  OTHER = 'other',
+  ATTENDANCE = 'Attendance',
+  CONDUCT = 'Conduct',
+  PERFORMANCE = 'Performance',
+  OTHER = 'Other',
 }
 
 export enum StaffDataField {
-  BANK_ACCOUNT = 'bank_account',
-  PHONE_NUMBER = 'phone_number',
-  EMAIL_ADDRESS = 'email_address',
-  EMERGENCY_CONTACT = 'emergency_contact',
-  ADDRESS = 'address',
-  OTHER = 'other',
+  BANK_ACCOUNT = 'Bank account',
+  PHONE_NUMBER = 'Phone number',
+  NEXT_OF_KIN = 'Next of kin',
+  MARITAL_STATUS = 'Marital status',
 }
 
 export enum ReimbursementCategory {
-  TRAVEL = 'travel',
-  MEALS = 'meals',
-  EQUIPMENT = 'equipment',
-  OTHER = 'other',
+  TRAVEL = 'Travel',
+  MEALS = 'Meals',
+  EQUIPMENT = 'Equipment',
+  TRAINING = 'Training',
 }
 
 export enum PayrollPaymentMethod {
-  NEXT_PAYROLL_RUN = 'next_payroll_run',
-  ONE_OFF_PAYMENT = 'one_off_payment',
+  NEXT_PAYROLL_RUN = 'Next payroll run',
+  BANK_TRANSFER = 'Bank transfer',
 }
 
 export enum EmploymentLetterType {
-  PROOF_OF_EMPLOYMENT = 'proof_of_employment',
-  INCOME_VERIFICATION = 'income_verification',
-  VISA_SUPPORT = 'visa_support',
-  OTHER = 'other',
+  PROOF_OF_EMPLOYMENT = 'Proof of employment',
+  SALARY_CONFIRMATION = 'Salary confirmation',
 }
 
 export enum RightToWorkDocumentType {
-  WORK_PERMIT = 'work_permit',
-  VISA = 'visa',
-  NATIONAL_ID = 'national_id',
-  PASSPORT = 'passport',
-  OTHER = 'other',
+  WORK_PERMIT = 'Work permit',
+  RESIDENCE_PERMIT = 'Residence permit',
+  PASSPORT = 'Passport',
+}
+
+export enum ExtensionLength {
+  MONTHS_3 = '3 months',
+  MONTHS_6 = '6 months',
+  MONTHS_12 = '12 months',
+  MONTHS_24 = '24 months',
+}
+
+export enum ProbationExtensionLength {
+  MONTH_1 = '1 month',
+  MONTHS_2 = '2 months',
+  MONTHS_3 = '3 months',
+}
+
+export enum NoticePeriod {
+  IMMEDIATE = 'Immediate',
+  WEEKS_2 = '2 weeks',
+  MONTH_1 = '1 month',
+  MONTHS_3 = '3 months',
+}
+
+export enum RenewalTerms {
+  NO_SAME_TERMS = 'No — same terms',
+  YES_SEE_REASON = 'Yes — see reason',
 }

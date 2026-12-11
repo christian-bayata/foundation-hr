@@ -4,6 +4,11 @@ import { RequestType } from '../../generic/setting/request-management/enum/reque
 
 const ORG_ID = '64f1b2c3d4e5f678901234ab';
 const ROUTE_ID = '64f1b2c3d4e5f678901234cd';
+const ROLES = [
+  { id: 'hr', parentSystemRole: 'hr_admin' },
+  { id: 'finance', parentSystemRole: 'finance' },
+  { id: 'staff', parentSystemRole: 'employee' },
+];
 
 describe('RequestFlowService settings', () => {
   let service: RequestFlowService;
@@ -37,7 +42,6 @@ describe('RequestFlowService settings', () => {
       empty,
       empty,
       empty,
-      empty,
       typeConfigRepository as any,
       settingsRepository as any,
       empty,
@@ -49,34 +53,45 @@ describe('RequestFlowService settings', () => {
         onCreated: async (request: any) => request,
         onCompleted: async (request: any) => request,
       } as any,
+      {
+        roles: async () => ROLES,
+        systemRole: (roles: any[], key: string) =>
+          roles.find((role) => role.parentSystemRole === key),
+      } as any,
+      { ensure: async () => {} } as any,
     );
   });
 
   describe('approval routes', () => {
-    it('persists routes independently of request types', async () => {
+    it('persists role ids in order, independently of request types', async () => {
       approvalRouteRepository.findByName.mockResolvedValue(null);
-      approvalRouteRepository.create.mockResolvedValue({
+      approvalRouteRepository.create.mockImplementation(async (data) => ({
         _id: ROUTE_ID,
-        name: 'Standard approval',
-        approvers: ['line_manager', 'finance'],
-      });
+        ...data,
+      }));
 
       const result: any = await service.createApprovalRoute(ORG_ID, {
         name: '   Standard approval  ',
-        approvers: ['line_manager', 'finance'] as any,
+        approverRoleIds: ['finance', 'hr'],
       });
 
-      expect(approvalRouteRepository.create).toHaveBeenCalledWith({
-        organizationId: ORG_ID,
-        name: 'Standard approval',
-        approvers: ['line_manager', 'finance'],
-      });
       expect(result).toMatchObject({
         id: ROUTE_ID,
         name: 'Standard approval',
-        approvers: ['line_manager', 'finance'],
+        approverRoleIds: ['finance', 'hr'],
       });
-      expect(result).not.toHaveProperty('requestType');
+    });
+
+    it.each(['staff', 'unknown'])('rejects %s as an approver', async (id) => {
+      approvalRouteRepository.findByName.mockResolvedValue(null);
+
+      await expect(
+        service.createApprovalRoute(ORG_ID, {
+          name: 'Standard approval',
+          approverRoleIds: [id],
+        }),
+      ).rejects.toThrow('Approver role is not valid.');
+      expect(approvalRouteRepository.create).not.toHaveBeenCalled();
     });
 
     it('rejects duplicate route names in an organization', async () => {
@@ -85,89 +100,66 @@ describe('RequestFlowService settings', () => {
       await expect(
         service.createApprovalRoute(ORG_ID, {
           name: 'Standard approval',
-          approvers: ['hr'] as any,
+          approverRoleIds: ['hr'],
         }),
       ).rejects.toMatchObject({ status: 409 });
       expect(approvalRouteRepository.create).not.toHaveBeenCalled();
     });
+
+    it('refuses to delete a route a request type still uses', async () => {
+      approvalRouteRepository.findById.mockResolvedValue({ _id: ROUTE_ID });
+      typeConfigRepository.findByOrganization.mockResolvedValue([
+        { type: 'reimbursement', label: 'Reimbursement', routeId: ROUTE_ID },
+      ]);
+
+      await expect(
+        service.deleteApprovalRoute(ORG_ID, ROUTE_ID),
+      ).rejects.toThrow('This route is used by: Reimbursement');
+      expect(approvalRouteRepository.deleteById).not.toHaveBeenCalled();
+    });
   });
 
   describe('request types', () => {
-    it('persists custom fields, direction, route and display fields', async () => {
-      typeConfigRepository.findByType.mockResolvedValue(null);
+    const existing = {
+      type: RequestType.EMPLOYMENT_LETTER_REQUEST,
+      label: 'Employment letter',
+      direction: 'from_employee',
+      raiserRoleIds: ['staff'],
+    };
+
+    beforeEach(() => {
+      typeConfigRepository.findByType.mockResolvedValue(existing);
       typeConfigRepository.upsert.mockImplementation(
-        async (_org, _type, data) => ({
-          _id: 'config-1',
-          type: RequestType.EMPLOYMENT_LETTER_REQUEST,
-          label: 'Employment letter',
-          category: 'Letters',
-          enabled: true,
-          restricted: false,
-          whoMayRaise: [],
-          defaultWorkflowId: null,
-          documentTemplateId: null,
-          ...data,
-        }),
+        async (_org, _type, data) => ({ ...existing, ...data }),
       );
-
-      const result: any = await service.updateType(ORG_ID, {
-        requestType: RequestType.EMPLOYMENT_LETTER_REQUEST,
-        label: 'Employment letter',
-        category: 'Letters',
-        direction: 'from_employee' as any,
-        routeId: ROUTE_ID,
-        whoRaises: 'hr_admin_and_manager' as any,
-        customFields: [
-          { label: 'Reason', type: 'textarea' as any },
-          { label: 'Letter', type: 'dropdown' as any, options: ['A', 'B'] },
-        ],
-      });
-
-      expect(typeConfigRepository.upsert).toHaveBeenCalledWith(
-        ORG_ID,
-        RequestType.EMPLOYMENT_LETTER_REQUEST,
-        expect.objectContaining({
-          label: 'Employment letter',
-          category: 'Letters',
-          direction: 'from_employee',
-          routeId: ROUTE_ID,
-          whoMayRaise: ['hr_admin', 'dept_manager'],
-          customFields: [
-            { label: 'Reason', type: 'textarea', options: [] },
-            { label: 'Letter', type: 'dropdown', options: ['A', 'B'] },
-          ],
-        }),
-      );
-      expect(result.customFields).toHaveLength(2);
-      expect(result.routeId).toBe(ROUTE_ID);
     });
 
-    it('exposes the new configuration in the type catalog', async () => {
-      typeConfigRepository.findByOrganization.mockResolvedValue([
-        {
-          type: RequestType.EMPLOYMENT_LETTER_REQUEST,
-          label: 'Offer letter',
-          category: 'Letters',
-          direction: 'from_employee',
-          routeId: ROUTE_ID,
-          customFields: [{ label: 'Reason', type: 'textarea', options: [] }],
-          enabled: true,
-          restricted: false,
-          whoMayRaise: ['employee'],
-        },
-      ]);
+    it('accepts only the Employee role on a from_employee type', async () => {
+      await expect(
+        service.updateType(ORG_ID, {
+          requestType: existing.type,
+          raiserRoleIds: ['hr'],
+        }),
+      ).rejects.toThrow('Only the Employee role');
+      expect(typeConfigRepository.upsert).not.toHaveBeenCalled();
+    });
 
-      const result = await service.getTypeCatalog(ORG_ID);
-      const type = result.requestTypes.find(
-        (entry) => entry.type === RequestType.EMPLOYMENT_LETTER_REQUEST,
-      );
+    it('refuses the Employee role on a to_employee type', async () => {
+      await expect(
+        service.updateType(ORG_ID, {
+          requestType: existing.type,
+          direction: 'to_employee' as any,
+        }),
+      ).rejects.toThrow('Employees cannot raise');
+    });
 
-      expect(type).toMatchObject({
-        label: 'Offer letter',
-        direction: 'from_employee',
-        routeId: ROUTE_ID,
-        customFields: [{ label: 'Reason', type: 'textarea', options: [] }],
+    it('updates a type the organization created', async () => {
+      const result: any = await service.updateType(ORG_ID, {
+        requestType: 'laptop_request',
+        label: 'Laptop',
       });
+
+      expect(result.label).toBe('Laptop');
     });
   });
 
@@ -241,7 +233,6 @@ describe('RequestFlowService settings', () => {
 
       expect(result).toEqual({
         letterhead: null,
-        signatureMethod: 'draw_type',
         storeIssuedDocs: false,
       });
     });
@@ -313,8 +304,7 @@ describe('RequestFlowService settings', () => {
       const settings = await service.getSettings(ORG_ID);
 
       expect(settings.visibility).toEqual({
-        restrictedVisibleTo: 'raiser_approvers_hr',
-        hideRestrictedFromLists: true,
+        restrictedVisibleTo: ['approvers'],
         logViews: true,
         keepCompletedYears: '7',
         keepWithdrawnMonths: '12',

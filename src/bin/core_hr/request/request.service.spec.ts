@@ -7,6 +7,7 @@ import {
   EmployeeRequestStepStatus,
 } from './enum/request.enum';
 import { RequestService } from './request.service';
+import { RequestApprovalService } from './request-approval.service';
 import { TerminationType } from './dto/forms/form-option.enums';
 
 const ORG_ID = '64f1b2c3d4e5f678901234ab';
@@ -169,6 +170,21 @@ describe('RequestService', () => {
     notificationService = { dispatch: jest.fn() };
     userRepository = { findUser: jest.fn() };
 
+    const nothing = async () => null;
+    const none = async () => [];
+    const approval = new RequestApprovalService(
+      { findByOrganization: none } as any,
+      { findByUserAndOrganization: none, findByOrganization: none } as any,
+      { findUser: nothing } as any,
+      { isOwner: async () => false, findOrg: nothing } as any,
+      { findById: nothing, findOne: nothing, findIds: none } as any,
+      { findById: nothing } as any,
+      { ensure: async () => ({}) } as any,
+    );
+    jest.spyOn(approval, 'assertCanRaise').mockImplementation(() => {});
+    jest.spyOn(approval, 'canView').mockResolvedValue(true);
+    jest.spyOn(approval, 'listFilter').mockResolvedValue(null);
+
     service = new RequestService(
       requestRepository as any,
       employeeRepository as any,
@@ -182,7 +198,27 @@ describe('RequestService', () => {
         onCreated: async (request: any) => request,
         onCompleted: async (request: any) => request,
       } as any,
+      approval,
+      { ensure: async () => {} } as any,
+      {
+        findByType: async () => ({ enabled: true, routeId: null }),
+        findByOrganization: async () =>
+          Object.values(RequestType).map((type) => ({
+            type,
+            enabled: true,
+            raiserRoleIds: ['role'],
+            routeId: null,
+          })),
+      } as any,
+      { ensure: async () => ({}) } as any,
     );
+    jest.spyOn(approval, 'actor').mockResolvedValue({
+      userId: user.userId,
+      employeeId: null,
+      roles: [{ id: 'role' }] as any,
+      reportIds: [],
+      isHrAdmin: false,
+    });
   });
 
   describe('addRequest creator', () => {
@@ -953,7 +989,7 @@ describe('RequestService', () => {
         buildWorkflowResponse(),
       );
 
-      const result = await service.getRequestTypes(ORG_ID);
+      const result = await service.getRequestTypes(ORG_ID, user);
 
       expect(result.requestTypes[0]).toEqual({
         type: RequestType.EMPLOYEE_TERMINATION,

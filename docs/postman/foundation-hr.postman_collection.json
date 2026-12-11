@@ -54,133 +54,567 @@
       "response": []
     },
     {
-      "name": "Get templates config",
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "user-type",
-            "value": "admin"
-          }
-        ],
-        "url": {
-          "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/request-management/templates-config/retrieve",
-          "host": [
-            "{{FOUNDATION_HR_STAGING_URL}}"
-          ],
-          "path": [
-            "setting",
-            "request-management",
-            "templates-config",
-            "retrieve"
-          ]
-        }
-      }
-    },
-    {
-      "name": "Update templates config",
-      "request": {
-        "method": "PATCH",
-        "header": [
-          {
-            "key": "user-type",
-            "value": "admin"
-          },
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "url": {
-          "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/request-management/templates-config/update",
-          "host": [
-            "{{FOUNDATION_HR_STAGING_URL}}"
-          ],
-          "path": [
-            "setting",
-            "request-management",
-            "templates-config",
-            "update"
-          ]
-        },
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"letterhead\": \"La'Foundation Ltd\",\n  \"signatureMethod\": \"draw_type\",\n  \"storeIssuedDocs\": true\n}",
-          "options": {
-            "raw": {
-              "language": "json"
+      "name": "Roles",
+      "item": [
+        {
+          "name": "Get roles (copy the _id values)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/access-control/role/retrieve/all",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "setting",
+                "access-control",
+                "role",
+                "retrieve",
+                "all"
+              ]
             }
           }
         }
-      }
+      ]
     },
     {
-      "name": "Suspend employee",
-      "request": {
-        "method": "PATCH",
-        "header": [
-          {
-            "key": "user-type",
-            "value": "admin"
+      "name": "Settings",
+      "item": [
+        {
+          "name": "Get all request settings",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/request-management/settings/retrieve",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "setting",
+                "request-management",
+                "settings",
+                "retrieve"
+              ]
+            }
           }
-        ],
-        "url": {
-          "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/suspend/{{employeeId}}",
-          "host": [
-            "{{FOUNDATION_HR_STAGING_URL}}"
-          ],
-          "path": [
-            "employees",
-            "suspend",
-            "{{employeeId}}"
-          ]
+        },
+        {
+          "name": "Get templates config",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/request-management/templates-config/retrieve",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "setting",
+                "request-management",
+                "templates-config",
+                "retrieve"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Update templates config",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/request-management/templates-config/update",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "setting",
+                "request-management",
+                "templates-config",
+                "update"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"letterhead\": \"La'Foundation Ltd\",\n  \"storeIssuedDocs\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Get visibility",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/request-management/visibility/retrieve",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "setting",
+                "request-management",
+                "visibility",
+                "retrieve"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Update visibility",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/request-management/visibility/update",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "setting",
+                "request-management",
+                "visibility",
+                "update"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"restrictedVisibleTo\": [\n    \"approvers\",\n    \"employee\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
         }
-      }
+      ]
     },
     {
-      "name": "Reactivate employee",
-      "request": {
-        "method": "PATCH",
-        "header": [
-          {
-            "key": "user-type",
-            "value": "admin"
+      "name": "Approval routes",
+      "item": [
+        {
+          "name": "Create route",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/request-management/route/create",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "setting",
+                "request-management",
+                "route",
+                "create"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Manager then HR\",\n  \"approverRoleIds\": [\n    \"{{managerRoleId}}\",\n    \"{{hrAdminRoleId}}\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           }
-        ],
-        "url": {
-          "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/reactivate/{{employeeId}}",
-          "host": [
-            "{{FOUNDATION_HR_STAGING_URL}}"
-          ],
-          "path": [
-            "employees",
-            "reactivate",
-            "{{employeeId}}"
-          ]
+        },
+        {
+          "name": "Get routes",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/request-management/route/retrieve/all",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "setting",
+                "request-management",
+                "route",
+                "retrieve",
+                "all"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Update route",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/request-management/route/update",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "setting",
+                "request-management",
+                "route",
+                "update"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"routeId\": \"{{routeId}}\",\n  \"name\": \"Manager then HR\",\n  \"approverRoleIds\": [\n    \"{{managerRoleId}}\",\n    \"{{hrAdminRoleId}}\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Delete route",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/request-management/route/delete?routeId={{routeId}}",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "setting",
+                "request-management",
+                "route",
+                "delete"
+              ],
+              "query": [
+                {
+                  "key": "routeId",
+                  "value": "{{routeId}}"
+                }
+              ]
+            }
+          }
         }
-      }
+      ]
     },
     {
-      "name": "Employee status summary",
-      "request": {
-        "method": "GET",
-        "header": [
-          {
-            "key": "user-type",
-            "value": "admin"
+      "name": "Templates",
+      "item": [
+        {
+          "name": "Get templates",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/request-management/template/retrieve/all",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "setting",
+                "request-management",
+                "template",
+                "retrieve",
+                "all"
+              ]
+            }
           }
-        ],
-        "url": {
-          "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/status-summary",
-          "host": [
-            "{{FOUNDATION_HR_STAGING_URL}}"
-          ],
-          "path": [
-            "employees",
-            "status-summary"
-          ]
+        },
+        {
+          "name": "Delete template",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/request-management/template/delete?templateId={{templateId}}",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "setting",
+                "request-management",
+                "template",
+                "delete"
+              ],
+              "query": [
+                {
+                  "key": "templateId",
+                  "value": "{{templateId}}"
+                }
+              ]
+            }
+          }
         }
-      }
+      ]
+    },
+    {
+      "name": "Request types",
+      "item": [
+        {
+          "name": "Get types",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/request-management/type/retrieve/all",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "setting",
+                "request-management",
+                "type",
+                "retrieve",
+                "all"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Save type",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/request-management/type/save",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "setting",
+                "request-management",
+                "type",
+                "save"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"requestType\": \"query_request\",\n  \"label\": \"Query\",\n  \"description\": \"Formally query an employee\",\n  \"category\": \"Discipline\",\n  \"direction\": \"to_employee\",\n  \"raiserRoleIds\": [\n    \"{{hrAdminRoleId}}\"\n  ],\n  \"routeId\": \"{{routeId}}\",\n  \"documentTemplateId\": \"{{templateId}}\",\n  \"attachmentsRequired\": false,\n  \"restricted\": false,\n  \"enabled\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Update type",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/request-management/type/update",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "setting",
+                "request-management",
+                "type",
+                "update"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"requestType\": \"query_request\",\n  \"label\": \"Query\",\n  \"description\": \"Formally query an employee\",\n  \"category\": \"Discipline\",\n  \"direction\": \"to_employee\",\n  \"raiserRoleIds\": [\n    \"{{hrAdminRoleId}}\"\n  ],\n  \"routeId\": \"{{routeId}}\",\n  \"documentTemplateId\": \"{{templateId}}\",\n  \"attachmentsRequired\": false,\n  \"restricted\": false,\n  \"enabled\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Raising requests",
+      "item": [
+        {
+          "name": "Types I can raise (catalog)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/type/catalog/retrieve/all",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "requests",
+                "type",
+                "catalog",
+                "retrieve",
+                "all"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Types I can raise (requests)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/type/retrieve/all",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "requests",
+                "type",
+                "retrieve",
+                "all"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get request form",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/type/form/retrieve?requestType=query_request",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "requests",
+                "type",
+                "form",
+                "retrieve"
+              ],
+              "query": [
+                {
+                  "key": "requestType",
+                  "value": "query_request"
+                }
+              ]
+            }
+          }
+        }
+      ]
     }
   ],
   "auth": {
@@ -203,7 +637,23 @@
       "value": ""
     },
     {
-      "key": "employeeId",
+      "key": "hrAdminRoleId",
+      "value": ""
+    },
+    {
+      "key": "managerRoleId",
+      "value": ""
+    },
+    {
+      "key": "employeeRoleId",
+      "value": ""
+    },
+    {
+      "key": "routeId",
+      "value": ""
+    },
+    {
+      "key": "templateId",
       "value": ""
     }
   ]

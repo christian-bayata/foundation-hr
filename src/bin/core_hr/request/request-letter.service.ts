@@ -11,6 +11,7 @@ import {
   RequestTypeConfigRepository,
 } from './repository/request-flow.repository';
 import { RequestRepository } from './repository/request.repository';
+import { RequestApprovalService } from './request-approval.service';
 import { emptyTemplateTokens, TemplateTokens } from './util/template-tokens';
 
 const EMPLOYMENT_TYPE_LABELS: Record<JobType, string> = {
@@ -44,6 +45,8 @@ export class RequestLetterService {
     private readonly departmentRepository: OrganizationDepartmentRepository,
     @Inject(OrganizationRepository)
     private readonly organizationRepository: OrganizationRepository,
+    @Inject(RequestApprovalService)
+    private readonly approval: RequestApprovalService,
   ) {}
 
   /** Call once a request has been submitted. */
@@ -110,9 +113,19 @@ export class RequestLetterService {
           );
       const issuedAt = new Date(request.completedAt);
 
+      // A hidden employee cannot sign; say so on the request and the letter.
+      const automatic = [...(request.automaticSteps ?? [])];
+      const signature = await this.approval.restrictedSignature(
+        request,
+        template.signatoryRoleIds ?? [],
+        issuedAt,
+      );
+      if (signature) automatic.push(signature);
+
       const updated = await this.requestRepository.updateById(
         String(request._id),
         {
+          automaticSteps: automatic,
           tokens: {
             ...(request.tokens ?? emptyTemplateTokens()),
             today: issuedAt.toISOString().slice(0, 10),
@@ -126,6 +139,7 @@ export class RequestLetterService {
               null,
             signatoryRoleIds: [...(template.signatoryRoleIds ?? [])],
             issuedAt,
+            automaticMarks: automatic,
           },
         },
       );

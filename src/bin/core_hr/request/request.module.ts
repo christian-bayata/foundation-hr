@@ -15,8 +15,6 @@ import {
   RequestActivitySchema,
   RequestCounter,
   RequestCounterSchema,
-  RequestDelegation,
-  RequestDelegationSchema,
   RequestDocument,
   RequestDocumentSchema,
   RequestSettings,
@@ -36,7 +34,6 @@ import {
   ApprovalRouteRepository,
   RequestActivityRepository,
   RequestCounterRepository,
-  RequestDelegationRepository,
   RequestDocumentRepository,
   RequestSettingsRepository,
   RequestTypeConfigRepository,
@@ -52,6 +49,13 @@ import {
 } from '../../generic/setting/access-control/entity/user-role.schema';
 
 import { RequestLetterService } from './request-letter.service';
+import { RequestApprovalService } from './request-approval.service';
+import { RequestDefaultsService } from './request-defaults.service';
+import { RoleRepository } from '../../generic/setting/access-control/repository/role.repository';
+import {
+  Role,
+  RoleSchema,
+} from '../../generic/setting/access-control/entity/role.schema';
 
 @Module({
   imports: [
@@ -60,13 +64,13 @@ import { RequestLetterService } from './request-letter.service';
       { name: ApprovalRoute.name, schema: ApprovalRouteSchema },
       { name: RequestActivity.name, schema: RequestActivitySchema },
       { name: RequestDocument.name, schema: RequestDocumentSchema },
-      { name: RequestDelegation.name, schema: RequestDelegationSchema },
       { name: RequestViewLog.name, schema: RequestViewLogSchema },
       { name: RequestTypeConfig.name, schema: RequestTypeConfigSchema },
       { name: RequestSettings.name, schema: RequestSettingsSchema },
       { name: RequestCounter.name, schema: RequestCounterSchema },
       { name: UserRole.name, schema: UserRoleSchema },
       { name: User.name, schema: UserSchema },
+      { name: Role.name, schema: RoleSchema },
     ]),
     EmployeeModule,
     OrganizationModule,
@@ -85,7 +89,6 @@ import { RequestLetterService } from './request-letter.service';
     ApprovalRouteRepository,
     RequestActivityRepository,
     RequestDocumentRepository,
-    RequestDelegationRepository,
     RequestViewLogRepository,
     RequestTypeConfigRepository,
     RequestSettingsRepository,
@@ -94,6 +97,9 @@ import { RequestLetterService } from './request-letter.service';
     UserRepository,
     RequestFormValidatorService,
     RequestLetterService,
+    RoleRepository,
+    RequestApprovalService,
+    RequestDefaultsService,
   ],
   exports: [RequestService, RequestFlowService, RequestRepository],
 })

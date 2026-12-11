@@ -1,39 +1,16 @@
-import {
-  IsDateString,
-  IsEnum,
-  IsNotEmpty,
-  IsString,
-  Matches,
-  MaxLength,
-} from 'class-validator';
+import { DateField, DropdownField, OptionalTextarea } from './field.decorators';
 import { PerformanceRating } from './form-option.enums';
 
 export class ProbationConfirmationLetterDetailsDto {
-  @IsDateString({}, { message: 'Probation ended must be a valid date.' })
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
-    message: 'Probation ended must be in YYYY-MM-DD format.',
-  })
-  @IsNotEmpty({ message: 'Probation ended is required.' })
+  @DateField('Probation ended')
   probationEnded: string;
 
-  @IsDateString({}, { message: 'Confirmed from must be a valid date.' })
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
-    message: 'Confirmed from must be in YYYY-MM-DD format.',
-  })
-  @IsNotEmpty({ message: 'Confirmed from is required.' })
+  @DateField('Confirmed from')
   confirmedFrom: string;
 
-  @IsEnum(PerformanceRating, {
-    message: 'Performance rating is not valid.',
-  })
-  @IsNotEmpty({ message: 'Performance rating is required.' })
+  @DropdownField('Performance rating', PerformanceRating)
   performanceRating: PerformanceRating;
 
-  @IsString({ message: 'Line manager summary must be a string.' })
-  @IsNotEmpty({ message: 'Line manager summary is required.' })
-  @Matches(/\S/, { message: 'Line manager summary is required.' })
-  @MaxLength(2000, {
-    message: 'Line manager summary must be at most 2000 characters.',
-  })
-  lineManagerSummary: string;
+  @OptionalTextarea("Line manager's summary")
+  lineManagerSummary?: string;
 }

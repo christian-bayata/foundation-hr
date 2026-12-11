@@ -29,6 +29,11 @@ export class RoleRepository {
     }
   }
 
+  /** Every organization that has its system roles. */
+  async findOrganizationIds(): Promise<string[]> {
+    return this.roleModel.distinct('organizationId', { isSystemRole: true });
+  }
+
   /**
    * @Responsibility: Repo to retrieve a single role by its id
    *

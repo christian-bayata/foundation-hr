@@ -34,6 +34,13 @@ export class RequestRepository {
     );
   }
 
+  async updateMany(
+    where: QueryFilter<EmployeeRequestDocument>,
+    data: Record<string, unknown>,
+  ): Promise<void> {
+    await this.requestModel.updateMany(where, { $set: data });
+  }
+
   async deleteById(requestId: string): Promise<EmployeeRequestDocument | null> {
     return this.requestModel.findByIdAndDelete(requestId);
   }

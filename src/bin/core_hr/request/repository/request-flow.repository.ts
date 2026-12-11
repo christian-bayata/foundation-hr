@@ -8,8 +8,6 @@ import {
   RequestActivityDocument,
   RequestCounter,
   RequestCounterDocument,
-  RequestDelegation,
-  RequestDelegationDocument,
   RequestDocument,
   RequestDocumentDocument,
   RequestSettings,
@@ -26,6 +24,28 @@ export class ApprovalRouteRepository {
     @InjectModel(ApprovalRoute.name)
     private readonly model: Model<ApprovalRouteDocument>,
   ) {}
+
+  /** The stored documents, including fields no longer in the schema. */
+  async findRaw(organizationId: string): Promise<Record<string, any>[]> {
+    return this.model.find({ organizationId } as any).lean().exec() as any;
+  }
+
+  async rewrite(
+    id: unknown,
+    set: Record<string, unknown>,
+    unset: string[] = [],
+  ): Promise<void> {
+    await this.model.updateOne(
+      { _id: id } as any,
+      {
+        ...(Object.keys(set).length ? { $set: set } : {}),
+        ...(unset.length
+          ? { $unset: Object.fromEntries(unset.map((key) => [key, 1])) }
+          : {}),
+      } as any,
+      { strict: false } as any,
+    );
+  }
 
   async create(data: Partial<ApprovalRoute>): Promise<ApprovalRouteDocument> {
     return this.model.create(data as any) as unknown as Promise<ApprovalRouteDocument>;
@@ -131,60 +151,6 @@ export class RequestDocumentRepository {
 }
 
 @Injectable()
-export class RequestDelegationRepository {
-  constructor(
-    @InjectModel(RequestDelegation.name)
-    private readonly model: Model<RequestDelegationDocument>,
-  ) {}
-
-  async create(data: Partial<RequestDelegation>): Promise<RequestDelegationDocument> {
-    return this.model.create(data as any) as unknown as Promise<RequestDelegationDocument>;
-  }
-
-  async findByOrganization(
-    organizationId: string,
-  ): Promise<RequestDelegationDocument[]> {
-    return this.model.find({ organizationId } as any).sort({ createdAt: -1 }).exec() as unknown as Promise<RequestDelegationDocument[]>;
-  }
-
-  async findActiveForUser(
-    organizationId: string,
-    fromUserId: string,
-  ): Promise<RequestDelegationDocument | null> {
-    const now = new Date();
-    return this.model
-      .findOne({
-        organizationId,
-        fromUserId,
-        status: 'active',
-        startsAt: { $lte: now },
-        endsAt: { $gte: now },
-      } as any)
-      .sort({ endsAt: -1 })
-      .exec() as unknown as Promise<RequestDelegationDocument | null>;
-  }
-
-  async findById(
-    delegationId: string,
-  ): Promise<RequestDelegationDocument | null> {
-    return this.model.findById(delegationId).exec() as unknown as Promise<RequestDelegationDocument | null>;
-  }
-
-  async updateById(
-    delegationId: string,
-    data: Partial<RequestDelegation>,
-  ): Promise<RequestDelegationDocument | null> {
-    return this.model
-      .findByIdAndUpdate(delegationId, { $set: data }, { new: true })
-      .exec() as unknown as Promise<RequestDelegationDocument | null>;
-  }
-
-  async deleteById(delegationId: string): Promise<void> {
-    await this.model.findByIdAndDelete(delegationId).exec();
-  }
-}
-
-@Injectable()
 export class RequestViewLogRepository {
   constructor(
     @InjectModel(RequestViewLog.name)
@@ -211,6 +177,28 @@ export class RequestTypeConfigRepository {
     @InjectModel(RequestTypeConfig.name)
     private readonly model: Model<RequestTypeConfigDocument>,
   ) {}
+
+  /** The stored documents, including fields no longer in the schema. */
+  async findRaw(organizationId: string): Promise<Record<string, any>[]> {
+    return this.model.find({ organizationId } as any).lean().exec() as any;
+  }
+
+  async rewrite(
+    id: unknown,
+    set: Record<string, unknown>,
+    unset: string[] = [],
+  ): Promise<void> {
+    await this.model.updateOne(
+      { _id: id } as any,
+      {
+        ...(Object.keys(set).length ? { $set: set } : {}),
+        ...(unset.length
+          ? { $unset: Object.fromEntries(unset.map((key) => [key, 1])) }
+          : {}),
+      } as any,
+      { strict: false } as any,
+    );
+  }
 
   async findByOrganization(
     organizationId: string,
@@ -250,6 +238,28 @@ export class RequestSettingsRepository {
     @InjectModel(RequestSettings.name)
     private readonly model: Model<RequestSettingsDocument>,
   ) {}
+
+  /** The stored documents, including fields no longer in the schema. */
+  async findRaw(organizationId: string): Promise<Record<string, any>[]> {
+    return this.model.find({ organizationId } as any).lean().exec() as any;
+  }
+
+  async rewrite(
+    id: unknown,
+    set: Record<string, unknown>,
+    unset: string[] = [],
+  ): Promise<void> {
+    await this.model.updateOne(
+      { _id: id } as any,
+      {
+        ...(Object.keys(set).length ? { $set: set } : {}),
+        ...(unset.length
+          ? { $unset: Object.fromEntries(unset.map((key) => [key, 1])) }
+          : {}),
+      } as any,
+      { strict: false } as any,
+    );
+  }
 
   async ensure(organizationId: string): Promise<RequestSettingsDocument> {
     const existing = await this.model.findOne({ organizationId } as any).exec();

@@ -12,6 +12,18 @@ import {
 
 export type EmployeeRequestDocument = EmployeeRequest & Document;
 
+export type RequestAutoReason =
+  'approved_by_raiser' | 'restricted' | 'no_eligible_approver';
+
+export interface RequestAutomaticMark {
+  kind: 'approval' | 'acknowledgement' | 'signature';
+  stepId: string | null;
+  roleId: string | null;
+  label: string | null;
+  reason: RequestAutoReason;
+  at: Date;
+}
+
 @Schema({ _id: false })
 export class RequestEmployeeSnapshot {
   @Prop({ type: String, required: true })
@@ -136,15 +148,15 @@ export class RequestWaitingOnSnapshot {
 
   @Prop({ type: String, default: null })
   delegatedFromUserId: string | null;
+
+  @Prop({ type: String, default: null })
+  roleId?: string | null;
 }
 
 @Schema({ _id: false })
 export class RequestVisibilitySnapshot {
   @Prop({ type: Boolean, default: false })
   restricted: boolean;
-
-  @Prop({ type: Boolean, default: false })
-  hiddenFromDirectory: boolean;
 
   @Prop({ type: Boolean, default: false })
   logViews: boolean;
@@ -246,6 +258,14 @@ export class RequestStepSnapshot {
 
   @Prop({ type: Date, default: null })
   escalatedAt: Date | null;
+
+  // The organization role that approves this step.
+  @Prop({ type: String, default: null })
+  approverRoleId?: string | null;
+
+  // Why the system completed or skipped the step, when nobody had to act.
+  @Prop({ type: String, default: null })
+  autoReason?: RequestAutoReason | null;
 }
 
 @Schema({ timestamps: true })
@@ -298,6 +318,14 @@ export class EmployeeRequest {
 
   @Prop({ type: [RequestStepSnapshot], default: [] })
   steps: RequestStepSnapshot[];
+
+  // Steps and signatures the system marked, and why.
+  @Prop({ type: [Object], default: [] })
+  automaticSteps?: RequestAutomaticMark[];
+
+  // The request type's direction when the request was raised.
+  @Prop({ type: String, default: null })
+  typeDirection?: string | null;
 
   @Prop({ type: Date, default: null })
   submittedAt: Date | null;
@@ -390,6 +418,7 @@ export class EmployeeRequest {
     letterhead: string | null;
     signatoryRoleIds: string[];
     issuedAt: Date;
+    automaticMarks?: RequestAutomaticMark[];
   } | null;
 
   @Prop({ type: RequestPipPlanSnapshot, default: null })
