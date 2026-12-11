@@ -1,5 +1,6 @@
 import type { ReminderPolicy } from '../util/reminder-policy';
 import type { VisibilityPolicy } from '../util/visibility-policy';
+import type { RequestFormFieldType } from '../form/request-form.types';
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
 import {
@@ -128,7 +129,11 @@ export class RequestViewLog {
 }
 
 @Schema({ _id: false })
-export class RequestCustomField {
+export class RequestFormField {
+  // Stays the same when the field is renamed, so older answers still match.
+  @Prop({ type: String, required: true })
+  key: string;
+
   @Prop({ type: String, required: true })
   label: string;
 
@@ -137,10 +142,13 @@ export class RequestCustomField {
     enum: Object.values(RequestCustomFieldType),
     required: true,
   })
-  type: RequestCustomFieldType;
+  type: RequestFormFieldType;
 
-  @Prop({ type: [String], default: [] })
-  options: string[];
+  @Prop({ type: Boolean, default: false })
+  required: boolean;
+
+  @Prop({ type: [String], default: undefined })
+  options?: string[];
 }
 
 @Schema({ timestamps: true })
@@ -192,8 +200,9 @@ export class RequestTypeConfig {
   })
   direction: RequestTypeDirection;
 
-  @Prop({ type: [RequestCustomField], default: [] })
-  customFields: RequestCustomField[];
+  // The form, in order. Missing on types saved before fields were editable.
+  @Prop({ type: [RequestFormField], default: undefined })
+  fields?: RequestFormField[];
 
   createdAt?: Date;
   updatedAt?: Date;

@@ -14,7 +14,11 @@ import {
   EmployeeRequestDocument,
   RequestStepSnapshot,
 } from './entity/request.schema';
-import { getRequestFormDefinition } from './form/request-form.registry';
+import {
+  LEGACY_FORM_TYPES,
+  getRequestFormDefinition,
+} from './form/request-form.registry';
+import { defaultFieldsFor } from './form/request-fields';
 import { RequestFormDefinition } from './form/request-form.types';
 import { RequestFormValidatorService } from './form/request-form-validator.service';
 import {
@@ -515,6 +519,7 @@ export class RequestService {
     }
   }
 
+  /** The built-in form, as offboarding raises it. */
   getRequestForm(requestType: RequestType): RequestFormDefinition {
     const definition = getRequestFormDefinition(requestType);
     if (!definition) {
@@ -525,6 +530,32 @@ export class RequestService {
     }
 
     return definition!;
+  }
+
+  /** The form as the organization has set it up. */
+  async getOrganizationRequestForm(
+    organizationId: string,
+    requestType: RequestType,
+  ): Promise<RequestFormDefinition> {
+    await this.defaults.ensure(organizationId);
+    const definition = getRequestFormDefinition(requestType);
+    const config = await this.typeConfigRepository.findByType(
+      organizationId,
+      requestType,
+    );
+    if (!definition || !config) {
+      AppResponse.error({
+        message: 'Request form not found',
+        status: HttpStatus.NOT_FOUND,
+      });
+    }
+
+    return {
+      ...definition,
+      label: config!.label ?? definition.label,
+      fields: config!.fields ?? defaultFieldsFor(requestType),
+      extendedFields: undefined,
+    };
   }
 
   /**
@@ -588,10 +619,38 @@ export class RequestService {
           ...request.details,
           ...dto.details,
         };
-        changes.details = this.requestFormValidator.validate(
-          request.requestType,
-          mergedDetails,
-        );
+        const config = LEGACY_FORM_TYPES.includes(request.requestType)
+          ? null
+          : await this.typeConfigRepository.findByType(
+              organizationId,
+              request.requestType,
+            );
+        if (config) {
+          // Answers to fields the organization has since removed stay as they are.
+          const fields = config.fields ?? defaultFieldsFor(config.type);
+          const keys = new Set(fields.map((field) => field.key));
+          const kept = Object.fromEntries(
+            Object.entries(request.details ?? {}).filter(
+              ([key]) => !keys.has(key),
+            ),
+          );
+          changes.details = {
+            ...kept,
+            ...this.requestFormValidator.validateFields(fields, {
+              ...Object.fromEntries(
+                Object.entries(request.details ?? {}).filter(([key]) =>
+                  keys.has(key),
+                ),
+              ),
+              ...dto.details,
+            }),
+          };
+        } else {
+          changes.details = this.requestFormValidator.validate(
+            request.requestType,
+            mergedDetails,
+          );
+        }
       }
       if (dto.attachmentUrls !== undefined) {
         changes.attachmentUrls = dto.attachmentUrls;

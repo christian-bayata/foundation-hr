@@ -22,7 +22,7 @@ describe('RequestController (integration)', () => {
     getRequest: jest.Mock<AnyPromiseFn>;
     getSummary: jest.Mock<AnyPromiseFn>;
     getRequestTypes: jest.Mock<AnyPromiseFn>;
-    getRequestForm: jest.Mock;
+    getOrganizationRequestForm: jest.Mock;
     updateRequest: jest.Mock<AnyPromiseFn>;
     cancelRequest: jest.Mock<AnyPromiseFn>;
     updateRequestStep: jest.Mock<AnyPromiseFn>;
@@ -44,7 +44,7 @@ describe('RequestController (integration)', () => {
       getRequest: jest.fn(),
       getSummary: jest.fn(),
       getRequestTypes: jest.fn(),
-      getRequestForm: jest.fn(),
+      getOrganizationRequestForm: jest.fn(),
       updateRequest: jest.fn(),
       cancelRequest: jest.fn(),
       updateRequestStep: jest.fn(),
@@ -311,7 +311,7 @@ describe('RequestController (integration)', () => {
         employeeContext: ['employeeName'],
         fields: [],
       };
-      requestService.getRequestForm.mockReturnValue(form);
+      requestService.getOrganizationRequestForm.mockResolvedValue(form);
 
       const response = await request(app.getHttpServer())
         .get('/requests/type/form/retrieve')
@@ -319,7 +319,8 @@ describe('RequestController (integration)', () => {
 
       expect(response.status).toBe(200);
       expect(response.body.data).toEqual(form);
-      expect(requestService.getRequestForm).toHaveBeenCalledWith(
+      expect(requestService.getOrganizationRequestForm).toHaveBeenCalledWith(
+        ORG_ID,
         'employee_termination',
       );
     });
@@ -330,7 +331,7 @@ describe('RequestController (integration)', () => {
         .query({ requestType: 'not_a_request' });
 
       expect(response.status).toBe(400);
-      expect(requestService.getRequestForm).not.toHaveBeenCalled();
+      expect(requestService.getOrganizationRequestForm).not.toHaveBeenCalled();
     });
   });
 

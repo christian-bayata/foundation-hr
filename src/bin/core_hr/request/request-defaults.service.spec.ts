@@ -116,19 +116,80 @@ describe('RequestDefaultsService', () => {
       'cfg',
       expect.objectContaining({
         raiserRoleIds: ['id-hr_admin'],
-        customFields: [{ label: 'Kind', type: 'dropdown' }],
         routeId: 'route:Manager → HR',
         documentTemplateId: expect.any(String),
       }),
       ['whoMayRaise'],
     );
+    // The built-in form first, then what the organization added to it.
+    const [, set, unset] = types.rewrite.mock.calls.find(
+      (call) => call[1].fields,
+    )!;
+    expect(set.fields.map((field: any) => field.key)).toEqual([
+      'natureOfQuery',
+      'incidentDate',
+      'responseDue',
+      'queryDetails',
+      'kind',
+    ]);
+    expect(set.fields.at(-1)).toEqual({
+      key: 'kind',
+      label: 'Kind',
+      type: 'dropdown',
+      required: false,
+      options: [],
+    });
+    expect(unset).toEqual(['customFields']);
+  });
+
+  it('only converts an organization that was seeded before', async () => {
+    settings = { defaultsVersion: 1, templates: [] };
+    storedTypes = [{ _id: 'cfg', type: 'reimbursement', fields: undefined }];
+
+    await service.ensure('org');
+
+    // A default the organization deleted stays deleted.
+    expect(types.upsert).not.toHaveBeenCalled();
+    expect(routes.create).not.toHaveBeenCalled();
+    expect(types.deleteByType).not.toHaveBeenCalled();
+    expect(types.rewrite).toHaveBeenCalledTimes(1);
+    expect(types.rewrite.mock.calls[0][1].fields[0]).toMatchObject({
+      key: 'category',
+      type: 'dropdown',
+    });
+    expect(settingsRepository.rewrite).toHaveBeenCalledWith(
+      'settings',
+      { defaultsVersion: 2 },
+      [],
+    );
+  });
+
+  it('leaves an edited form alone', async () => {
+    settings = { defaultsVersion: 1, templates: [] };
+    const fields = [
+      { key: 'only', label: 'Only', type: 'text', required: true },
+    ];
+    storedTypes = [{ _id: 'cfg', type: 'reimbursement', fields }];
+
+    await service.ensure('org');
+
+    expect(types.rewrite).not.toHaveBeenCalled();
+  });
+
+  it('does nothing once an organization is on the latest version', async () => {
+    settings = { defaultsVersion: 2, templates: [] };
+
+    await service.ensure('org');
+
+    expect(types.findRaw).not.toHaveBeenCalled();
+    expect(settingsRepository.rewrite).not.toHaveBeenCalled();
   });
 
   it('resets visibility, removes retired settings and runs once', async () => {
     await service.ensure('org');
     await service.ensure('org');
 
-    expect(settingsRepository.rewrite).toHaveBeenCalledTimes(1);
+    expect(settingsRepository.rewrite).toHaveBeenCalledTimes(2);
     expect(settingsRepository.rewrite).toHaveBeenCalledWith(
       'settings',
       {

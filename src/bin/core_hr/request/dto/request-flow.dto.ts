@@ -412,16 +412,24 @@ export class RetrieveRequestDocumentDto {
   documentId: string;
 }
 
-export class RequestCustomFieldDto {
+export class RequestFormFieldDto {
+  // Sent back for a field that exists, so its answers on past requests match.
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(60)
+  key?: string;
+
   @IsString()
   @IsNotEmpty()
   @MaxLength(160)
   label: string;
 
-  @IsEnum(RequestCustomFieldType, {
-    message: 'Custom field type is not valid.',
-  })
+  @IsEnum(RequestCustomFieldType, { message: 'Field type is not valid.' })
   type: RequestCustomFieldType;
+
+  @IsBoolean({ message: 'required must be true or false.' })
+  required: boolean;
 
   @IsOptional()
   @IsArray()
@@ -468,11 +476,13 @@ export class RequestTypeConfigDto {
   @IsString({ each: true })
   raiserRoleIds?: string[];
 
+  // The whole ordered form; it replaces what is stored.
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(50)
   @ValidateNested({ each: true })
-  @Type(() => RequestCustomFieldDto)
-  customFields?: RequestCustomFieldDto[];
+  @Type(() => RequestFormFieldDto)
+  fields?: RequestFormFieldDto[];
 
   @IsOptional()
   @IsEnum(RequestTypeDirection)
@@ -536,11 +546,13 @@ export class UpdateRequestTypeDto {
   @IsString({ each: true })
   raiserRoleIds?: string[];
 
+  // The whole ordered form; it replaces what is stored.
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(50)
   @ValidateNested({ each: true })
-  @Type(() => RequestCustomFieldDto)
-  customFields?: RequestCustomFieldDto[];
+  @Type(() => RequestFormFieldDto)
+  fields?: RequestFormFieldDto[];
 
   @IsOptional()
   @IsEnum(RequestTypeDirection)
@@ -570,6 +582,13 @@ export class UpdateRequestTypeDto {
   @IsOptional()
   @IsString()
   documentTemplateId?: string | null;
+}
+
+export class RequestTypeKeyQueryDto {
+  // The type's key, or its id.
+  @IsString()
+  @IsNotEmpty()
+  requestType: string;
 }
 
 export class ToggleRequestTypeDto {

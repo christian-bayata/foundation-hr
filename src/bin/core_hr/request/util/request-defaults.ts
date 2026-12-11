@@ -4,7 +4,11 @@ import {
   RequestTypeDirection,
 } from '../../../generic/setting/request-management/enum/request-management.enum';
 
-export const REQUEST_DEFAULTS_VERSION = 1;
+// 1: routes, templates and types are seeded (once; never again, so what an
+//    organization deletes or edits stays that way).
+// 2: every type keeps its own editable list of fields.
+export const SEEDED_VERSION = 1;
+export const REQUEST_DEFAULTS_VERSION = 2;
 
 const { HR_ADMIN, DEPT_MANAGER, FINANCE, IT_ADMIN } = SystemRole;
 

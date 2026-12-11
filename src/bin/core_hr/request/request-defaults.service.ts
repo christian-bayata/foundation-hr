@@ -18,6 +18,7 @@ import {
   RequestTypeConfigRepository,
 } from './repository/request-flow.repository';
 import { RequestRepository } from './repository/request.repository';
+import { convertLegacyFields, defaultFieldsFor } from './form/request-fields';
 import {
   DEFAULT_REQUEST_TYPES,
   DEFAULT_ROUTES,
@@ -26,6 +27,7 @@ import {
   LEGACY_APPROVER_ROLES,
   REQUEST_DEFAULTS_VERSION,
   RETIRED_ROUTE_NAME,
+  SEEDED_VERSION,
 } from './util/request-defaults';
 
 type RoleIds = Partial<Record<SystemRole, string>>;
@@ -88,20 +90,55 @@ export class RequestDefaultsService implements OnApplicationBootstrap {
 
   private async apply(organizationId: string): Promise<void> {
     const settings = await this.settingsRepository.ensure(organizationId);
-    if (settings.defaultsVersion >= REQUEST_DEFAULTS_VERSION) {
+    const version = settings.defaultsVersion ?? 0;
+    if (version >= REQUEST_DEFAULTS_VERSION) {
       this.done.add(organizationId);
       return;
     }
 
-    const roles = await this.systemRoleIds(organizationId);
-    // The organization has no roles yet; try again later.
-    if (!roles.hr_admin || !roles.employee) return;
+    // Seeding happens once. Later versions only convert what is stored, so a
+    // default an organization deleted is never brought back.
+    if (version < SEEDED_VERSION) {
+      const roles = await this.systemRoleIds(organizationId);
+      // The organization has no roles yet; try again later.
+      if (!roles.hr_admin || !roles.employee) return;
 
-    const routes = await this.applyRoutes(organizationId, roles);
-    const templates = await this.applyTemplates(organizationId, roles);
-    await this.applyTypes(organizationId, roles, routes, templates);
-    await this.applySettings(organizationId);
+      const routes = await this.applyRoutes(organizationId, roles);
+      const templates = await this.applyTemplates(organizationId, roles);
+      await this.applyTypes(organizationId, roles, routes, templates);
+      await this.applySettings(organizationId);
+    }
+
+    await this.applyFields(organizationId);
     this.done.add(organizationId);
+  }
+
+  /** Gives each stored type its own fields, once. Never adds or removes a type. */
+  private async applyFields(organizationId: string): Promise<void> {
+    for (const config of await this.typeRepository.findRaw(organizationId)) {
+      const set: Record<string, unknown> = {};
+      const unset: string[] = [];
+
+      if (!Array.isArray(config.fields)) {
+        // The built-in form, then whatever the organization added to it.
+        set.fields = convertLegacyFields(
+          defaultFieldsFor(config.type),
+          config.customFields ?? [],
+        );
+      }
+      if (config.customFields !== undefined) unset.push('customFields');
+
+      if (Object.keys(set).length || unset.length) {
+        await this.typeRepository.rewrite(config._id, set, unset);
+      }
+    }
+
+    const [settings] = await this.settingsRepository.findRaw(organizationId);
+    await this.settingsRepository.rewrite(
+      settings._id,
+      { defaultsVersion: REQUEST_DEFAULTS_VERSION },
+      [],
+    );
   }
 
   private async systemRoleIds(organizationId: string): Promise<RoleIds> {
@@ -208,6 +245,7 @@ export class RequestDefaultsService implements OnApplicationBootstrap {
         : null,
       attachmentsRequired: item.attachmentsRequired,
       restricted: item.restricted,
+      fields: defaultFieldsFor(item.type),
     });
 
     for (const item of DEFAULT_REQUEST_TYPES) {
@@ -254,15 +292,7 @@ export class RequestDefaultsService implements OnApplicationBootstrap {
         }
       }
 
-      const set: Record<string, unknown> = {
-        raiserRoleIds,
-        customFields: (config.customFields ?? []).map(
-          (field: { type: string }) => ({
-            ...field,
-            type: field.type === 'select' ? 'dropdown' : field.type,
-          }),
-        ),
-      };
+      const set: Record<string, unknown> = { raiserRoleIds };
       if (item) {
         if (!config.routeId || !routeIds.has(config.routeId)) {
           set.routeId = routes.get(item.route) ?? null;
@@ -307,7 +337,7 @@ export class RequestDefaultsService implements OnApplicationBootstrap {
       settings._id,
       {
         'visibilityPolicy.restrictedVisibleTo': ['approvers'],
-        defaultsVersion: REQUEST_DEFAULTS_VERSION,
+        defaultsVersion: SEEDED_VERSION,
       },
       [
         'visibilityPolicy.hideRestrictedFromLists',

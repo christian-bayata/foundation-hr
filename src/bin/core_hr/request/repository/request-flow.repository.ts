@@ -213,6 +213,13 @@ export class RequestTypeConfigRepository {
     return this.model.findOne({ organizationId, type } as any).exec() as unknown as Promise<RequestTypeConfigDocument | null>;
   }
 
+  async findById(
+    organizationId: string,
+    id: string,
+  ): Promise<RequestTypeConfigDocument | null> {
+    return this.model.findOne({ organizationId, _id: id } as any).exec() as unknown as Promise<RequestTypeConfigDocument | null>;
+  }
+
   async upsert(
     organizationId: string,
     type: string,

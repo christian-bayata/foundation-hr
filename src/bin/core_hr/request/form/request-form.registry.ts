@@ -90,6 +90,11 @@ const LEGACY_FORM_DEFINITIONS: Partial<
   },
 };
 
+/** Raised through /requests/add by offboarding, with fixed details. */
+export const LEGACY_FORM_TYPES = Object.keys(
+  LEGACY_FORM_DEFINITIONS,
+) as RequestType[];
+
 const FORM_DEFINITIONS: Record<RequestType, RequestFormDefinition> =
   Object.fromEntries(
     REQUEST_TYPES.map((requestType) => {

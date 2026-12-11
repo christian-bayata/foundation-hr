@@ -28,7 +28,9 @@ describe('RequestFlowService settings', () => {
     typeConfigRepository = {
       findByOrganization: jest.fn(),
       findByType: jest.fn(),
+      findById: jest.fn(),
       upsert: jest.fn(),
+      deleteByType: jest.fn(),
     };
     settingsRepository = {
       ensure: jest.fn(),
@@ -153,6 +155,50 @@ describe('RequestFlowService settings', () => {
       ).rejects.toThrow('Employees cannot raise');
     });
 
+    it('stores the whole field list, keeping keys and generating new ones', async () => {
+      const result: any = await service.updateType(ORG_ID, {
+        requestType: existing.type,
+        fields: [
+          {
+            key: 'letterType',
+            label: 'Kind of letter',
+            type: 'dropdown',
+            options: ['A', 'B'],
+            required: true,
+          },
+          { label: 'Needed by', type: 'date', required: false },
+        ] as any,
+      });
+
+      expect(typeConfigRepository.upsert.mock.calls[0][2].fields).toEqual([
+        {
+          key: 'letterType',
+          label: 'Kind of letter',
+          type: 'dropdown',
+          options: ['A', 'B'],
+          required: true,
+        },
+        { key: 'neededBy', label: 'Needed by', type: 'date', required: false },
+      ]);
+      expect(result.fields).toHaveLength(2);
+      expect(result).not.toHaveProperty('customFields');
+    });
+
+    it('shows a type saved before editable fields with its built-in form', async () => {
+      const result: any = await service.updateType(ORG_ID, {
+        requestType: existing.type,
+        label: 'Employment letter',
+      });
+
+      expect(result.fields.map((field: any) => field.key)).toEqual([
+        'letterType',
+        'addressedTo',
+        'purpose',
+        'neededBy',
+        'noteFromEmployee',
+      ]);
+    });
+
     it('updates a type the organization created', async () => {
       const result: any = await service.updateType(ORG_ID, {
         requestType: 'laptop_request',
@@ -160,6 +206,43 @@ describe('RequestFlowService settings', () => {
       });
 
       expect(result.label).toBe('Laptop');
+    });
+  });
+
+  describe('deleting a request type', () => {
+    it('deletes a type the organization added, by key', async () => {
+      typeConfigRepository.findByType.mockResolvedValue({ type: 'laptop' });
+
+      await service.deleteTypeConfig(ORG_ID, 'laptop');
+
+      expect(typeConfigRepository.deleteByType).toHaveBeenCalledWith(
+        ORG_ID,
+        'laptop',
+      );
+    });
+
+    it('deletes a default type, by id', async () => {
+      typeConfigRepository.findByType.mockResolvedValue(null);
+      typeConfigRepository.findById.mockResolvedValue({
+        type: 'reimbursement',
+      });
+
+      await service.deleteTypeConfig(ORG_ID, ROUTE_ID);
+
+      expect(typeConfigRepository.deleteByType).toHaveBeenCalledWith(
+        ORG_ID,
+        'reimbursement',
+      );
+    });
+
+    it('says when the organization has no such type', async () => {
+      typeConfigRepository.findByType.mockResolvedValue(null);
+      typeConfigRepository.findById.mockResolvedValue(null);
+
+      await expect(service.deleteTypeConfig(ORG_ID, 'nope')).rejects.toThrow(
+        'Request type not found',
+      );
+      expect(typeConfigRepository.deleteByType).not.toHaveBeenCalled();
     });
   });
 

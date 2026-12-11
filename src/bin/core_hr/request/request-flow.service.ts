@@ -67,6 +67,12 @@ import {
 } from './enum/request.enum';
 import { getRequestFormDefinition } from './form/request-form.registry';
 import { RequestFormValidatorService } from './form/request-form-validator.service';
+import {
+  defaultFieldsFor,
+  normaliseFields,
+  toStoredField,
+} from './form/request-fields';
+import type { StoredFormField } from './form/request-fields';
 import { EmployeeRequest, EmployeeRequestDocument } from './entity/request.schema';
 import {
   ApprovalRouteRepository,
@@ -250,8 +256,10 @@ export class RequestFlowService {
     dto: SubmitRequestDto,
   ) {
     try {
-      const details = this.requestFormValidator.validate(
-        dto.requestType,
+      await this.defaults.ensure(organizationId);
+      const config = await this.getTypeOrFail(organizationId, dto.requestType);
+      const details = this.requestFormValidator.validateFields(
+        this.fieldsOf(config),
         dto.details,
       );
       const employeeId = await this.resolveEmployeeId(
@@ -259,8 +267,6 @@ export class RequestFlowService {
         dto.employeeId ?? user.employeeId,
       );
       const employee = await this.getEmployeeSnapshot(employeeId);
-      await this.defaults.ensure(organizationId);
-      const config = await this.getTypeOrFail(organizationId, dto.requestType);
       this.approval.assertCanRaise(
         config,
         await this.approval.actor(organizationId, user),
@@ -1022,7 +1028,6 @@ export class RequestFlowService {
             ...this.toTypeConfigView(config),
             formKey: config.formKey ?? config.type,
             primaryActionLabel: definition?.primaryActionLabel ?? null,
-            fields: definition?.extendedFields ?? definition?.fields ?? [],
           };
         }),
       };
@@ -1077,9 +1082,31 @@ export class RequestFlowService {
     }
   }
 
-  async deleteTypeConfig(organizationId: string, requestType: RequestType) {
+  /** Any type of the organization, by key or id. Raised requests keep their data. */
+  async deleteTypeConfig(organizationId: string, requestType: string) {
     try {
-      await this.typeConfigRepository.deleteByType(organizationId, requestType);
+      await this.defaults.ensure(organizationId);
+      const config =
+        (await this.typeConfigRepository.findByType(
+          organizationId,
+          requestType,
+        )) ??
+        (Types.ObjectId.isValid(requestType)
+          ? await this.typeConfigRepository.findById(
+              organizationId,
+              requestType,
+            )
+          : null);
+      if (!config) {
+        AppResponse.error({
+          message: 'Request type not found',
+          status: HttpStatus.NOT_FOUND,
+        });
+      }
+      await this.typeConfigRepository.deleteByType(
+        organizationId,
+        config!.type,
+      );
       return 'Request type configuration deleted';
     } catch (error: any) {
       error.location = `RequestFlowService.${this.deleteTypeConfig.name}`;
@@ -2931,11 +2958,7 @@ export class RequestFlowService {
       enabled: dto.enabled,
       restricted: dto.restricted,
       raiserRoleIds: dto.raiserRoleIds,
-      customFields: dto.customFields?.map((field) => ({
-        label: field.label,
-        type: field.type,
-        options: field.options ?? [],
-      })),
+      fields: dto.fields ? normaliseFields(dto.fields) : undefined,
       direction: dto.direction,
       routeId: dto.routeId,
       formKey: dto.formKey,
@@ -2944,6 +2967,13 @@ export class RequestFlowService {
       defaultWorkflowId: dto.defaultWorkflowId,
       documentTemplateId: dto.documentTemplateId,
     });
+  }
+
+  /** The stored form; a type from before editable fields starts from its default. */
+  private fieldsOf(config: { type: string; fields?: StoredFormField[] }) {
+    return (config.fields ?? defaultFieldsFor(config.type)).map((field) =>
+      toStoredField(field),
+    );
   }
 
   private toTypeConfigView(config: RequestTypeConfig & { _id?: unknown }) {
@@ -2955,7 +2985,7 @@ export class RequestFlowService {
       enabled: config.enabled,
       restricted: config.restricted,
       raiserRoleIds: [...(config.raiserRoleIds ?? [])],
-      customFields: config.customFields ?? [],
+      fields: this.fieldsOf(config),
       direction: config.direction ?? RequestTypeDirection.TO_EMPLOYEE,
       routeId: config.routeId ?? null,
       formKey: config.formKey,

@@ -129,8 +129,14 @@ export class RequestController {
 
   @Get('type/form/retrieve')
   @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
-  async retrieveRequestForm(@Query() dto: RetrieveRequestFormDto) {
-    const data = this.requestService.getRequestForm(dto.requestType);
+  async retrieveRequestForm(
+    @CurrentUser() user: ICurrentUser,
+    @Query() dto: RetrieveRequestFormDto,
+  ) {
+    const data = await this.requestService.getOrganizationRequestForm(
+      user.organizationId!,
+      dto.requestType,
+    );
     return AppResponse.success(
       'Request form retrieved successfully',
       200,

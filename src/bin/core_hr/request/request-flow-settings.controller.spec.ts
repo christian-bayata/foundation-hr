@@ -24,6 +24,8 @@ describe('RequestFlowSettingsController (integration)', () => {
       updateApprovalRoute: jest.fn(),
       deleteApprovalRoute: jest.fn(),
       updateType: jest.fn(),
+      upsertTypeConfig: jest.fn(),
+      deleteTypeConfig: jest.fn(),
       getTypeCatalog: jest.fn(),
       upsertTemplate: jest.fn(),
     };
@@ -145,9 +147,15 @@ describe('RequestFlowSettingsController (integration)', () => {
         direction: 'from_employee',
         routeId: ROUTE_ID,
         raiserRoleIds: ['r1', 'r2'],
-        customFields: [
-          { label: 'Reason', type: 'textarea' },
-          { label: 'Letter type', type: 'dropdown', options: ['A', 'B'] },
+        fields: [
+          { key: 'reason', label: 'Reason', type: 'textarea', required: false },
+          {
+            label: 'Letter type',
+            type: 'dropdown',
+            options: ['A', 'B'],
+            required: true,
+          },
+          { label: 'Receipt', type: 'file', required: true },
         ],
       };
       service.updateType.mockResolvedValue({ type: payload.requestType });
@@ -158,6 +166,48 @@ describe('RequestFlowSettingsController (integration)', () => {
 
       expect(response.status).toBe(200);
       expect(service.updateType).toHaveBeenCalledWith(ORG_ID, payload);
+    });
+  });
+
+  describe('request type fields', () => {
+    const url = '/setting/request-management/type';
+
+    it.each(['save', 'update'])('refuses customFields on %s', async (path) => {
+      const response = await request(app.getHttpServer())
+        [path === 'save' ? 'post' : 'patch'](`${url}/${path}`)
+        .send({
+          requestType: 'laptop',
+          customFields: [{ label: 'Reason', type: 'text' }],
+        });
+
+      expect(response.status).toBe(400);
+    });
+
+    it('refuses a field with an unknown type, or without required', async () => {
+      for (const field of [
+        { label: 'A', type: 'select', required: true },
+        { label: 'A', type: 'text' },
+      ]) {
+        const response = await request(app.getHttpServer())
+          .post(`${url}/save`)
+          .send({ requestType: 'laptop', fields: [field] });
+        expect(response.status).toBe(400);
+      }
+      expect(service.upsertTypeConfig).not.toHaveBeenCalled();
+    });
+
+    it('deletes any type by its key or id', async () => {
+      service.deleteTypeConfig.mockResolvedValue('Request type deleted');
+
+      const response = await request(app.getHttpServer())
+        .delete(`${url}/delete`)
+        .query({ requestType: 'laptop_request' });
+
+      expect(response.status).toBe(200);
+      expect(service.deleteTypeConfig).toHaveBeenCalledWith(
+        ORG_ID,
+        'laptop_request',
+      );
     });
   });
 

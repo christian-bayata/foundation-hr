@@ -23,11 +23,11 @@ import { SystemRole } from '../../generic/auth/enum/role.enum';
 import { ApprovalRouteQueryDto } from '../../generic/setting/request-management/dto/approval-route-query.dto';
 import { CreateApprovalRouteDto } from '../../generic/setting/request-management/dto/create-approval-route.dto';
 import { UpdateApprovalRouteDto } from '../../generic/setting/request-management/dto/update-approval-route.dto';
-import { RetrieveRequestFormDto } from './dto/request.dto';
 import {
   RequestExportQueryDto,
   RequestLogQueryDto,
   RequestTemplateDto,
+  RequestTypeKeyQueryDto,
   RequestTypeConfigDto,
   RunReminderDto,
   TemplateIdQueryDto,
@@ -184,7 +184,7 @@ export class RequestFlowSettingsController {
   @HttpCode(HttpStatus.OK)
   async deleteType(
     @CurrentUser() user: ICurrentUser,
-    @Query() query: RetrieveRequestFormDto,
+    @Query() query: RequestTypeKeyQueryDto,
   ) {
     const data = await this.requestFlowService.deleteTypeConfig(
       user.organizationId!,

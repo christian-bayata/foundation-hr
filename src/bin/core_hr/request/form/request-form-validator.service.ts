@@ -8,10 +8,21 @@ import {
   getRequestFormDtoClass,
   hasRequestDetails,
 } from './request-form.registry';
+import { validateDetails } from './request-fields';
+import type { StoredFormField } from './request-fields';
 import { formatValidationErrors } from './request-validation.util';
 
 @Injectable()
 export class RequestFormValidatorService {
+  /** Details checked against the fields of the organization's type. */
+  validateFields(
+    fields: StoredFormField[],
+    details?: Record<string, unknown>,
+  ): Record<string, unknown> {
+    return validateDetails(fields, details);
+  }
+
+  /** The built-in shapes, for requests raised through /requests/add. */
   validate(
     requestType: RequestType,
     details?: Record<string, unknown>,
