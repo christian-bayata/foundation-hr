@@ -42,9 +42,21 @@ export class LeaveBalanceRepository {
     year: number,
     rows: LeaveBalanceDefault[],
   ): Promise<void> {
-    if (rows.length === 0) {
+    // A year's balance is only set up once that year has started, so it takes
+    // the organization's settings as they are then. Until then, readers fall
+    // back to the current settings.
+    if (rows.length === 0 || year > new Date().getFullYear()) {
       return;
     }
+
+    // Rows created ahead of their year hold old settings: set them up again.
+    await this.leaveBalanceModel.deleteMany({
+      organizationId,
+      year,
+      createdAt: { $lt: new Date(year, 0, 1) },
+      carriedOverDays: 0,
+      adjustmentDays: 0,
+    });
 
     const operations: AnyBulkWriteOperation<LeaveBalanceDocument>[] = rows.map(
       (row) => ({
