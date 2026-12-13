@@ -186,6 +186,18 @@ export class NotificationService implements OnModuleInit {
   }
 
   /**
+   * @Responsibility: Whether the organization sends emails along with its
+   * in-app notifications. On unless turned off in its notification settings.
+   */
+  async emailsEnabled(organizationId: string): Promise<boolean> {
+    const organization = await this.organizationRepository.findOrg(
+      { _id: organizationId },
+      'notifications',
+    );
+    return organization?.notifications?.emailNotifications !== false;
+  }
+
+  /**
    * @Responsibility: Resolve the admin recipients (owner plus active HR admins)
    * for an organization.
    *

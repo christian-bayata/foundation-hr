@@ -168,7 +168,10 @@ describe('OffboardingService', () => {
   let exitTrackingRepository: Record<string, jest.Mock<AnyPromiseFn>>;
   let employeeRepository: Record<string, jest.Mock<AnyPromiseFn>>;
   let settingsService: Record<string, jest.Mock<AnyPromiseFn>>;
-  let notificationService: { dispatch: jest.Mock<AnyPromiseFn> };
+  let notificationService: {
+    dispatch: jest.Mock<AnyPromiseFn>;
+    emailsEnabled: jest.Mock<AnyPromiseFn>;
+  };
   let emailService: { emailDispatcher: jest.Mock<AnyPromiseFn> };
   let departmentRepository: { findByOrganization: jest.Mock<AnyPromiseFn> };
 
@@ -212,7 +215,10 @@ describe('OffboardingService', () => {
     settingsService.getEmployeeWorkflow.mockResolvedValue(offboardingWorkflow);
     settingsService.getOffboardingDocumentsSettings.mockResolvedValue(documents);
     requestRepository.findAll.mockResolvedValue([]);
-    notificationService = { dispatch: jest.fn() };
+    notificationService = {
+      dispatch: jest.fn(),
+      emailsEnabled: jest.fn<AnyPromiseFn>().mockResolvedValue(true),
+    };
     emailService = { emailDispatcher: jest.fn() };
     departmentRepository = { findByOrganization: jest.fn<AnyPromiseFn>() };
     departmentRepository.findByOrganization.mockResolvedValue([]);

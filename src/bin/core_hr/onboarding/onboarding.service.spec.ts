@@ -43,7 +43,10 @@ describe('OnboardingService', () => {
   let emailService: {
     emailDispatcher: jest.Mock<AnyPromiseFn>;
   };
-  let notificationService: { dispatch: jest.Mock<AnyPromiseFn> };
+  let notificationService: {
+    dispatch: jest.Mock<AnyPromiseFn>;
+    emailsEnabled: jest.Mock<AnyPromiseFn>;
+  };
   let service: OnboardingService;
 
   beforeEach(() => {
@@ -64,7 +67,10 @@ describe('OnboardingService', () => {
     emailService = {
       emailDispatcher: jest.fn(),
     };
-    notificationService = { dispatch: jest.fn() };
+    notificationService = {
+      dispatch: jest.fn(),
+      emailsEnabled: jest.fn<AnyPromiseFn>().mockResolvedValue(true),
+    };
 
     service = new OnboardingService(
       employeeRepository as any,

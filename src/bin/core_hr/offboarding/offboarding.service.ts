@@ -1091,15 +1091,19 @@ export class OffboardingService {
 
       const nudgedAt = new Date();
 
-      await this.emailService.emailDispatcher({
-        to: employee!.email,
-        from: 'Foundation HR <no-reply@foundationhr.com>',
-        subject: 'Reminder: Complete your exit process',
-        html: offboardingNudgeTemplate(
-          employee!.employeeName ?? 'there',
-          outstandingSteps,
-        ),
-      });
+      // A reminder is an in-app notification, plus an email if the
+      // organization sends them.
+      if (await this.notificationService.emailsEnabled(organizationId)) {
+        await this.emailService.emailDispatcher({
+          to: employee!.email,
+          from: 'Foundation HR <no-reply@foundationhr.com>',
+          subject: 'Reminder: Complete your exit process',
+          html: offboardingNudgeTemplate(
+            employee!.employeeName ?? 'there',
+            outstandingSteps,
+          ),
+        });
+      }
 
       this.logger.log(
         `Nudged exit request ${dto.requestId} (${employee!.email}) in org ${organizationId}`,
@@ -1128,6 +1132,8 @@ export class OffboardingService {
         },
         metadata: { requestId: dto.requestId, outstandingSteps },
         recipientEmails: employee!.email ? [employee!.email] : [],
+        // Only the person it is waiting on.
+        includeAdmins: false,
         excludeUserIds: user?.userId ? [user.userId] : [],
       });
 

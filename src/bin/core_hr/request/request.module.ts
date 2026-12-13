@@ -24,8 +24,17 @@ import {
   RequestViewLog,
   RequestViewLogSchema,
 } from './entity/request-flow.schema';
-import { RequestController } from './request.controller';
-import { RequestFlowController } from './request-flow.controller';
+import {
+  RequestsController,
+  RequestsSelfServiceController,
+} from './requests.controller';
+import { RequestsService } from './requests.service';
+import { RequestRecordRepository } from './repository/request-record.repository';
+import {
+  RequestRecord,
+  RequestRecordSchema,
+} from './entity/request-record.schema';
+import { EmailModule } from '../../../email/email.module';
 import { RequestFlowSettingsController } from './request-flow-settings.controller';
 import { RequestService } from './request.service';
 import { RequestFlowService } from './request-flow.service';
@@ -71,15 +80,17 @@ import {
       { name: UserRole.name, schema: UserRoleSchema },
       { name: User.name, schema: UserSchema },
       { name: Role.name, schema: RoleSchema },
+      { name: RequestRecord.name, schema: RequestRecordSchema },
     ]),
     EmployeeModule,
     OrganizationModule,
     SettingModule,
     NotificationModule,
+    EmailModule,
   ],
   controllers: [
-    RequestController,
-    RequestFlowController,
+    RequestsController,
+    RequestsSelfServiceController,
     RequestFlowSettingsController,
   ],
   providers: [
@@ -100,6 +111,8 @@ import {
     RoleRepository,
     RequestApprovalService,
     RequestDefaultsService,
+    RequestsService,
+    RequestRecordRepository,
   ],
   exports: [RequestService, RequestFlowService, RequestRepository],
 })

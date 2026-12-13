@@ -1,0 +1,42 @@
+import { Injectable } from '@nestjs/common';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model, QueryFilter } from 'mongoose';
+import {
+  RequestRecord,
+  RequestRecordDocument,
+} from '../entity/request-record.schema';
+
+type Where = QueryFilter<RequestRecordDocument>;
+
+@Injectable()
+export class RequestRecordRepository {
+  constructor(
+    @InjectModel(RequestRecord.name)
+    private readonly model: Model<RequestRecordDocument>,
+  ) {}
+
+  create(data: Partial<RequestRecord>): Promise<RequestRecordDocument> {
+    return this.model.create(data);
+  }
+
+  findById(id: string): Promise<RequestRecordDocument | null> {
+    return this.model.findById(id).exec();
+  }
+
+  findAll(where: Where, limit = 10000): Promise<RequestRecordDocument[]> {
+    return this.model.find(where).sort({ createdAt: -1 }).limit(limit).exec();
+  }
+
+  count(where: Where): Promise<number> {
+    return this.model.countDocuments(where).exec();
+  }
+
+  /** Saves a document changed in memory. */
+  save(record: RequestRecordDocument): Promise<RequestRecordDocument> {
+    return record.save();
+  }
+
+  deleteById(id: string): Promise<RequestRecordDocument | null> {
+    return this.model.findByIdAndDelete(id).exec();
+  }
+}

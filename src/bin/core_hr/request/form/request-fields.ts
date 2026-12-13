@@ -174,7 +174,11 @@ const valueProblem = (
         ? null
         : 'must be a number';
     case 'file':
-      return typeof value === 'string' ? null : 'must be an uploaded file';
+      return typeof value === 'string' ||
+        (typeof value === 'object' &&
+          typeof (value as { url?: unknown }).url === 'string')
+        ? null
+        : 'must be an uploaded file';
     default:
       return 'has an unsupported type';
   }

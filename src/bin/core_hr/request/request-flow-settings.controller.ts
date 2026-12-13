@@ -38,6 +38,7 @@ import {
   UpdateVisibilityPolicyDto,
 } from './dto/request-flow.dto';
 import { RequestFlowService } from './request-flow.service';
+import { RequestsService } from './requests.service';
 
 // Unknown fields (including the retired ones) are refused, not dropped.
 const STRICT = new ValidationPipe({
@@ -52,7 +53,10 @@ const STRICT = new ValidationPipe({
 @RequiresSystemSettings()
 @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
 export class RequestFlowSettingsController {
-  constructor(private readonly requestFlowService: RequestFlowService) {}
+  constructor(
+    private readonly requestFlowService: RequestFlowService,
+    private readonly requestsService: RequestsService,
+  ) {}
 
   @Post('route/create')
   @HttpCode(HttpStatus.CREATED)
@@ -233,7 +237,7 @@ export class RequestFlowSettingsController {
     @CurrentUser() user: ICurrentUser,
     @Body() dto: RunReminderDto,
   ) {
-    const data = await this.requestFlowService.runReminders(
+    const data = await this.requestsService.runReminders(
       user.organizationId!,
       dto,
     );
@@ -343,7 +347,7 @@ export class RequestFlowSettingsController {
     @CurrentUser() user: ICurrentUser,
     @Query() query: RequestLogQueryDto,
   ) {
-    const data = await this.requestFlowService.listViewLogs(
+    const data = await this.requestsService.listViewLogs(
       user.organizationId!,
       query,
     );
@@ -355,7 +359,7 @@ export class RequestFlowSettingsController {
     @CurrentUser() user: ICurrentUser,
     @Query() query: RequestExportQueryDto,
   ) {
-    const data = await this.requestFlowService.exportRequests(
+    const data = await this.requestsService.exportRequests(
       user.organizationId!,
       query,
     );

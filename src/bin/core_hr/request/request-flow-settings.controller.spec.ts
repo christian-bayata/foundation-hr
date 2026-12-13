@@ -6,6 +6,7 @@ import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { RoleGuard } from '../../../common/guards/role.guard';
 import { RequestFlowSettingsController } from './request-flow-settings.controller';
 import { RequestFlowService } from './request-flow.service';
+import { RequestsService } from './requests.service';
 
 const ORG_ID = '64f1b2c3d4e5f678901234ab';
 const ROUTE_ID = '64f1b2c3d4e5f678901234cd';
@@ -33,7 +34,10 @@ describe('RequestFlowSettingsController (integration)', () => {
     const { Test } = await import('@nestjs/testing');
     const module = await Test.createTestingModule({
       controllers: [RequestFlowSettingsController],
-      providers: [{ provide: RequestFlowService, useValue: service }],
+      providers: [
+        { provide: RequestFlowService, useValue: service },
+        { provide: RequestsService, useValue: {} },
+      ],
     })
       .overrideGuard(JwtAuthGuard)
       .useValue({

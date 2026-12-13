@@ -6,6 +6,7 @@ export enum NotificationType {
   REQUEST_APPROVED = 'request_approved',
   REQUEST_REJECTED = 'request_rejected',
   REQUEST_CANCELLED = 'request_cancelled',
+  REQUEST_NUDGED = 'request_nudged',
   OFFBOARDING_INITIATED = 'offboarding_initiated',
   OFFBOARDING_CHECKLIST_UPDATED = 'offboarding_checklist_updated',
   OFFBOARDING_DOCUMENT_UPDATED = 'offboarding_document_updated',

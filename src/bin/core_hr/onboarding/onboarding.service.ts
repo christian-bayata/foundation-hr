@@ -319,15 +319,19 @@ export class OnboardingService {
 
       const nudgedAt = new Date();
 
-      await this.emailService.emailDispatcher({
-        to: employee!.email,
-        from: 'Foundation HR <no-reply@foundationhr.com>',
-        subject: 'Reminder: Complete your onboarding',
-        html: onboardingNudgeTemplate(
-          employee!.firstName ?? 'there',
-          outstandingSteps,
-        ),
-      });
+      // A reminder is an in-app notification, plus an email if the
+      // organization sends them.
+      if (await this.notificationService.emailsEnabled(organizationId)) {
+        await this.emailService.emailDispatcher({
+          to: employee!.email,
+          from: 'Foundation HR <no-reply@foundationhr.com>',
+          subject: 'Reminder: Complete your onboarding',
+          html: onboardingNudgeTemplate(
+            employee!.firstName ?? 'there',
+            outstandingSteps,
+          ),
+        });
+      }
 
       this.logger.log(
         `Nudged employee ${dto.employeeId} (${employee!.email}) about onboarding in org ${organizationId}`,
@@ -356,6 +360,8 @@ export class OnboardingService {
         },
         metadata: { outstandingSteps },
         recipientEmails: employee!.email ? [employee!.email] : [],
+        // Only the person it is waiting on.
+        includeAdmins: false,
         excludeUserIds: user?.userId ? [user.userId] : [],
       });
 

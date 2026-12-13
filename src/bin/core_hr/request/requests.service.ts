@@ -1,0 +1,1757 @@
+import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import { QueryFilter, Types } from 'mongoose';
+import type { CurrentUser as ICurrentUser } from '../../../common';
+import { AppResponse } from '../../../common/response/app-response';
+import { requestNudgeTemplate } from '../../../email/template/request-nudge.template';
+import { EmailService } from '../../../email/email.service';
+import { SystemRole } from '../../generic/auth/enum/role.enum';
+import { UserRepository } from '../../generic/auth/repository/user.repository';
+import {
+  NotificationActionType,
+  NotificationCategory,
+  NotificationEntityType,
+  NotificationResolution,
+  NotificationType,
+} from '../../generic/notification/enum/notification.enum';
+import { NotificationService } from '../../generic/notification/notification.service';
+import { RequestTypeDirection } from '../../generic/setting/request-management/enum/request-management.enum';
+import { EmployeeRepository } from '../employee/repository/employee.repository';
+import {
+  ListRequestsQueryDto,
+  ListSelfServiceQueryDto,
+  RequestAttachmentInputDto,
+  RequestValueDto,
+  ResendRequestDto,
+  SaveRequestDraftDto,
+  SelfServiceSendDto,
+  SendRequestDto,
+  UpdateRequestDraftDto,
+} from './dto/requests.dto';
+import { RunReminderDto } from './dto/request-flow.dto';
+import { RequestTypeConfig } from './entity/request-flow.schema';
+import {
+  RecordApprover,
+  RequestAutoReason,
+  RequestRecordDocument,
+} from './entity/request-record.schema';
+import {
+  ApproverStatus,
+  EmployeeStepStatus,
+  OPEN_STATUSES,
+  RequestActivityKind,
+  RequestStatus,
+} from './enum/request-record.enum';
+import { defaultFieldsFor, validateDetails } from './form/request-fields';
+import type { StoredFormField } from './form/request-fields';
+import {
+  RequestActor,
+  RequestApprovalService,
+} from './request-approval.service';
+import { RequestDefaultsService } from './request-defaults.service';
+import { RequestRecordRepository } from './repository/request-record.repository';
+import {
+  ApprovalRouteRepository,
+  RequestCounterRepository,
+  RequestSettingsRepository,
+  RequestTypeConfigRepository,
+  RequestViewLogRepository,
+} from './repository/request-flow.repository';
+import { DEFAULT_VISIBILITY_POLICY } from './util/visibility-policy';
+
+type Mode = 'admin' | 'ess';
+type Where = QueryFilter<RequestRecordDocument>;
+
+interface Person {
+  userId: string;
+  name: string | null;
+}
+
+interface Notice {
+  type: NotificationType;
+  message: string;
+  userIds?: string[];
+  emails?: string[];
+  action?: NotificationActionType;
+  resolution?: NotificationResolution;
+}
+
+const PAGE = 20;
+
+@Injectable()
+export class RequestsService {
+  private readonly logger = new Logger(RequestsService.name);
+
+  constructor(
+    @Inject(RequestRecordRepository)
+    private readonly records: RequestRecordRepository,
+    @Inject(RequestTypeConfigRepository)
+    private readonly typeRepository: RequestTypeConfigRepository,
+    @Inject(ApprovalRouteRepository)
+    private readonly routeRepository: ApprovalRouteRepository,
+    @Inject(RequestSettingsRepository)
+    private readonly settingsRepository: RequestSettingsRepository,
+    @Inject(RequestCounterRepository)
+    private readonly counterRepository: RequestCounterRepository,
+    @Inject(RequestViewLogRepository)
+    private readonly viewLogRepository: RequestViewLogRepository,
+    @Inject(RequestApprovalService)
+    private readonly approval: RequestApprovalService,
+    @Inject(RequestDefaultsService)
+    private readonly defaults: RequestDefaultsService,
+    @Inject(EmployeeRepository)
+    private readonly employeeRepository: EmployeeRepository,
+    @Inject(UserRepository)
+    private readonly userRepository: UserRepository,
+    @Inject(NotificationService)
+    private readonly notificationService: NotificationService,
+    @Inject(EmailService)
+    private readonly emailService: EmailService,
+  ) {}
+
+  // ---------------------------------------------------------------- admin
+
+  async list(
+    organizationId: string,
+    user: ICurrentUser,
+    query: ListRequestsQueryDto,
+  ) {
+    const actor = await this.approval.actor(organizationId, user);
+    const scope = query.scope ?? 'your';
+    let rows = await this.scopeRecords(
+      organizationId,
+      user,
+      actor,
+      scope,
+      query,
+    );
+
+    if (query.myTurn) {
+      rows = rows.filter((record) => this.canAct(actor, record));
+    }
+    return this.page(rows, query, actor, 'admin');
+  }
+
+  async summary(organizationId: string, user: ICurrentUser) {
+    const actor = await this.approval.actor(organizationId, user);
+    const [your, employee] = await Promise.all([
+      this.scopeRecords(organizationId, user, actor, 'your', {}),
+      this.scopeRecords(organizationId, user, actor, 'employee', {}),
+    ]);
+    return {
+      your: { total: your.length },
+      employee: { total: employee.length },
+    };
+  }
+
+  async send(organizationId: string, user: ICurrentUser, dto: SendRequestDto) {
+    await this.defaults.ensure(organizationId);
+    const config = await this.configOrFail(organizationId, dto.requestType);
+    if (config.direction !== RequestTypeDirection.TO_EMPLOYEE) {
+      this.fail('Only the employee can raise this request type.');
+    }
+
+    const draft = dto.draftId
+      ? await this.ownDraftOrFail(organizationId, user, dto.draftId)
+      : null;
+    const employeeId = dto.employeeId ?? draft?.employeeId ?? null;
+    if (!employeeId) this.fail('Choose the employee this request is about.');
+    const employee = await this.employeeOrFail(organizationId, employeeId!);
+
+    const actor = await this.approval.actor(organizationId, user);
+    this.approval.assertCanRaise(config, actor, employeeId!);
+
+    const values = this.checkValues(config, dto.values ?? [], true);
+    const attachments = this.checkAttachments(config, dto.attachments ?? []);
+    const person = await this.adminPerson(user);
+
+    const record =
+      draft ??
+      (await this.records.create({
+        organizationId,
+        raisedBy: person,
+        raisedByEmployee: false,
+      } as never));
+    await this.launch(record, {
+      config,
+      employee,
+      values,
+      attachments,
+      person,
+      raiserActor: actor,
+      mode: 'admin',
+    });
+    return this.detail(record, actor, 'admin');
+  }
+
+  async saveDraft(
+    organizationId: string,
+    user: ICurrentUser,
+    dto: SaveRequestDraftDto,
+  ) {
+    const { config, employee, values, attachments } = await this.draftParts(
+      organizationId,
+      user,
+      dto,
+    );
+    const record = await this.records.create({
+      organizationId,
+      requestType: config.type,
+      requestTypeLabel: config.label,
+      restricted: config.restricted,
+      direction: config.direction,
+      status: RequestStatus.DRAFT,
+      employeeId: employee ? String(employee._id) : null,
+      employee: employee ? this.employeeSnapshot(employee) : null,
+      raisedBy: await this.adminPerson(user),
+      raisedByEmployee: false,
+      values: values as never,
+      attachments: attachments as never,
+    } as never);
+    return { id: String(record._id) };
+  }
+
+  async updateDraft(
+    organizationId: string,
+    user: ICurrentUser,
+    dto: UpdateRequestDraftDto,
+  ) {
+    const draft = await this.ownDraftOrFail(organizationId, user, dto.draftId);
+    const { employee, values, attachments } = await this.draftParts(
+      organizationId,
+      user,
+      { ...dto, requestType: dto.requestType ?? draft.requestType },
+    );
+    draft.employeeId = employee ? String(employee._id) : null;
+    draft.employee = employee
+      ? (this.employeeSnapshot(employee) as never)
+      : null;
+    draft.values = values as never;
+    draft.attachments = attachments as never;
+    await this.records.save(draft);
+    return { id: String(draft._id) };
+  }
+
+  async getDraft(organizationId: string, user: ICurrentUser, draftId: string) {
+    const draft = await this.ownDraftOrFail(organizationId, user, draftId);
+    const employee = draft.employeeId
+      ? await this.employeeRepository.findById(draft.employeeId)
+      : null;
+    return {
+      id: String(draft._id),
+      requestType: draft.requestType,
+      employee: employee
+        ? {
+            employeeId: String(employee._id),
+            employeeName: this.employeeName(employee),
+            email: employee.email,
+            employeeUniqueId: employee.employeeId ?? null,
+            department: employee.departmentCode ?? null,
+            jobTitle: employee.jobTitleCode ?? null,
+          }
+        : null,
+      values: draft.values.map((item) => ({
+        key: item.key,
+        value: item.value,
+      })),
+      attachments: draft.attachments.map((item) => this.attachmentView(item)),
+    };
+  }
+
+  async deleteDraft(
+    organizationId: string,
+    user: ICurrentUser,
+    draftId: string,
+  ) {
+    const draft = await this.ownDraftOrFail(organizationId, user, draftId);
+    await this.records.deleteById(String(draft._id));
+    return 'Draft deleted';
+  }
+
+  async retrieve(
+    organizationId: string,
+    user: ICurrentUser,
+    requestId: string,
+  ) {
+    const actor = await this.approval.actor(organizationId, user);
+    const record = await this.loadVisible(
+      organizationId,
+      requestId,
+      actor,
+      'admin',
+    );
+    await this.logView(record, user);
+    return this.detail(record, actor, 'admin');
+  }
+
+  async approve(
+    organizationId: string,
+    user: ICurrentUser,
+    requestId: string,
+    note?: string,
+  ) {
+    const actor = await this.approval.actor(organizationId, user);
+    const record = await this.loadVisible(
+      organizationId,
+      requestId,
+      actor,
+      'admin',
+    );
+    const step = this.currentApprover(record);
+    if (!step || !this.canAct(actor, record)) {
+      this.fail(
+        'You cannot approve this request right now.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    const person = await this.adminPerson(user);
+    const now = new Date();
+    step!.status = ApproverStatus.APPROVED;
+    step!.actedBy = person as never;
+    step!.actedAt = now;
+    step!.note = note?.trim() || null;
+    this.log(record, RequestActivityKind.APPROVED, person, {
+      target: step!.roleName,
+      message: step!.note,
+    });
+
+    await this.moveOn(record, { now, raiserActor: null });
+    await this.persist(record);
+    await this.notifyProgress(
+      record,
+      user,
+      `${this.label(record)} request was approved by ${step!.roleName}`,
+    );
+    return this.detail(record, actor, 'admin');
+  }
+
+  async decline(
+    organizationId: string,
+    user: ICurrentUser,
+    requestId: string,
+    reason: string,
+    message: string,
+  ) {
+    const actor = await this.approval.actor(organizationId, user);
+    const record = await this.loadVisible(
+      organizationId,
+      requestId,
+      actor,
+      'admin',
+    );
+    const step = this.currentApprover(record);
+    if (!step || !this.canAct(actor, record)) {
+      this.fail(
+        'You cannot decline this request right now.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    const person = await this.adminPerson(user);
+    step!.status = ApproverStatus.DECLINED;
+    step!.actedBy = person as never;
+    step!.actedAt = new Date();
+    step!.note = message;
+    record.status = RequestStatus.DECLINED;
+    record.declineReason = reason;
+    record.dueAt = null;
+    this.log(record, RequestActivityKind.DECLINED, person, {
+      target: step!.roleName,
+      reason,
+      message,
+    });
+    await this.persist(record);
+    await this.tell(record, user.userId, {
+      type: NotificationType.REQUEST_REJECTED,
+      message: `${this.label(record)} request was declined: ${reason}`,
+      ...(await this.raiserRecipients(record)),
+    });
+    return this.detail(record, actor, 'admin');
+  }
+
+  async withdraw(
+    organizationId: string,
+    user: ICurrentUser,
+    requestId: string,
+    mode: Mode,
+  ) {
+    const actor = await this.approval.actor(organizationId, user);
+    const record = await this.loadVisible(
+      organizationId,
+      requestId,
+      actor,
+      mode,
+    );
+    if (!this.canWithdraw(record, actor, mode)) {
+      this.fail('You cannot withdraw this request.', HttpStatus.FORBIDDEN);
+    }
+
+    const person = await this.person(user, mode);
+    record.status = RequestStatus.WITHDRAWN;
+    record.dueAt = null;
+    this.log(record, RequestActivityKind.WITHDRAWN, person);
+    await this.persist(record);
+
+    const chain = await this.chainRecipients(record);
+    await this.tell(record, user.userId, {
+      type: NotificationType.REQUEST_CANCELLED,
+      message: `${this.label(record)} request was withdrawn`,
+      ...chain,
+    });
+    return this.detail(record, actor, mode);
+  }
+
+  /** A reminder: tells whoever the request waits on. Changes nothing on it. */
+  async nudge(organizationId: string, user: ICurrentUser, requestId: string) {
+    const actor = await this.approval.actor(organizationId, user);
+    const record = await this.loadVisible(
+      organizationId,
+      requestId,
+      actor,
+      'admin',
+    );
+    if (
+      !this.isRaiser(record, actor) ||
+      ![RequestStatus.AWAITING_EMPLOYEE, RequestStatus.IN_REVIEW].includes(
+        record.status,
+      )
+    ) {
+      this.fail('You cannot nudge this request.', HttpStatus.FORBIDDEN);
+    }
+
+    const target = await this.remind(record, user.userId);
+    record.lastNudgedAt = new Date();
+    this.log(record, RequestActivityKind.NUDGED, await this.adminPerson(user), {
+      target,
+    });
+    await this.persist(record);
+    return this.detail(record, actor, 'admin');
+  }
+
+  async resend(
+    organizationId: string,
+    user: ICurrentUser,
+    dto: ResendRequestDto,
+  ) {
+    const actor = await this.approval.actor(organizationId, user);
+    const record = await this.loadVisible(
+      organizationId,
+      dto.requestId,
+      actor,
+      'admin',
+    );
+    if (
+      !this.isRaiser(record, actor) ||
+      record.status !== RequestStatus.QUERIED
+    ) {
+      this.fail('You cannot resend this request.', HttpStatus.FORBIDDEN);
+    }
+    if (dto.requestType && dto.requestType !== record.requestType) {
+      this.fail('The request type cannot change.');
+    }
+
+    const config = await this.configOrFail(organizationId, record.requestType);
+    record.values = this.checkValues(config, dto.values ?? [], true) as never;
+    record.attachments = this.checkAttachments(
+      config,
+      dto.attachments ?? [],
+    ) as never;
+
+    record.employeeStep = {
+      status: EmployeeStepStatus.CURRENT,
+      actedAt: null,
+      message: null,
+    } as never;
+    for (const step of record.route?.approvers ?? []) {
+      if (step.autoReason === 'restricted') continue;
+      step.status = ApproverStatus.PENDING;
+      step.autoReason = null;
+      step.actedBy = null;
+      step.actedAt = null;
+      step.note = null;
+    }
+    record.status = RequestStatus.AWAITING_EMPLOYEE;
+    record.dueAt = await this.dueDate(organizationId, new Date());
+    this.log(record, RequestActivityKind.RESENT, await this.adminPerson(user));
+    await this.persist(record);
+    await this.tell(record, user.userId, {
+      type: NotificationType.REQUEST_STEP_UPDATED,
+      message: `${this.label(record)} request was updated and sent to you again`,
+      emails: this.employeeEmails(record),
+      action: NotificationActionType.VIEW,
+      resolution: NotificationResolution.PENDING,
+    });
+    return this.detail(record, actor, 'admin');
+  }
+
+  // ------------------------------------------------------------------ ESS
+
+  async selfList(
+    organizationId: string,
+    user: ICurrentUser,
+    query: ListSelfServiceQueryDto,
+  ) {
+    const actor = await this.approval.actor(organizationId, user);
+    const rows = await this.selfRecords(
+      organizationId,
+      actor,
+      query.scope ?? 'raised',
+      query,
+    );
+    return this.page(rows, query, actor, 'ess');
+  }
+
+  async selfSummary(organizationId: string, user: ICurrentUser) {
+    const actor = await this.approval.actor(organizationId, user);
+    const [raised, sentToMe] = await Promise.all([
+      this.selfRecords(organizationId, actor, 'raised', {}),
+      this.selfRecords(organizationId, actor, 'sent_to_me', {}),
+    ]);
+    return {
+      raised: { total: raised.length },
+      sentToMe: { total: sentToMe.length },
+      needsResponse: sentToMe.filter(
+        (record) =>
+          record.status === RequestStatus.AWAITING_EMPLOYEE &&
+          record.employeeStep?.status === EmployeeStepStatus.CURRENT,
+      ).length,
+    };
+  }
+
+  async selfRetrieve(
+    organizationId: string,
+    user: ICurrentUser,
+    requestId: string,
+  ) {
+    const actor = await this.approval.actor(organizationId, user);
+    const record = await this.loadVisible(
+      organizationId,
+      requestId,
+      actor,
+      'ess',
+    );
+    await this.logView(record, user);
+    return this.detail(record, actor, 'ess');
+  }
+
+  async selfSend(
+    organizationId: string,
+    user: ICurrentUser,
+    dto: SelfServiceSendDto,
+  ) {
+    await this.defaults.ensure(organizationId);
+    const config = await this.configOrFail(organizationId, dto.requestType);
+    if (config.direction !== RequestTypeDirection.FROM_EMPLOYEE) {
+      this.fail('This request type is sent by HR, not raised by employees.');
+    }
+    const employeeId = this.ownEmployeeId(user);
+    const employee = await this.employeeOrFail(organizationId, employeeId);
+    const actor = await this.approval.actor(organizationId, user);
+    this.approval.assertCanRaise(config, actor, employeeId);
+
+    const values = this.checkValues(config, dto.values ?? [], true);
+    const attachments = this.checkAttachments(config, dto.attachments ?? []);
+    const person = this.employeePerson(employee);
+
+    const record = await this.records.create({
+      organizationId,
+      raisedBy: person,
+      raisedByEmployee: true,
+    } as never);
+    await this.launch(record, {
+      config,
+      employee,
+      values,
+      attachments,
+      person,
+      raiserActor: actor,
+      mode: 'ess',
+    });
+    return this.detail(record, actor, 'ess');
+  }
+
+  async selfAccept(
+    organizationId: string,
+    user: ICurrentUser,
+    requestId: string,
+  ) {
+    const { record, actor } = await this.ownEmployeeStep(
+      organizationId,
+      user,
+      requestId,
+    );
+    const person = await this.person(user, 'ess');
+    record.employeeStep!.status = EmployeeStepStatus.ACCEPTED;
+    record.employeeStep!.actedAt = new Date();
+    this.log(record, RequestActivityKind.ACCEPTED, person);
+    await this.moveOn(record, { now: new Date(), raiserActor: null });
+    await this.persist(record);
+    await this.notifyProgress(
+      record,
+      user,
+      `${person.name ?? 'The employee'} accepted the ${this.label(record)} request`,
+    );
+    return this.detail(record, actor, 'ess');
+  }
+
+  async selfQuery(
+    organizationId: string,
+    user: ICurrentUser,
+    requestId: string,
+    message: string,
+  ) {
+    const { record, actor } = await this.ownEmployeeStep(
+      organizationId,
+      user,
+      requestId,
+    );
+    const person = await this.person(user, 'ess');
+    record.employeeStep!.status = EmployeeStepStatus.QUERIED;
+    record.employeeStep!.actedAt = new Date();
+    record.employeeStep!.message = message;
+    record.status = RequestStatus.QUERIED;
+    record.dueAt = null;
+    this.log(record, RequestActivityKind.QUERIED, person, { message });
+    await this.persist(record);
+    await this.tell(record, user.userId, {
+      type: NotificationType.REQUEST_STEP_UPDATED,
+      message: `${person.name ?? 'The employee'} queried the ${this.label(record)} request`,
+      ...(await this.raiserRecipients(record)),
+    });
+    return this.detail(record, actor, 'ess');
+  }
+
+  // ------------------------------------------------------------- settings
+
+  async listViewLogs(
+    organizationId: string,
+    query: { requestId?: string; batch?: number; limit?: number },
+  ) {
+    const record = query.requestId
+      ? await this.recordOrFail(organizationId, query.requestId)
+      : null;
+    const logs = await this.viewLogRepository.findByRequest(
+      record ? String(record._id) : '',
+    );
+    const page = query.batch ?? 1;
+    const limit = query.limit ?? PAGE;
+    const start = (page - 1) * limit;
+    return {
+      data: logs.slice(start, start + limit).map((log) => ({
+        id: String(log._id),
+        requestId: log.requestId,
+        viewerUserId: log.viewerUserId,
+        viewerEmail: log.viewerEmail,
+        reason: log.reason,
+        createdAt: log.createdAt ? new Date(log.createdAt).toISOString() : null,
+      })),
+      count: logs.length,
+    };
+  }
+
+  async exportRequests(
+    organizationId: string,
+    query: {
+      requestType?: string;
+      dateFrom?: string;
+      dateTo?: string;
+      format?: string;
+    },
+  ) {
+    const where: Where = {
+      organizationId,
+      status: { $ne: RequestStatus.DRAFT },
+    } as Where;
+    if (query.requestType) where.requestType = query.requestType;
+    const range: Record<string, Date> = {};
+    if (query.dateFrom) range.$gte = new Date(query.dateFrom);
+    if (query.dateTo) range.$lte = new Date(query.dateTo);
+    if (Object.keys(range).length > 0) {
+      (where as Record<string, unknown>).createdAt = range;
+    }
+
+    const rows = await this.records.findAll(where);
+    return {
+      format: query.format ?? 'json',
+      data: rows.map((record) => ({
+        requestNumber: record.requestNumber,
+        requestType: record.requestType,
+        requestTypeLabel: record.requestTypeLabel,
+        employeeId: record.employeeId,
+        employeeName: record.employee?.employeeName ?? null,
+        status: record.status,
+        direction: record.direction,
+        sentAt: this.iso(record.sentAt),
+        raisedAt: this.iso(record.raisedAt),
+        dueAt: this.iso(record.dueAt),
+        issuedAt: this.iso(record.issuedAt),
+      })),
+      count: rows.length,
+    };
+  }
+
+  /** Reminds whoever an overdue request waits on. */
+  async runReminders(organizationId: string, dto: RunReminderDto) {
+    const settings = await this.settingsRepository.ensure(organizationId);
+    const now = new Date();
+    const where: Where = {
+      organizationId,
+      status: {
+        $in: [RequestStatus.AWAITING_EMPLOYEE, RequestStatus.IN_REVIEW],
+      },
+      dueAt: { $lte: now },
+    } as Where;
+    if (dto.requestId) {
+      (where as Record<string, unknown>)._id = dto.requestId;
+    }
+    const overdue = await this.records.findAll(where);
+
+    if (!dto.dryRun) {
+      for (const record of overdue) {
+        await this.remind(record, null);
+        if (settings.reminderPolicy?.notifyRequester === 'every') {
+          await this.tell(record, null, {
+            type: NotificationType.REQUEST_STEP_UPDATED,
+            message: `${this.label(record)} request is overdue`,
+            ...(await this.raiserRecipients(record)),
+          });
+        }
+        record.lastReminderAt = now;
+        record.reminderCount = (record.reminderCount ?? 0) + 1;
+        await this.persist(record);
+      }
+    }
+    return { processed: overdue.length, dryRun: dto.dryRun === true };
+  }
+
+  // ------------------------------------------------------------ internals
+
+  private fail(message: string, status = HttpStatus.BAD_REQUEST): never {
+    return AppResponse.error({ message, status }) as never;
+  }
+
+  private label(record: RequestRecordDocument): string {
+    return record.requestTypeLabel ?? record.requestType;
+  }
+
+  private iso(value?: Date | null): string | null {
+    return value ? new Date(value).toISOString() : null;
+  }
+
+  private employeeName(employee: {
+    firstName?: string | null;
+    lastName?: string | null;
+    email?: string | null;
+  }): string {
+    return (
+      `${employee.firstName ?? ''} ${employee.lastName ?? ''}`.trim() ||
+      employee.email ||
+      ''
+    );
+  }
+
+  private employeeSnapshot(employee: any) {
+    return {
+      employeeId: String(employee._id),
+      employeeName: this.employeeName(employee),
+      email: employee.email ?? null,
+      employeeUniqueId: employee.employeeId ?? null,
+      department: employee.departmentCode ?? null,
+      jobTitle: employee.jobTitleCode ?? null,
+      employmentType: employee.employeeType ?? null,
+    };
+  }
+
+  private async adminPerson(user: ICurrentUser): Promise<Person> {
+    const admin = await this.userRepository.findUser(
+      { _id: user.userId },
+      'firstName lastName email',
+    );
+    const name = admin
+      ? `${admin.firstName ?? ''} ${admin.lastName ?? ''}`.trim()
+      : '';
+    return { userId: user.userId, name: name || user.email || null };
+  }
+
+  private employeePerson(employee: any): Person {
+    return { userId: String(employee._id), name: this.employeeName(employee) };
+  }
+
+  private async person(user: ICurrentUser, mode: Mode): Promise<Person> {
+    if (mode === 'admin') return this.adminPerson(user);
+    const employee = await this.employeeRepository.findById(
+      this.ownEmployeeId(user),
+    );
+    return employee
+      ? this.employeePerson(employee)
+      : { userId: user.userId, name: user.email ?? null };
+  }
+
+  private ownEmployeeId(user: ICurrentUser): string {
+    const id = user.employeeId ?? null;
+    if (!id) {
+      this.fail('This needs an employee account.', HttpStatus.FORBIDDEN);
+    }
+    return id!;
+  }
+
+  private async configOrFail(
+    organizationId: string,
+    type: string,
+  ): Promise<RequestTypeConfig> {
+    const config = await this.typeRepository.findByType(organizationId, type);
+    if (!config) this.fail('Request type not found', HttpStatus.NOT_FOUND);
+    return config!;
+  }
+
+  private fieldsOf(config: RequestTypeConfig): StoredFormField[] {
+    return (
+      (config.fields as StoredFormField[] | undefined) ??
+      defaultFieldsFor(config.type)
+    );
+  }
+
+  private async employeeOrFail(organizationId: string, employeeId: string) {
+    const employee = Types.ObjectId.isValid(employeeId)
+      ? await this.employeeRepository.findById(employeeId)
+      : null;
+    if (!employee || employee.organizationId !== organizationId) {
+      this.fail('Employee not found', HttpStatus.NOT_FOUND);
+    }
+    return employee!;
+  }
+
+  private async recordOrFail(
+    organizationId: string,
+    requestId: string,
+  ): Promise<RequestRecordDocument> {
+    const record = Types.ObjectId.isValid(requestId)
+      ? await this.records.findById(requestId)
+      : null;
+    if (!record || record.organizationId !== organizationId) {
+      this.fail('Request not found', HttpStatus.NOT_FOUND);
+    }
+    return record!;
+  }
+
+  private async ownDraftOrFail(
+    organizationId: string,
+    user: ICurrentUser,
+    draftId: string,
+  ): Promise<RequestRecordDocument> {
+    const draft = await this.recordOrFail(organizationId, draftId);
+    if (
+      draft.status !== RequestStatus.DRAFT ||
+      draft.raisedByEmployee ||
+      draft.raisedBy?.userId !== user.userId
+    ) {
+      this.fail('Draft not found', HttpStatus.NOT_FOUND);
+    }
+    return draft;
+  }
+
+  /** The record, or 404 when this person may not see it. */
+  private async loadVisible(
+    organizationId: string,
+    requestId: string,
+    actor: RequestActor,
+    mode: Mode,
+  ): Promise<RequestRecordDocument> {
+    const record = await this.recordOrFail(organizationId, requestId);
+    if (!(await this.canView(record, actor, mode))) {
+      this.fail('Request not found', HttpStatus.NOT_FOUND);
+    }
+    return record;
+  }
+
+  private async ownEmployeeStep(
+    organizationId: string,
+    user: ICurrentUser,
+    requestId: string,
+  ) {
+    const actor = await this.approval.actor(organizationId, user);
+    const record = await this.loadVisible(
+      organizationId,
+      requestId,
+      actor,
+      'ess',
+    );
+    if (
+      record.employeeId !== actor.employeeId ||
+      record.status !== RequestStatus.AWAITING_EMPLOYEE ||
+      record.employeeStep?.status !== EmployeeStepStatus.CURRENT
+    ) {
+      this.fail('This request is not waiting for you.', HttpStatus.FORBIDDEN);
+    }
+    return { record, actor };
+  }
+
+  private async draftParts(
+    organizationId: string,
+    user: ICurrentUser,
+    dto: {
+      requestType: string;
+      employeeId?: string;
+      values?: RequestValueDto[];
+      attachments?: RequestAttachmentInputDto[];
+    },
+  ) {
+    await this.defaults.ensure(organizationId);
+    const config = await this.configOrFail(organizationId, dto.requestType);
+    const actor = await this.approval.actor(organizationId, user);
+    if (!actor.roles.some((role) => config.raiserRoleIds.includes(role.id))) {
+      this.fail(
+        'Your role cannot raise this request type',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+    const employee = dto.employeeId
+      ? await this.employeeOrFail(organizationId, dto.employeeId)
+      : null;
+    return {
+      config,
+      employee,
+      values: this.checkValues(config, dto.values ?? [], false),
+      attachments: this.checkAttachments(config, dto.attachments ?? [], false),
+    };
+  }
+
+  /** Values as the type's fields describe them. A draft need not be complete. */
+  private checkValues(
+    config: RequestTypeConfig,
+    values: RequestValueDto[],
+    complete: boolean,
+  ) {
+    const fields = this.fieldsOf(config);
+    const seen = new Set<string>();
+    for (const item of values) {
+      if (seen.has(item.key))
+        this.fail(`"${item.key}" is sent more than once.`);
+      seen.add(item.key);
+    }
+    const cleaned = validateDetails(
+      complete
+        ? fields
+        : fields.map((field) => ({ ...field, required: false })),
+      Object.fromEntries(values.map((item) => [item.key, item.value])),
+    );
+    return fields
+      .filter((field) => cleaned[field.key] !== undefined)
+      .map((field) => ({
+        key: field.key,
+        label: field.label,
+        type: field.type,
+        value: cleaned[field.key],
+      }));
+  }
+
+  private checkAttachments(
+    config: RequestTypeConfig,
+    attachments: RequestAttachmentInputDto[],
+    complete = true,
+  ) {
+    for (const file of attachments) {
+      const pdf =
+        file.format?.toLowerCase() === 'pdf' ||
+        (!file.format && /\.pdf(\?|$)/i.test(file.fileName));
+      if (!pdf) this.fail(`"${file.fileName}" must be a PDF.`);
+    }
+    if (complete && config.attachmentsRequired && attachments.length === 0) {
+      this.fail('Attach at least one PDF.');
+    }
+    return attachments.map((file) => ({
+      fileName: file.fileName,
+      url: file.url,
+      publicId: file.publicId ?? null,
+      format: file.format ?? 'pdf',
+      size: file.size ?? null,
+    }));
+  }
+
+  /** Takes the snapshots, numbers the request and starts the flow. */
+  private async launch(
+    record: RequestRecordDocument,
+    input: {
+      config: RequestTypeConfig;
+      employee: any;
+      values: unknown[];
+      attachments: unknown[];
+      person: Person;
+      raiserActor: RequestActor;
+      mode: Mode;
+    },
+  ) {
+    const { config, employee, person, mode } = input;
+    const organizationId = record.organizationId;
+    const now = new Date();
+    const settings = await this.settingsRepository.ensure(organizationId);
+    const roles = await this.approval.roles(organizationId);
+    const route = config.routeId
+      ? await this.routeRepository.findById(organizationId, config.routeId)
+      : null;
+    const template = config.documentTemplateId
+      ? settings.templates.find((item) => item.id === config.documentTemplateId)
+      : null;
+
+    const visible = config.restricted
+      ? await this.approval.visibleTo(organizationId)
+      : null;
+    const approversHidden = !!visible && !visible.includes('approvers');
+    const employeeHidden =
+      !!visible &&
+      !visible.includes('employee') &&
+      config.direction === RequestTypeDirection.TO_EMPLOYEE;
+
+    record.requestNumber = await this.counterRepository.next(organizationId);
+    record.requestType = config.type;
+    record.requestTypeLabel = config.label;
+    record.restricted = config.restricted;
+    record.direction = config.direction;
+    record.employeeId = String(employee._id);
+    record.employee = this.employeeSnapshot(employee) as never;
+    record.values = input.values as never;
+    record.attachments = input.attachments as never;
+    record.document = template
+      ? ({
+          templateId: template.id,
+          name: template.name,
+          body: template.body ?? '',
+          signatoryRoleIds: [...(template.signatoryRoleIds ?? [])],
+        } as never)
+      : null;
+    record.route = route
+      ? ({
+          id: String(route._id),
+          name: route.name,
+          approvers: route.approverRoleIds.map((roleId) => {
+            const role = roles.find((item) => item.id === roleId);
+            const hidden =
+              approversHidden &&
+              role?.parentSystemRole !== SystemRole.HR_ADMIN &&
+              role?.parentSystemRole !== SystemRole.COMPANY_OWNER;
+            return {
+              roleId,
+              roleName: role?.name ?? roleId,
+              status: hidden ? ApproverStatus.AUTO : ApproverStatus.PENDING,
+              autoReason: hidden ? 'restricted' : null,
+              actedBy: null,
+              actedAt: null,
+              note: null,
+            };
+          }),
+        } as never)
+      : null;
+    record.employeeStep =
+      config.direction === RequestTypeDirection.TO_EMPLOYEE
+        ? ({
+            status: employeeHidden
+              ? EmployeeStepStatus.AUTO
+              : EmployeeStepStatus.CURRENT,
+            actedAt: null,
+            message: null,
+          } as never)
+        : null;
+    if (mode === 'admin') record.sentAt = now;
+    else record.raisedAt = now;
+
+    this.log(
+      record,
+      mode === 'admin' ? RequestActivityKind.SENT : RequestActivityKind.RAISED,
+      person,
+    );
+    for (const step of this.approvers(record)) {
+      if (step.autoReason === 'restricted') {
+        this.log(record, RequestActivityKind.AUTO_MARKED, null, {
+          target: step.roleName,
+          reason: 'restricted',
+        });
+      }
+    }
+    if (employeeHidden) {
+      this.log(record, RequestActivityKind.AUTO_MARKED, null, {
+        target: 'Employee',
+        reason: 'restricted',
+      });
+    }
+
+    await this.moveOn(record, { now, raiserActor: input.raiserActor });
+    await this.persist(record);
+
+    if (record.status === RequestStatus.AWAITING_EMPLOYEE) {
+      await this.tell(record, person.userId, {
+        type: NotificationType.REQUEST_SUBMITTED,
+        message: `${person.name ?? 'HR'} sent you a ${this.label(record)} request`,
+        emails: this.employeeEmails(record),
+        action: NotificationActionType.VIEW,
+        resolution: NotificationResolution.PENDING,
+      });
+    }
+  }
+
+  /**
+   * Brings the request to the step that needs someone: the first approver left
+   * who is not marked automatically, or completion.
+   */
+  private async moveOn(
+    record: RequestRecordDocument,
+    ctx: { now: Date; raiserActor: RequestActor | null },
+  ): Promise<void> {
+    const organizationId = record.organizationId;
+    const step = record.employeeStep;
+    if (step?.status === EmployeeStepStatus.CURRENT) {
+      record.status = RequestStatus.AWAITING_EMPLOYEE;
+      record.dueAt = await this.dueDate(organizationId, ctx.now);
+      return;
+    }
+
+    const roles = await this.approval.roles(organizationId);
+    const subject = await this.approval.subject(record.employeeId!);
+    for (const approver of record.route?.approvers ?? []) {
+      if (
+        approver.status === ApproverStatus.APPROVED ||
+        approver.status === ApproverStatus.AUTO
+      ) {
+        continue;
+      }
+      const role = roles.find((item) => item.id === approver.roleId);
+
+      let reason: RequestAutoReason | null = null;
+      if (
+        ctx.raiserActor &&
+        this.approval.canActAs(
+          ctx.raiserActor,
+          approver.roleId,
+          record.employeeId!,
+        )
+      ) {
+        reason = 'approved_by_raiser';
+      } else if (
+        !role ||
+        (await this.approval.eligibleHolders(organizationId, role, subject))
+          .length === 0
+      ) {
+        reason = 'no_eligible_approver';
+      }
+
+      if (reason) {
+        approver.status = ApproverStatus.AUTO;
+        approver.autoReason = reason;
+        this.log(record, RequestActivityKind.AUTO_MARKED, null, {
+          target: approver.roleName,
+          reason,
+        });
+        continue;
+      }
+
+      approver.status = ApproverStatus.CURRENT;
+      record.status = RequestStatus.IN_REVIEW;
+      record.dueAt = await this.dueDate(organizationId, ctx.now);
+      return;
+    }
+
+    record.status = RequestStatus.COMPLETED;
+    record.dueAt = null;
+    if (record.document) {
+      record.issuedAt = ctx.now;
+      this.log(record, RequestActivityKind.ISSUED, null, {
+        target: record.document.name,
+      });
+    }
+  }
+
+  private async dueDate(organizationId: string, from: Date): Promise<Date> {
+    const settings = await this.settingsRepository.ensure(organizationId);
+    let days = settings.reminderPolicy?.slaWorkingDays ?? 3;
+    const due = new Date(from);
+    while (days > 0) {
+      due.setDate(due.getDate() + 1);
+      if (due.getDay() !== 0 && due.getDay() !== 6) days -= 1;
+    }
+    return due;
+  }
+
+  private log(
+    record: RequestRecordDocument,
+    type: RequestActivityKind,
+    actor: Person | null,
+    extra: {
+      target?: string | null;
+      reason?: string | null;
+      message?: string | null;
+    } = {},
+  ): void {
+    record.activity.push({
+      type,
+      actor: actor as never,
+      target: extra.target ?? null,
+      reason: extra.reason ?? null,
+      message: extra.message ?? null,
+      at: new Date(),
+    } as never);
+  }
+
+  private async persist(record: RequestRecordDocument): Promise<void> {
+    for (const path of ['route', 'employeeStep', 'document', 'values']) {
+      record.markModified(path);
+    }
+    await this.records.save(record);
+  }
+
+  private approvers(record: RequestRecordDocument): RecordApprover[] {
+    return record.route?.approvers ?? [];
+  }
+
+  private currentApprover(
+    record: RequestRecordDocument,
+  ): RecordApprover | null {
+    return (
+      record.route?.approvers.find(
+        (step) => step.status === ApproverStatus.CURRENT,
+      ) ?? null
+    );
+  }
+
+  private isRaiser(
+    record: RequestRecordDocument,
+    actor: RequestActor,
+  ): boolean {
+    return record.raisedBy?.userId === actor.userId;
+  }
+
+  /** Holds the current step's role and may see this employee. */
+  private canAct(actor: RequestActor, record: RequestRecordDocument): boolean {
+    const step = this.currentApprover(record);
+    return (
+      record.status === RequestStatus.IN_REVIEW &&
+      !!step &&
+      !!record.employeeId &&
+      this.approval.canActAs(actor, step.roleId, record.employeeId)
+    );
+  }
+
+  private canWithdraw(
+    record: RequestRecordDocument,
+    actor: RequestActor,
+    mode: Mode,
+  ): boolean {
+    if (!this.isRaiser(record, actor)) return false;
+    if (mode === 'ess') {
+      return (
+        record.raisedByEmployee && record.status === RequestStatus.IN_REVIEW
+      );
+    }
+    return !record.raisedByEmployee && OPEN_STATUSES.includes(record.status);
+  }
+
+  private async canView(
+    record: RequestRecordDocument,
+    actor: RequestActor,
+    mode: Mode,
+  ): Promise<boolean> {
+    const visible = record.restricted
+      ? await this.approval.visibleTo(record.organizationId)
+      : null;
+
+    if (mode === 'ess') {
+      if (record.status === RequestStatus.DRAFT || !actor.employeeId)
+        return false;
+      if (record.raisedBy?.userId === actor.employeeId) return true;
+      if (record.employeeId !== actor.employeeId) return false;
+      return !visible || visible.includes('employee');
+    }
+
+    if (record.status === RequestStatus.DRAFT)
+      return this.isRaiser(record, actor);
+    if (actor.isHrAdmin || this.isRaiser(record, actor)) return true;
+    if (visible && !visible.includes('approvers')) return false;
+    return (record.route?.approvers ?? []).some(
+      (step) =>
+        !!record.employeeId &&
+        this.approval.canActAs(actor, step.roleId, record.employeeId),
+    );
+  }
+
+  private availableActions(
+    record: RequestRecordDocument,
+    actor: RequestActor,
+    mode: Mode,
+  ): string[] {
+    const actions = ['view'];
+    const status = record.status;
+
+    if (mode === 'admin') {
+      const raiser = this.isRaiser(record, actor) && !record.raisedByEmployee;
+      if (raiser && status === RequestStatus.DRAFT) {
+        actions.push('edit', 'send', 'delete');
+      }
+      if (raiser && status === RequestStatus.QUERIED) {
+        actions.push('resend', 'withdraw');
+      }
+      if (
+        raiser &&
+        (status === RequestStatus.AWAITING_EMPLOYEE ||
+          status === RequestStatus.IN_REVIEW)
+      ) {
+        actions.push('nudge', 'withdraw');
+      }
+      if (this.canAct(actor, record)) actions.push('approve', 'decline');
+    } else {
+      if (
+        record.employeeId === actor.employeeId &&
+        status === RequestStatus.AWAITING_EMPLOYEE &&
+        record.employeeStep?.status === EmployeeStepStatus.CURRENT
+      ) {
+        actions.push('accept', 'query');
+      }
+      if (this.canWithdraw(record, actor, 'ess')) actions.push('withdraw');
+    }
+
+    if (status === RequestStatus.COMPLETED && record.issuedAt) {
+      actions.push('view_document');
+    }
+    return [...new Set(actions)];
+  }
+
+  // ---------------------------------------------------------------- lists
+
+  private async scopeRecords(
+    organizationId: string,
+    user: ICurrentUser,
+    actor: RequestActor,
+    scope: 'your' | 'employee',
+    query: { status?: RequestStatus; requestType?: string; search?: string },
+  ): Promise<RequestRecordDocument[]> {
+    const where: Record<string, unknown> = { organizationId };
+    if (scope === 'your') {
+      where['raisedBy.userId'] = user.userId;
+      where.raisedByEmployee = false;
+    } else {
+      where.raisedByEmployee = true;
+      where.status = { $ne: RequestStatus.DRAFT };
+      if (!actor.isHrAdmin) {
+        where['route.approvers.roleId'] = {
+          $in: actor.roles.map((role) => role.id),
+        };
+      }
+    }
+    if (query.status) where.status = query.status;
+    if (query.requestType) where.requestType = query.requestType;
+
+    const rows = await this.records.findAll(where as Where);
+    const visible: RequestRecordDocument[] = [];
+    for (const record of rows) {
+      if (await this.canView(record, actor, 'admin')) visible.push(record);
+    }
+    return visible;
+  }
+
+  private async selfRecords(
+    organizationId: string,
+    actor: RequestActor,
+    scope: 'raised' | 'sent_to_me',
+    query: { status?: RequestStatus; requestType?: string },
+  ): Promise<RequestRecordDocument[]> {
+    const me = actor.employeeId;
+    if (!me) return [];
+    const where: Record<string, unknown> = {
+      organizationId,
+      status: { $ne: RequestStatus.DRAFT },
+    };
+    if (scope === 'raised') {
+      where['raisedBy.userId'] = me;
+      where.raisedByEmployee = true;
+    } else {
+      where.employeeId = me;
+      where.raisedByEmployee = false;
+    }
+    if (query.status) where.status = query.status;
+    if (query.requestType) where.requestType = query.requestType;
+
+    const rows = await this.records.findAll(where as Where);
+    const visible: RequestRecordDocument[] = [];
+    for (const record of rows) {
+      if (await this.canView(record, actor, 'ess')) visible.push(record);
+    }
+    return visible;
+  }
+
+  private page(
+    rows: RequestRecordDocument[],
+    query: { search?: string; batch?: number; limit?: number },
+    actor: RequestActor,
+    mode: Mode,
+  ) {
+    const term = query.search?.trim().toLowerCase();
+    const matched = term
+      ? rows.filter((record) =>
+          [
+            record.requestNumber,
+            record.requestTypeLabel,
+            record.employee?.employeeName,
+            record.employee?.email,
+          ].some((value) => value?.toLowerCase().includes(term)),
+        )
+      : rows;
+    const limit = query.limit ?? PAGE;
+    const start = ((query.batch ?? 1) - 1) * limit;
+    return {
+      data: matched
+        .slice(start, start + limit)
+        .map((record) => this.row(record, actor, mode)),
+      count: matched.length,
+    };
+  }
+
+  // ---------------------------------------------------------------- views
+
+  private row(record: RequestRecordDocument, actor: RequestActor, mode: Mode) {
+    return {
+      id: String(record._id),
+      requestNumber: record.requestNumber ?? null,
+      requestType: record.requestType,
+      requestTypeLabel: record.requestTypeLabel ?? null,
+      status: record.status,
+      employee: record.employee
+        ? {
+            employeeId: record.employee.employeeId,
+            employeeName: record.employee.employeeName,
+            email: record.employee.email,
+          }
+        : null,
+      route: record.route
+        ? {
+            approvers: record.route.approvers.map((step) => ({
+              roleId: step.roleId,
+              roleName: step.roleName,
+              status: step.status,
+            })),
+          }
+        : null,
+      employeeStep: record.employeeStep
+        ? { status: record.employeeStep.status }
+        : null,
+      availableActions: this.availableActions(record, actor, mode),
+      sentAt: this.iso(record.sentAt),
+      raisedAt: this.iso(record.raisedAt),
+      issuedLetter:
+        record.issuedAt && record.document
+          ? { name: record.document.name }
+          : null,
+    };
+  }
+
+  private attachmentView(file: {
+    fileName: string;
+    url: string;
+    publicId?: string | null;
+    format?: string | null;
+    size?: number | null;
+  }) {
+    return {
+      fileName: file.fileName,
+      url: file.url,
+      publicId: file.publicId ?? null,
+      format: file.format ?? null,
+      size: file.size ?? null,
+    };
+  }
+
+  private async detail(
+    record: RequestRecordDocument,
+    actor: RequestActor,
+    mode: Mode,
+  ) {
+    return {
+      id: String(record._id),
+      requestNumber: record.requestNumber ?? null,
+      requestType: record.requestType,
+      requestTypeLabel: record.requestTypeLabel ?? null,
+      restricted: record.restricted,
+      direction: record.direction,
+      status: record.status,
+      employee: record.employee
+        ? {
+            employeeId: record.employee.employeeId,
+            employeeName: record.employee.employeeName,
+            email: record.employee.email,
+            employeeUniqueId: record.employee.employeeUniqueId,
+            department: record.employee.department,
+            jobTitle: record.employee.jobTitle,
+            employmentType: record.employee.employmentType,
+          }
+        : null,
+      raisedBy: {
+        userId: record.raisedBy?.userId ?? null,
+        name: record.raisedBy?.name ?? null,
+      },
+      values: record.values.map((item) => ({
+        key: item.key,
+        label: item.label,
+        type: item.type,
+        value: item.value,
+      })),
+      attachments: record.attachments.map((file) => this.attachmentView(file)),
+      route: record.route
+        ? {
+            id: record.route.id,
+            name: record.route.name,
+            approvers: record.route.approvers.map((step) => ({
+              roleId: step.roleId,
+              roleName: step.roleName,
+              status: step.status,
+              autoReason: step.autoReason ?? null,
+              actedBy: step.actedBy
+                ? { userId: step.actedBy.userId, name: step.actedBy.name }
+                : null,
+              actedAt: this.iso(step.actedAt),
+              note: step.note ?? null,
+            })),
+          }
+        : null,
+      employeeStep: record.employeeStep
+        ? {
+            status: record.employeeStep.status,
+            actedAt: this.iso(record.employeeStep.actedAt),
+            message: record.employeeStep.message ?? null,
+          }
+        : null,
+      document: record.document
+        ? {
+            templateId: record.document.templateId,
+            name: record.document.name,
+            body: record.document.body,
+            signatoryRoleIds: [...record.document.signatoryRoleIds],
+          }
+        : null,
+      issuedAt: this.iso(record.issuedAt),
+      declineReason: record.declineReason ?? null,
+      dueAt: OPEN_STATUSES.includes(record.status)
+        ? this.iso(record.dueAt)
+        : null,
+      activity: record.activity.map((entry) => ({
+        type: entry.type,
+        actor: entry.actor
+          ? { userId: entry.actor.userId, name: entry.actor.name }
+          : null,
+        target: entry.target ?? null,
+        reason: entry.reason ?? null,
+        message: entry.message ?? null,
+        at: this.iso(entry.at),
+      })),
+      availableActions: this.availableActions(record, actor, mode),
+      sentAt: this.iso(record.sentAt),
+      raisedAt: this.iso(record.raisedAt),
+      createdAt: this.iso(record.createdAt),
+    };
+  }
+
+  private async logView(record: RequestRecordDocument, user: ICurrentUser) {
+    if (!record.restricted) return;
+    const settings = await this.settingsRepository.ensure(
+      record.organizationId,
+    );
+    const logViews =
+      settings.visibilityPolicy?.logViews ?? DEFAULT_VISIBILITY_POLICY.logViews;
+    if (!logViews) return;
+    await this.viewLogRepository.create({
+      organizationId: record.organizationId,
+      requestId: String(record._id),
+      viewerUserId: user.userId,
+      viewerEmail: user.email ?? null,
+      reason: null,
+    });
+  }
+
+  // -------------------------------------------------------- notifications
+
+  private employeeEmails(record: RequestRecordDocument): string[] {
+    return record.employee?.email ? [record.employee.email] : [];
+  }
+
+  /** Who the raiser is, as a notification recipient. */
+  private async raiserRecipients(record: RequestRecordDocument) {
+    if (!record.raisedByEmployee) {
+      return { userIds: record.raisedBy ? [record.raisedBy.userId] : [] };
+    }
+    return { emails: this.employeeEmails(record) };
+  }
+
+  /** The admin users who can act on a role's step for this employee. */
+  private async holders(
+    record: RequestRecordDocument,
+    roleId: string,
+  ): Promise<string[]> {
+    const role = (await this.approval.roles(record.organizationId)).find(
+      (item) => item.id === roleId,
+    );
+    return role
+      ? this.approval.eligibleHolders(
+          record.organizationId,
+          role,
+          await this.approval.subject(record.employeeId!),
+        )
+      : [];
+  }
+
+  /** Everyone who has a part in the request, for a withdrawal. */
+  private async chainRecipients(record: RequestRecordDocument) {
+    const userIds = new Set<string>();
+    for (const step of record.route?.approvers ?? []) {
+      if (step.autoReason === 'restricted') continue;
+      for (const id of await this.holders(record, step.roleId)) userIds.add(id);
+    }
+    const emails: string[] = [];
+    const employeeSees =
+      record.direction === RequestTypeDirection.TO_EMPLOYEE &&
+      record.employeeStep?.status !== EmployeeStepStatus.AUTO;
+    if (employeeSees || record.raisedByEmployee) {
+      emails.push(...this.employeeEmails(record));
+    }
+    if (!record.raisedByEmployee && record.raisedBy) {
+      userIds.add(record.raisedBy.userId);
+    }
+    return { userIds: [...userIds], emails };
+  }
+
+  /** After a step, tells whoever it is waiting on now, or the raiser if done. */
+  private async notifyProgress(
+    record: RequestRecordDocument,
+    user: ICurrentUser,
+    message: string,
+  ) {
+    const current = this.currentApprover(record);
+    if (record.status === RequestStatus.IN_REVIEW && current) {
+      await this.tell(record, user.userId, {
+        type: NotificationType.REQUEST_STEP_UPDATED,
+        message: `${this.label(record)} request needs your approval`,
+        userIds: await this.holders(record, current.roleId),
+        action: NotificationActionType.VIEW,
+        resolution: NotificationResolution.PENDING,
+      });
+      return;
+    }
+    await this.tell(record, user.userId, {
+      type:
+        record.status === RequestStatus.COMPLETED
+          ? NotificationType.REQUEST_APPROVED
+          : NotificationType.REQUEST_STEP_UPDATED,
+      message:
+        record.status === RequestStatus.COMPLETED
+          ? `${this.label(record)} request is complete`
+          : message,
+      ...(await this.raiserRecipients(record)),
+    });
+  }
+
+  private async tell(
+    record: RequestRecordDocument,
+    byUserId: string | null,
+    notice: Notice,
+  ): Promise<void> {
+    const excluded = byUserId ? [byUserId] : [];
+    await this.notificationService.dispatch({
+      organizationId: record.organizationId,
+      type: notice.type,
+      subjectEmployeeId: record.employeeId,
+      category: NotificationCategory.REQUEST,
+      message: notice.message,
+      createdByUserId: byUserId ?? 'system',
+      createdByEmail: 'system',
+      actor: {
+        id: record.employeeId,
+        name: record.employee?.employeeName ?? null,
+      },
+      entity: { type: NotificationEntityType.REQUEST, id: String(record._id) },
+      action: {
+        type: notice.action ?? NotificationActionType.VIEW,
+        resolution: notice.resolution ?? NotificationResolution.NONE,
+      },
+      metadata: {
+        requestId: String(record._id),
+        requestNumber: record.requestNumber,
+        requestType: record.requestType,
+        status: record.status,
+      },
+      recipientUserIds: (notice.userIds ?? []).filter(
+        (id) => !excluded.includes(id),
+      ),
+      recipientEmails: notice.emails ?? [],
+      excludeUserIds: excluded,
+      includeAdmins: false,
+    });
+  }
+
+  /**
+   * Reminds whoever the request waits on: an in-app notification, and an email
+   * when the organization sends them. Returns the label of the step.
+   */
+  private async remind(
+    record: RequestRecordDocument,
+    byUserId: string | null,
+  ): Promise<string> {
+    const current = this.currentApprover(record);
+    const waitingOnEmployee = record.status === RequestStatus.AWAITING_EMPLOYEE;
+    const target = waitingOnEmployee
+      ? 'Employee'
+      : (current?.roleName ?? 'Approver');
+
+    const userIds = waitingOnEmployee
+      ? []
+      : current
+        ? await this.holders(record, current.roleId)
+        : [];
+    const emails = waitingOnEmployee ? this.employeeEmails(record) : [];
+
+    await this.tell(record, byUserId, {
+      type: NotificationType.REQUEST_NUDGED,
+      message: `Reminder: the ${this.label(record)} request is waiting on ${target}`,
+      userIds,
+      emails,
+      action: NotificationActionType.VIEW,
+      resolution: NotificationResolution.PENDING,
+    });
+
+    if (await this.notificationService.emailsEnabled(record.organizationId)) {
+      const recipients: { email: string; name: string }[] = [];
+      for (const id of userIds.filter((item) => item !== byUserId)) {
+        const admin = await this.userRepository.findUser(
+          { _id: id },
+          'firstName email',
+        );
+        if (admin?.email) {
+          recipients.push({
+            email: admin.email,
+            name: admin.firstName ?? 'there',
+          });
+        }
+      }
+      for (const email of emails) {
+        recipients.push({
+          email,
+          name: record.employee?.employeeName ?? 'there',
+        });
+      }
+      for (const recipient of recipients) {
+        try {
+          await this.emailService.emailDispatcher({
+            to: recipient.email,
+            from: 'Foundation HR <no-reply@foundationhr.com>',
+            subject: `Reminder: ${this.label(record)} request`,
+            html: requestNudgeTemplate(
+              recipient.name,
+              this.label(record),
+              record.requestNumber,
+              target,
+            ),
+          });
+        } catch (error) {
+          this.logger.error(
+            `Could not email a reminder for request ${String(record._id)}`,
+            error as Error,
+          );
+        }
+      }
+    }
+    return target;
+  }
+}
