@@ -54,104 +54,138 @@
       "response": []
     },
     {
-      "name": "Avatars on list and detail endpoints",
+      "name": "Employee role change, promotion and salary change",
       "item": [
         {
-          "name": "Retrieve all company admins with their avatar for the department manager pickers",
+          "name": "Change an employee's job title and department and log it as a promotion",
           "request": {
-            "method": "GET",
-            "header": [],
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/access-control/company-admin/retrieve/all",
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/role-change/:employeeId",
               "host": [
                 "{{FOUNDATION_HR_STAGING_URL}}"
               ],
               "path": [
-                "setting",
-                "access-control",
-                "company-admin",
-                "retrieve",
-                "all"
+                "employees",
+                "role-change",
+                ":employeeId"
               ]
             },
-            "description": "Each item now has avatarUrl: the admin user's avatar, falling back to the linked employee's avatar, else null.\n\n{\n  \"id\": \"...\",\n  \"userId\": \"...\",\n  \"employeeId\": \"...\",\n  \"avatarUrl\": \"https://res.cloudinary.com/...\",\n  \"firstName\": \"Funke\",\n  \"lastName\": \"Falana\",\n  \"name\": \"Funke Falana\",\n  \"email\": \"...\"\n}"
+            "description": "Saves the change and logs a promotion (isPromotion true) or a role_change (false or omitted). jobTitleCode, departmentCode and effectiveDate (YYYY-MM-DD) are required; send the current department if it is not changing. Returns the updated employee, same as retrieve.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jobTitleCode\": \"ozVCXgfjmy\",\n  \"departmentCode\": \"LhRbYH1vdB\",\n  \"effectiveDate\": \"2027-01-01\",\n  \"reason\": \"Took over the legal team after restructuring\",\n  \"isPromotion\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           },
           "response": []
         },
         {
-          "name": "Retrieve the organization hierarchy with each employee's avatar",
+          "name": "Change an employee's salary and log it as an increase or decrease",
           "request": {
-            "method": "GET",
-            "header": [],
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/setting/organization/organization-hierarchy/retrieve",
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/salary-change/:employeeId",
               "host": [
                 "{{FOUNDATION_HR_STAGING_URL}}"
               ],
               "path": [
-                "setting",
-                "organization",
-                "organization-hierarchy",
+                "employees",
+                "salary-change",
+                ":employeeId"
+              ]
+            },
+            "description": "Saves the new salary (in the employee's salaryCurrency) and logs a salary_change activity with action increased or decreased. Returns the updated employee.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"salary\": 1800000,\n  \"effectiveDate\": \"2027-01-01\",\n  \"reason\": \"Annual review\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Retrieve an employee profile with the last promotion date and no session secrets",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/retrieve/:employeeId",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "employees",
+                "retrieve",
+                ":employeeId"
+              ]
+            },
+            "description": "Now includes lastPromotionDate (effectiveDate of the latest promotion, null if never promoted). refreshTokens and resetToken are no longer returned."
+          },
+          "response": []
+        },
+        {
+          "name": "Retrieve the role change, promotion and salary change activities of one employee",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/:employeeId/activities/retrieve?batch=1&limit=10&type=promotion",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "employees",
+                ":employeeId",
+                "activities",
                 "retrieve"
-              ]
-            },
-            "description": "Each item now has avatarUrl (the employee's avatar, or null).\n\n{\n  \"_id\": \"...\",\n  \"firstName\": \"Funke\",\n  \"lastName\": \"Falana\",\n  \"avatarUrl\": \"https://res.cloudinary.com/...\",\n  \"supervisorId\": \"...\",\n  \"supervisorName\": \"...\"\n}"
-          },
-          "response": []
-        },
-        {
-          "name": "Retrieve all requests with the requester's avatar",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/retrieve/all",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "requests",
-                "retrieve",
-                "all"
-              ]
-            },
-            "description": "employee now has avatarUrl, read live from the employee record.\n\n\"employee\": {\n  \"employeeId\": \"...\",\n  \"employeeName\": \"Tunji Badmus\",\n  \"email\": \"...\",\n  \"avatarUrl\": null\n}"
-          },
-          "response": []
-        },
-        {
-          "name": "Retrieve a single request with the requester's avatar",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/retrieve/single?requestId=",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "requests",
-                "retrieve",
-                "single"
               ],
               "query": [
                 {
-                  "key": "requestId",
-                  "value": ""
+                  "key": "batch",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "type",
+                  "value": "promotion"
                 }
               ]
             },
-            "description": "Same employee.avatarUrl as the list (the detail employee object also carries it)."
+            "description": "New. Same shape as the dashboard activities, plus a change object. type accepts role_change, promotion or salary_change (other activity types return an empty list here)."
           },
           "response": []
         },
         {
-          "name": "Retrieve the dashboard recent activities with the actor's avatar",
+          "name": "Retrieve the dashboard recent activities including role changes, promotions and salary changes",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/dashboard/recent-activities/retrieve",
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/dashboard/recent-activities/retrieve?type=salary_change",
               "host": [
                 "{{FOUNDATION_HR_STAGING_URL}}"
               ],
@@ -159,30 +193,15 @@
                 "dashboard",
                 "recent-activities",
                 "retrieve"
-              ]
-            },
-            "description": "actor now has avatarUrl (admin avatar, falling back to the linked employee's, else null).\n\n\"actor\": {\n  \"userId\": \"...\",\n  \"name\": \"Funke Falana\",\n  \"avatarUrl\": \"https://res.cloudinary.com/...\"\n}"
-          },
-          "response": []
-        },
-        {
-          "name": "Retrieve all leave requests with the reviewer's avatar",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/leave/requests/retrieve/all",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
               ],
-              "path": [
-                "leave",
-                "requests",
-                "retrieve",
-                "all"
+              "query": [
+                {
+                  "key": "type",
+                  "value": "salary_change"
+                }
               ]
             },
-            "description": "reviewedBy now has avatarUrl (the leave retrieve-single, approve and reject responses carry it too; the employee self-service views return null).\n\n\"reviewedBy\": {\n  \"userId\": \"...\",\n  \"email\": \"...\",\n  \"name\": \"Funke Falana\",\n  \"avatarUrl\": \"https://res.cloudinary.com/...\"\n}"
+            "description": "role_change, promotion and salary_change now appear in the feed and work as the type filter. Each carries a change object with from/to names (salary amounts for salary_change), effectiveDate and reason."
           },
           "response": []
         }

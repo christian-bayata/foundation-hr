@@ -24,6 +24,7 @@ import {
   Sex,
 } from './enum/employee.enum';
 import { EmployeeRepository } from './repository/employee.repository';
+import { EmployeeChangeService } from './employee-change.service';
 import {
   EmployeeContact,
   EmployeeDocument,
@@ -145,6 +146,8 @@ export class EmployeeService {
     private readonly notificationService: NotificationService,
     @Inject(LeaveRequestRepository)
     private readonly leaveRequestRepository: LeaveRequestRepository,
+    @Inject(EmployeeChangeService)
+    private readonly employeeChangeService: EmployeeChangeService,
   ) {}
 
   /**
@@ -326,8 +329,18 @@ export class EmployeeService {
         await this.onLeaveIdsFor(employee.organizationId ?? undefined),
       );
 
+      // Session and reset secrets never leave the server.
+      const {
+        refreshTokens: _refreshTokens,
+        resetToken: _resetToken,
+        ...profile
+      } = (employee.toObject ? employee.toObject() : { ...employee }) as Record<
+        string,
+        any
+      >;
+
       return {
-        ...(employee.toObject ? employee.toObject() : { ...employee }),
+        ...profile,
         status: this.effectiveStatus(
           employee.status,
           String(employee._id),
@@ -335,6 +348,9 @@ export class EmployeeService {
         ),
         supervisor: await this.resolveSupervisor(employee),
         lineManager: await this.resolveLineManager(employee),
+        lastPromotionDate: await this.employeeChangeService.lastPromotionDate(
+          String(employee._id),
+        ),
       };
     } catch (error: any) {
       error.location = `EmployeeServices.${this.getEmployee.name} method`;
@@ -675,6 +691,11 @@ export class EmployeeService {
       }
 
       await this.employeeRepository.updateById(employeeId, update);
+      await this.employeeChangeService.recordFromUpdate(
+        employee.toObject(),
+        update,
+        user,
+      );
 
       return 'Employee details updated';
     } catch (error: any) {

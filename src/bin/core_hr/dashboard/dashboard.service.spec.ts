@@ -120,6 +120,8 @@ describe('DashboardService', () => {
       leaveRepository as any,
       requestRepository as any,
       exitTrackingRepository as any,
+      { findMany: jest.fn().mockResolvedValue([]) } as any,
+      { findSince: jest.fn().mockResolvedValue([]) } as any,
     );
   });
 

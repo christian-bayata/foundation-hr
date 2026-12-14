@@ -1,4 +1,5 @@
 import { JobTitleRepository } from '../organization/repository/job-title.repository';
+import { EmployeeChangeService } from './employee-change.service';
 import { LeaveRequestRepository } from '../leave/repository/leave-request.repository';
 import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
 import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
@@ -122,6 +123,16 @@ describe('EmployeeService', () => {
         {
           provide: LeaveRequestRepository,
           useValue: leaveRequestRepository,
+        },
+        {
+          provide: EmployeeChangeService,
+          useValue: {
+            lastPromotionDate: async () => null,
+            recordFromUpdate: async () => undefined,
+            listActivities: async () => ({ data: [] }),
+            changeRole: async () => undefined,
+            changeSalary: async () => undefined,
+          },
         },
       ],
     }).compile();
@@ -256,7 +267,21 @@ describe('EmployeeService', () => {
         _id: INVITE_ID,
         supervisor: null,
         lineManager: null,
+        lastPromotionDate: null,
       });
+    });
+
+    it('never returns the refresh tokens or the reset token', async () => {
+      employeeRepository.findById.mockResolvedValue({
+        _id: INVITE_ID,
+        refreshTokens: [{ tokenHash: 'x' }],
+        resetToken: 'secret',
+      });
+
+      const result: any = await service.getEmployee(INVITE_ID);
+
+      expect(result).not.toHaveProperty('refreshTokens');
+      expect(result).not.toHaveProperty('resetToken');
     });
 
     it('returns the line manager name and email', async () => {

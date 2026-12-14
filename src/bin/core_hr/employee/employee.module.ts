@@ -6,6 +6,12 @@ import { EmployeeController } from './employee.controller';
 import { EmployeeService } from './employee.service';
 import { EmployeeRepository } from './repository/employee.repository';
 import { Employee, EmployeeSchema } from './entity/employee.schema';
+import { EmployeeChangeService } from './employee-change.service';
+import {
+  EmployeeChange,
+  EmployeeChangeSchema,
+} from './entity/employee-change.schema';
+import { EmployeeChangeRepository } from './repository/employee-change.repository';
 import { EmployeeUtility } from './repository/employee.utility';
 import {
   Organization,
@@ -44,6 +50,7 @@ import { LeaveRequestRepository } from '../leave/repository/leave-request.reposi
   imports: [
     MongooseModule.forFeature([
       { name: Employee.name, schema: EmployeeSchema },
+      { name: EmployeeChange.name, schema: EmployeeChangeSchema },
       { name: Organization.name, schema: OrganizationSchema },
       { name: User.name, schema: UserSchema },
       { name: JobTitle.name, schema: JobTitleSchema },
@@ -63,6 +70,8 @@ import { LeaveRequestRepository } from '../leave/repository/leave-request.reposi
     EmployeeService,
     EmployeeRepository,
     EmployeeUtility,
+    EmployeeChangeService,
+    EmployeeChangeRepository,
     OrganizationRepository,
     UserRepository,
     UserRoleRepository,
@@ -70,6 +79,11 @@ import { LeaveRequestRepository } from '../leave/repository/leave-request.reposi
     OrganizationDepartmentRepository,
     LeaveRequestRepository,
   ],
-  exports: [EmployeeService, EmployeeRepository],
+  exports: [
+    EmployeeService,
+    EmployeeRepository,
+    EmployeeChangeService,
+    EmployeeChangeRepository,
+  ],
 })
 export class EmployeeModule {}

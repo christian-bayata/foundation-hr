@@ -21,6 +21,12 @@ import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import type { CurrentUser as ICurrentUser, IRequest } from '../../../common';
 import { EmployeeService } from './employee.service';
+import { EmployeeChangeService } from './employee-change.service';
+import {
+  EmployeeActivitiesQueryDto,
+  RoleChangeDto,
+  SalaryChangeDto,
+} from './dto/employee-change.dto';
 import {
   CreateEmployeeDto,
   UpdateEmployeeDto,
@@ -60,7 +66,10 @@ import { SystemRole } from '../../generic/auth/enum/role.enum';
 @Controller('employees')
 @UseGuards(JwtAuthGuard, RoleGuard)
 export class EmployeeController {
-  constructor(private readonly employeeService: EmployeeService) {}
+  constructor(
+    private readonly employeeService: EmployeeService,
+    private readonly employeeChangeService: EmployeeChangeService,
+  ) {}
 
   @Post('/create')
   @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
@@ -138,6 +147,76 @@ export class EmployeeController {
     const data = await this.employeeService.getEmployee(employeeId);
 
     return AppResponse.success('Employee retrieved successfully', 200, data);
+  }
+
+  @Get('/:employeeId/activities/retrieve')
+  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
+  async getEmployeeActivities(
+    @CurrentUser() user: ICurrentUser,
+    @Param('employeeId', new JoiValidationPipe(inviteIdParamSchema))
+    employeeId: string,
+    @Query() query: EmployeeActivitiesQueryDto,
+  ) {
+    await MssContext.assertEmployee(employeeId);
+    const data = await this.employeeChangeService.listActivities(
+      user.organizationId!,
+      employeeId,
+      query,
+    );
+
+    return AppResponse.success(
+      'Employee activities retrieved successfully',
+      200,
+      data,
+    );
+  }
+
+  @Post('/role-change/:employeeId')
+  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
+  @HttpCode(HttpStatus.OK)
+  async changeRole(
+    @CurrentUser() user: ICurrentUser,
+    @Param('employeeId', new JoiValidationPipe(inviteIdParamSchema))
+    employeeId: string,
+    @Body() dto: RoleChangeDto,
+  ) {
+    await MssContext.assertEmployee(employeeId);
+    await this.employeeChangeService.changeRole(
+      user.organizationId!,
+      employeeId,
+      dto,
+      user,
+    );
+    const data = await this.employeeService.getEmployee(employeeId);
+
+    return AppResponse.success(
+      dto.isPromotion
+        ? 'Employee promoted successfully'
+        : 'Employee role changed successfully',
+      200,
+      data,
+    );
+  }
+
+  @Post('/salary-change/:employeeId')
+  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
+  @HttpCode(HttpStatus.OK)
+  async changeSalary(
+    @CurrentUser() user: ICurrentUser,
+    @Param('employeeId', new JoiValidationPipe(inviteIdParamSchema))
+    employeeId: string,
+    @Body() dto: SalaryChangeDto,
+  ) {
+    await MssContext.assertEmployee(employeeId);
+    await this.employeeChangeService.changeSalary(
+      user.organizationId!,
+      employeeId,
+      dto,
+      user,
+    );
+    const data = await this.employeeService.getEmployee(employeeId);
+
+    return AppResponse.success('Employee salary changed successfully', 200, data);
   }
 
   @Post('/save-draft/:employeeId')

@@ -1,4 +1,5 @@
 import { JobTitleRepository } from '../organization/repository/job-title.repository';
+import { EmployeeChangeService } from './employee-change.service';
 import { LeaveRequestRepository } from '../leave/repository/leave-request.repository';
 import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
 import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
@@ -117,6 +118,16 @@ describe('EmployeeController (integration)', () => {
         {
           provide: LeaveRequestRepository,
           useValue: leaveRequestRepository,
+        },
+        {
+          provide: EmployeeChangeService,
+          useValue: {
+            lastPromotionDate: async () => null,
+            recordFromUpdate: async () => undefined,
+            listActivities: async () => ({ data: [] }),
+            changeRole: async () => undefined,
+            changeSalary: async () => undefined,
+          },
         },
       ],
     })

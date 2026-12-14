@@ -12,6 +12,9 @@ export enum DashboardActivityType {
   LEAVE_REVIEWED = 'leave_reviewed',
   EXIT_REQUESTED = 'exit_requested',
   EXIT_COMPLETED = 'exit_completed',
+  ROLE_CHANGE = 'role_change',
+  PROMOTION = 'promotion',
+  SALARY_CHANGE = 'salary_change',
 }
 
 export enum DashboardDistributionDimension {

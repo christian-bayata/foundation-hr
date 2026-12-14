@@ -11,6 +11,8 @@ import { EmployeeRepository } from '../employee/repository/employee.repository';
 import { OnboardingStatus } from '../onboarding/enum/onboarding-status.enum';
 import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
 import { JobTitleRepository } from '../organization/repository/job-title.repository';
+import { EmployeeChangeRepository } from '../employee/repository/employee-change.repository';
+import { toChangeActivity } from '../employee/employee-change.utility';
 import { UserRepository } from '../../generic/auth/repository/user.repository';
 import { avatarsByUserId } from '../../generic/auth/avatar.utility';
 import { RequestType } from '../../generic/setting/request-management/enum/request-management.enum';
@@ -97,6 +99,8 @@ export class DashboardService {
     private readonly exitTrackingRepository: ExitTrackingRepository,
     @Inject(UserRepository)
     private readonly userRepository: UserRepository,
+    @Inject(EmployeeChangeRepository)
+    private readonly employeeChangeRepository: EmployeeChangeRepository,
   ) {}
 
   async getSummary(
@@ -514,8 +518,14 @@ export class DashboardService {
       const windowStart = addDays(startOfDay(now), -(days - 1));
 
       const mssFilter = await MssContext.employeeFilter();
-      const [employees, leaveRequests, exitRequests, departments, jobTitles] =
-        await Promise.all([
+      const [
+        employees,
+        leaveRequests,
+        exitRequests,
+        departments,
+        jobTitles,
+        changes,
+      ] = await Promise.all([
           this.employeeRepository
             .findByOrganization(
               organizationId,
@@ -547,6 +557,7 @@ export class DashboardService {
             organizationId,
             'code name',
           ),
+          this.employeeChangeRepository.findSince(organizationId, windowStart),
         ]);
 
       const requestIds = exitRequests.map((request) => String(request._id));
@@ -571,8 +582,29 @@ export class DashboardService {
           ...leaveRequests.map((request) => request.reviewedBy?.userId),
           ...exitRequests.map((request) => request.createdBy?.userId),
           ...trackings.map((tracking) => tracking.completedByUserId),
+          ...changes.map((change) => change.actor?.userId),
         ],
       );
+
+      // Role, promotion and salary changes are logged as they happen, with the
+      // names as they were then.
+      const employeeViews = new Map(
+        (employees as EmployeeWithTimestamps[]).map((employee) => [
+          String(employee._id),
+          this.toActivityEmployee(employee, departmentMap, jobTitleByCode),
+        ]),
+      );
+      for (const change of changes) {
+        const employeeView = employeeViews.get(change.employeeId);
+        if (!employeeView) continue;
+        events.push(
+          toChangeActivity(
+            change,
+            employeeView,
+            (userId) => actorAvatars.get(userId) ?? null,
+          ) as DashboardActivity,
+        );
+      }
 
       for (const employee of employees as EmployeeWithTimestamps[]) {
         const createdAt = toDate(employee.createdAt);
