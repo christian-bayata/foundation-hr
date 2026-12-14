@@ -645,7 +645,13 @@ describe('RequestsService', () => {
       );
       expect(first.route.approvers[0]).toMatchObject({
         status: 'approved',
-        actedBy: { userId: 'hradmin' },
+        actedBy: { userId: 'hradmin', roleName: 'hr', onBehalf: true },
+      });
+      expect(
+        first.activity.find((entry: any) => entry.type === 'approved'),
+      ).toMatchObject({
+        actor: { userId: 'hradmin', roleName: 'hr', onBehalf: true },
+        target: first.route.approvers[0].roleName,
       });
       await service.approve(ORG, admin('hradmin') as any, id);
       const signed: any = await service.sign(
@@ -657,7 +663,12 @@ describe('RequestsService', () => {
           issuedFile: FILE,
         } as any,
       );
-      expect(signed.signatures[0].signedBy.userId).toBe('hradmin');
+      // 'hr' is the signatory role and HR Admin holds it: not on behalf.
+      expect(signed.signatures[0].signedBy).toMatchObject({
+        userId: 'hradmin',
+        roleName: 'hr',
+        onBehalf: false,
+      });
       expect(signed.status).toBe('completed');
 
       // Someone else without the role still cannot.
@@ -666,6 +677,19 @@ describe('RequestsService', () => {
       await expect(
         service.approve(ORG, admin('money') as any, other.id),
       ).rejects.toThrow();
+    });
+
+    it('shows the role holder as acting for their own role, not on behalf', async () => {
+      const { id }: any = await send();
+      await service.selfAccept(ORG, ess as any, id);
+
+      const done: any = await service.approve(ORG, admin('boss') as any, id);
+
+      expect(done.route.approvers[0].actedBy).toMatchObject({
+        userId: 'boss',
+        roleName: 'manager',
+        onBehalf: false,
+      });
     });
 
     it('returns the draft shape from save and from update', async () => {

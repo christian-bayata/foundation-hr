@@ -20,6 +20,14 @@ export class RecordPerson {
 
   @Prop({ type: String, default: null })
   name: string | null;
+
+  // Set when the person acted on a step: the role that let them act, and
+  // whether they acted only as Owner or HR Admin without holding the step's role.
+  @Prop({ type: String, default: null })
+  roleName?: string | null;
+
+  @Prop({ type: Boolean, default: false })
+  onBehalf?: boolean;
 }
 
 @Schema({ _id: false })

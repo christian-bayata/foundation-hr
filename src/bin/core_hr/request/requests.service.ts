@@ -71,6 +71,8 @@ type IssuedFile = { url: string; publicId?: string | null };
 interface Person {
   userId: string;
   name: string | null;
+  roleName?: string | null;
+  onBehalf?: boolean;
 }
 
 interface Notice {
@@ -323,7 +325,12 @@ export class RequestsService {
       );
     }
 
-    const person = await this.adminPerson(user);
+    const person = this.actingAs(
+      await this.adminPerson(user),
+      actor,
+      step!.roleId,
+      record.employeeId!,
+    );
     const now = new Date();
     step!.status = ApproverStatus.APPROVED;
     step!.actedBy = person as never;
@@ -360,7 +367,12 @@ export class RequestsService {
     await this.applySignature(
       record,
       signature!,
-      await this.adminPerson(user),
+      this.actingAs(
+        await this.adminPerson(user),
+        actor,
+        signature!.roleId,
+        record.employeeId!,
+      ),
       dto,
       user,
     );
@@ -386,7 +398,11 @@ export class RequestsService {
     await this.applySignature(
       record,
       signature!,
-      await this.person(user, 'ess'),
+      {
+        ...(await this.person(user, 'ess')),
+        roleName: signature!.roleName,
+        onBehalf: false,
+      },
       dto,
       user,
     );
@@ -415,7 +431,12 @@ export class RequestsService {
       );
     }
 
-    const person = await this.adminPerson(user);
+    const person = this.actingAs(
+      await this.adminPerson(user),
+      actor,
+      step!.roleId,
+      record.employeeId!,
+    );
     step!.status = ApproverStatus.DECLINED;
     step!.actedBy = person as never;
     step!.actedAt = new Date();
@@ -1594,9 +1615,7 @@ export class RequestsService {
       roleName: item.roleName,
       isEmployee: item.isEmployee,
       status: item.status,
-      signedBy: item.signedBy
-        ? { userId: item.signedBy.userId, name: item.signedBy.name ?? null }
-        : null,
+      signedBy: this.personView(item.signedBy),
       signedAt: this.iso(item.signedAt),
       image: item.image
         ? { url: item.image.url, publicId: item.image.publicId ?? null }
@@ -1672,6 +1691,40 @@ export class RequestsService {
       !!record.employeeId &&
       this.mayActOn(actor, step.roleId, record.employeeId)
     );
+  }
+
+  /**
+   * Who acted and in what capacity, kept as it was at the time. Someone who
+   * holds the step's role acts as that role; an Owner or HR Admin without it
+   * acts on behalf of the role, under their own role's name.
+   */
+  private actingAs(
+    person: Person,
+    actor: RequestActor,
+    roleId: string,
+    employeeId: string,
+  ): Person {
+    const held = actor.roles.find((role) => role.id === roleId);
+    if (held && this.approval.canActAs(actor, roleId, employeeId)) {
+      return { ...person, roleName: held.name, onBehalf: false };
+    }
+    const own =
+      actor.roles.find(
+        (role) => role.parentSystemRole === SystemRole.COMPANY_OWNER,
+      ) ??
+      actor.roles.find((role) => role.parentSystemRole === SystemRole.HR_ADMIN);
+    return { ...person, roleName: own?.name ?? null, onBehalf: true };
+  }
+
+  private personView(person: Person | null | undefined) {
+    return person
+      ? {
+          userId: person.userId,
+          name: person.name ?? null,
+          roleName: person.roleName ?? null,
+          onBehalf: person.onBehalf ?? false,
+        }
+      : null;
   }
 
   /** The Owner and HR Admin act on any step; others need the role and scope. */
@@ -2021,9 +2074,7 @@ export class RequestsService {
               roleName: step.roleName,
               status: step.status,
               autoReason: step.autoReason ?? null,
-              actedBy: step.actedBy
-                ? { userId: step.actedBy.userId, name: step.actedBy.name }
-                : null,
+              actedBy: this.personView(step.actedBy),
               actedAt: this.iso(step.actedAt),
               note: step.note ?? null,
             })),
@@ -2057,9 +2108,7 @@ export class RequestsService {
         : null,
       activity: record.activity.map((entry) => ({
         type: entry.type,
-        actor: entry.actor
-          ? { userId: entry.actor.userId, name: entry.actor.name }
-          : null,
+        actor: this.personView(entry.actor),
         target: entry.target ?? null,
         reason: entry.reason ?? null,
         message: entry.message ?? null,
