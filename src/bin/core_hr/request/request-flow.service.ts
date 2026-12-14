@@ -203,7 +203,8 @@ export class RequestFlowService {
       return {
         requestType: dto.requestType,
         label: config.label,
-        direction: dto.direction,
+        // Same words as every other requests endpoint.
+        direction: this.toRequestTypeDirection(dto.direction),
         workflow: {
           id: workflow.id,
           name: workflow.name,
@@ -963,7 +964,8 @@ export class RequestFlowService {
   }
 
   private toRequestTypeDirection(direction?: string): RequestTypeDirection {
-    return direction === RequestDirection.INCOMING
+    return direction === RequestDirection.INCOMING ||
+      direction === RequestDirection.SELF_SERVICE
       ? RequestTypeDirection.FROM_EMPLOYEE
       : RequestTypeDirection.TO_EMPLOYEE;
   }

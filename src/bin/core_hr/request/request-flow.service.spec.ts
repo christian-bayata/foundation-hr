@@ -64,6 +64,16 @@ describe('RequestFlowService settings', () => {
     );
   });
 
+  describe('preview direction', () => {
+    it('answers in to_employee and from_employee', () => {
+      const words = (direction: string) =>
+        (service as any).toRequestTypeDirection(direction);
+      expect(words('outgoing')).toBe('to_employee');
+      expect(words('incoming')).toBe('from_employee');
+      expect(words('self_service')).toBe('from_employee');
+    });
+  });
+
   describe('approval routes', () => {
     it('persists role ids in order, independently of request types', async () => {
       approvalRouteRepository.findByName.mockResolvedValue(null);
