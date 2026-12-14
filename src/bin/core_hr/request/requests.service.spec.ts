@@ -89,6 +89,10 @@ describe('RequestsService', () => {
       firstName: 'Ada',
       lastName: 'Obi',
       supervisorId: 'boss',
+      departmentCode: 'D1',
+      jobTitleCode: 'JT1',
+      employeeType: 'employee',
+      employeeId: 'FHR-1',
     },
   };
 
@@ -239,6 +243,14 @@ describe('RequestsService', () => {
       { dispatch, emailsEnabled: async () => emailsOn } as any,
       { emailDispatcher: email } as any,
       { findOrg: async () => ({ name: 'Mavins' }) } as any,
+      {
+        findByOrganization: async () => [
+          { code: 'JT1', name: 'Payroll Analyst' },
+        ],
+      } as any,
+      {
+        findByOrganization: async () => [{ code: 'D1', name: 'Finance' }],
+      } as any,
     );
   });
 
@@ -408,7 +420,7 @@ describe('RequestsService', () => {
       // The letter needs HR's signature first.
       expect(done.status).toBe('awaiting_signatures');
       expect(done.issuedAt).toBeNull();
-      expect(done.document.tokens.today).toBeNull();
+      expect(done.document.tokens).toBeUndefined();
       expect(done.signatures).toMatchObject([
         { roleName: 'hr', isEmployee: false, status: 'pending' },
       ]);
@@ -446,7 +458,7 @@ describe('RequestsService', () => {
       );
       expect(signed).toMatchObject({ status: 'completed', dueAt: null });
       expect(signed.issuedAt).not.toBeNull();
-      expect(signed.document.tokens.today).not.toBeNull();
+      expect(signed.tokens.today).not.toBeNull();
       expect(signed.signatures[0]).toMatchObject({
         status: 'signed',
         signedBy: { userId: 'hradmin' },
@@ -471,8 +483,8 @@ describe('RequestsService', () => {
           documents: [
             {
               name: 'Proof of employment',
-              uploadedBy: 'Mavins',
-              type: 'pdf',
+              uploadedBy: 'hradmin',
+              type: 'employerIssuedDocuments',
               uploadDate: expect.any(Date),
               url: FILE.url,
             },
@@ -586,6 +598,102 @@ describe('RequestsService', () => {
 
       expect(done.issuedLetter.url).toBe(FILE.url);
       expect(filed).toEqual([]);
+    });
+
+    it('returns all ten tokens with display names, empty without a template', async () => {
+      const result: any = await send();
+      expect(result.tokens).toEqual({
+        employee_name: 'Ada Obi',
+        first_name: 'Ada',
+        last_name: 'Obi',
+        employee_id: 'FHR-1',
+        email: 'sub@x.com',
+        job_title: 'Payroll Analyst',
+        department: 'Finance',
+        employment_type: 'Employee',
+        request_id: 'RQ-001',
+        today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      });
+      expect(result.employee).toMatchObject({
+        department: 'Finance',
+        jobTitle: 'Payroll Analyst',
+      });
+
+      config.documentTemplateId = null;
+      const plain: any = await send();
+      expect(Object.keys(plain.tokens)).toHaveLength(10);
+      expect(Object.values(plain.tokens).every((v) => v === null)).toBe(true);
+    });
+
+    it('lets HR Admin approve and sign any step, recording who did it', async () => {
+      const { id }: any = await send();
+      await service.selfAccept(ORG, ess as any, id);
+
+      const open: any = await service.retrieve(
+        ORG,
+        admin('hradmin') as any,
+        id,
+      );
+      expect(open.availableActions).toEqual(
+        expect.arrayContaining(['approve', 'decline']),
+      );
+      const first: any = await service.approve(
+        ORG,
+        admin('hradmin') as any,
+        id,
+      );
+      expect(first.route.approvers[0]).toMatchObject({
+        status: 'approved',
+        actedBy: { userId: 'hradmin' },
+      });
+      await service.approve(ORG, admin('hradmin') as any, id);
+      const signed: any = await service.sign(
+        ORG,
+        admin('hradmin') as any,
+        {
+          requestId: id,
+          signature: { url: 'u' },
+          issuedFile: FILE,
+        } as any,
+      );
+      expect(signed.signatures[0].signedBy.userId).toBe('hradmin');
+      expect(signed.status).toBe('completed');
+
+      // Someone else without the role still cannot.
+      const other: any = await send();
+      await service.selfAccept(ORG, ess as any, other.id);
+      await expect(
+        service.approve(ORG, admin('money') as any, other.id),
+      ).rejects.toThrow();
+    });
+
+    it('returns the draft shape from save and from update', async () => {
+      const saved: any = await service.saveDraft(
+        ORG,
+        admin('hradmin') as any,
+        {
+          requestType: config.type,
+          employeeId: EMP,
+          values: [{ key: 'purpose', value: 'Visa' }],
+        } as any,
+      );
+      expect(saved).toMatchObject({
+        requestType: config.type,
+        values: [{ key: 'purpose', value: 'Visa' }],
+        employee: { employeeId: EMP },
+      });
+      const updated: any = await service.updateDraft(
+        ORG,
+        admin('hradmin') as any,
+        {
+          draftId: saved.id,
+          values: [{ key: 'purpose', value: 'Loan' }],
+        } as any,
+      );
+      expect(updated).toMatchObject({
+        id: saved.id,
+        values: [{ key: 'purpose', value: 'Loan' }],
+      });
     });
 
     it('lets the employee sign their own signature, in any order', async () => {
@@ -890,7 +998,8 @@ describe('RequestsService', () => {
       expect(await service.summary(ORG, admin('hradmin') as any)).toEqual({
         your: { total: 2 },
         employee: { total: 0 },
-        approvals: { total: 0, waiting: 0 },
+        // HR Admin can act on the in-review request whatever its step.
+        approvals: { total: 1, waiting: 1 },
       });
     });
 

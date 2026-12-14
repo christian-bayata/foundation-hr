@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -219,7 +219,18 @@ export class ApprovalChainPreviewDto {
   @IsEnum(RequestType)
   requestType: RequestType;
 
-  @IsEnum(RequestDirection)
+  // to_employee and from_employee are the same as outgoing and incoming.
+  @Transform(({ value }) =>
+    value === 'to_employee'
+      ? RequestDirection.OUTGOING
+      : value === 'from_employee'
+        ? RequestDirection.INCOMING
+        : value,
+  )
+  @IsIn([...Object.values(RequestDirection)], {
+    message:
+      'direction must be one of: to_employee, from_employee, outgoing, incoming, self_service',
+  })
   direction: RequestDirection;
 
   @IsOptional()

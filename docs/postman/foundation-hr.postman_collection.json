@@ -57,7 +57,36 @@
       "name": "Admin",
       "item": [
         {
-          "name": "Approve the final step and issue the letter with its PDF (no signatures needed)",
+          "name": "Retrieve a request with top-level tokens and display names",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/retrieve/single?requestId={{requestId}}",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "requests",
+                "retrieve",
+                "single"
+              ],
+              "query": [
+                {
+                  "key": "requestId",
+                  "value": "{{requestId}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Approve the current step as Owner or HR Admin, whatever its role",
           "request": {
             "method": "POST",
             "header": [
@@ -82,7 +111,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"note\": \"Approved\",\n  \"issuedFile\": {\n    \"url\": \"https://res.cloudinary.com/demo/raw/upload/RQ-004 Probation extension letter.pdf\",\n    \"publicId\": \"abc\"\n  }\n}",
+              "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"note\": \"Approved\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -92,7 +121,42 @@
           }
         },
         {
-          "name": "Sign the document as an admin and issue the letter when it is the last signature",
+          "name": "Decline the current step as Owner or HR Admin, whatever its role",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/decline",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "requests",
+                "decline"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"reason\": \"Missing information\",\n  \"message\": \"Please attach the signed review\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Sign any pending non-employee signature as Owner or HR Admin",
           "request": {
             "method": "POST",
             "header": [
@@ -127,31 +191,74 @@
           }
         },
         {
-          "name": "Retrieve a request with its issued letter (name and url)",
+          "name": "Update a request draft and get the full draft back",
           "request": {
-            "method": "GET",
+            "method": "PATCH",
             "header": [
               {
                 "key": "user-type",
                 "value": "admin"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
               }
             ],
             "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/retrieve/single?requestId={{requestId}}",
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/draft/update",
               "host": [
                 "{{FOUNDATION_HR_STAGING_URL}}"
               ],
               "path": [
                 "requests",
-                "retrieve",
-                "single"
-              ],
-              "query": [
-                {
-                  "key": "requestId",
-                  "value": "{{requestId}}"
-                }
+                "draft",
+                "update"
               ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"draftId\": \"{{draftId}}\",\n  \"requestType\": \"employment_agreement_amendment\",\n  \"employeeId\": \"{{employeeId}}\",\n  \"values\": [\n    {\n      \"key\": \"whatsChanging\",\n      \"value\": \"Salary\"\n    },\n    {\n      \"key\": \"effectiveFrom\",\n      \"value\": \"2027-01-01\"\n    },\n    {\n      \"key\": \"newValue\",\n      \"value\": 9600000\n    }\n  ],\n  \"attachments\": [\n    {\n      \"fileName\": \"Review.pdf\",\n      \"url\": \"https://example.com/Review.pdf\",\n      \"publicId\": \"abc\",\n      \"format\": \"pdf\",\n      \"size\": 120400\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Preview the approval chain using to_employee or from_employee as direction",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/approval-chain/preview",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "requests",
+                "approval-chain",
+                "preview"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"requestType\": \"employment_agreement_amendment\",\n  \"direction\": \"to_employee\",\n  \"employeeId\": \"{{employeeId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
           }
         }
@@ -161,71 +268,7 @@
       "name": "Employee self-service",
       "item": [
         {
-          "name": "Accept a request and issue the letter when nothing else is left (no approvers or signatures)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/self-service/accept",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "requests",
-                "self-service",
-                "accept"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"issuedFile\": {\n    \"url\": \"https://res.cloudinary.com/demo/raw/upload/RQ-004 Probation extension letter.pdf\",\n    \"publicId\": \"abc\"\n  }\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        },
-        {
-          "name": "Sign the document as the employee and issue the letter when it is the last signature",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/self-service/sign",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "requests",
-                "self-service",
-                "sign"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"signature\": {\n    \"url\": \"https://res.cloudinary.com/demo/image/upload/signature.png\",\n    \"publicId\": \"signature\"\n  },\n  \"issuedFile\": {\n    \"url\": \"https://res.cloudinary.com/demo/raw/upload/RQ-004 Probation extension letter.pdf\",\n    \"publicId\": \"abc\"\n  }\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        },
-        {
-          "name": "Retrieve one of my requests with its issued letter (name and url)",
+          "name": "Retrieve one of my requests with top-level tokens and display names",
           "request": {
             "method": "GET",
             "header": [],

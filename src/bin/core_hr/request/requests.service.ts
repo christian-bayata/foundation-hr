@@ -4,6 +4,8 @@ import type { CurrentUser as ICurrentUser } from '../../../common';
 import { AppResponse } from '../../../common/response/app-response';
 import { requestNudgeTemplate } from '../../../email/template/request-nudge.template';
 import { EmailService } from '../../../email/email.service';
+import { JobTitleRepository } from '../organization/repository/job-title.repository';
+import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
 import { OrganizationRepository } from '../organization/repository/organization.repository';
 import { SystemRole } from '../../generic/auth/enum/role.enum';
 import { UserRepository } from '../../generic/auth/repository/user.repository';
@@ -113,6 +115,10 @@ export class RequestsService {
     private readonly emailService: EmailService,
     @Inject(OrganizationRepository)
     private readonly organizationRepository: OrganizationRepository,
+    @Inject(JobTitleRepository)
+    private readonly jobTitleRepository: JobTitleRepository,
+    @Inject(OrganizationDepartmentRepository)
+    private readonly departmentRepository: OrganizationDepartmentRepository,
   ) {}
 
   // ---------------------------------------------------------------- admin
@@ -215,7 +221,7 @@ export class RequestsService {
       values: values as never,
       attachments: attachments as never,
     } as never);
-    return { id: String(record._id) };
+    return this.draftView(record);
   }
 
   async updateDraft(
@@ -236,11 +242,15 @@ export class RequestsService {
     draft.values = values as never;
     draft.attachments = attachments as never;
     await this.records.save(draft);
-    return { id: String(draft._id) };
+    return this.draftView(draft);
   }
 
   async getDraft(organizationId: string, user: ICurrentUser, draftId: string) {
     const draft = await this.ownDraftOrFail(organizationId, user, draftId);
+    return this.draftView(draft);
+  }
+
+  private async draftView(draft: RequestRecordDocument) {
     const employee = draft.employeeId
       ? await this.employeeRepository.findById(draft.employeeId)
       : null;
@@ -1140,7 +1150,6 @@ export class RequestsService {
           body: template.body ?? '',
           signatoryRoleIds: [...(template.signatoryRoleIds ?? [])],
           letterhead: settings.templatesConfig?.letterhead ?? null,
-          tokens: this.letterTokens(record, employee),
         } as never)
       : null;
     record.route = route
@@ -1325,14 +1334,25 @@ export class RequestsService {
         savedToEmployeeFile: settings.templatesConfig?.storeIssuedDocs ?? true,
       } as never;
       record.issuedAt = now;
-      record.document.tokens = {
-        ...(record.document.tokens ?? {}),
-        today: now.toISOString().slice(0, 10),
-      };
       this.log(record, RequestActivityKind.ISSUED, null, {
         target: record.document.name,
       });
     }
+  }
+
+  /** Who issued it: the raiser when HR sent it, the last approver otherwise. */
+  private issuedBy(record: RequestRecordDocument): string | null {
+    if (record.direction === RequestTypeDirection.TO_EMPLOYEE) {
+      return record.raisedBy?.name ?? null;
+    }
+    const approved = this.approvers(record)
+      .filter((step) => step.status === ApproverStatus.APPROVED && step.actedBy)
+      .sort(
+        (a, b) =>
+          new Date(a.actedAt ?? 0).getTime() -
+          new Date(b.actedAt ?? 0).getTime(),
+      );
+    return approved.at(-1)?.actedBy?.name ?? record.raisedBy?.name ?? null;
   }
 
   /** Puts the issued letter in the employee's documents, when the toggle was on. */
@@ -1353,8 +1373,9 @@ export class RequestsService {
     );
     const entry = {
       name: record.document?.name ?? file.name,
-      uploadedBy: organization?.name ?? 'Organization',
-      type: 'pdf',
+      uploadedBy: this.issuedBy(record) ?? organization?.name ?? 'Organization',
+      // The category the onboarding settings already use for employer letters.
+      type: 'employerIssuedDocuments',
       uploadDate: record.issuedAt ?? new Date(),
       url: file.url,
     };
@@ -1390,7 +1411,7 @@ export class RequestsService {
         (item) =>
           !item.isEmployee &&
           !!record.employeeId &&
-          this.approval.canActAs(actor, item.roleId, record.employeeId),
+          this.mayActOn(actor, item.roleId, record.employeeId),
       ) ?? null
     );
   }
@@ -1485,19 +1506,68 @@ export class RequestsService {
     return record;
   }
 
-  private letterTokens(record: RequestRecordDocument, employee: any) {
-    const snapshot = this.employeeSnapshot(employee);
+  /** Code to display-name lookups for the organization. */
+  private async names(organizationId: string) {
+    const [titles, departments] = await Promise.all([
+      this.jobTitleRepository.findByOrganization(organizationId, 'code name'),
+      this.departmentRepository.findByOrganization(organizationId),
+    ]);
     return {
-      employee_name: snapshot.employeeName ?? null,
-      first_name: employee.firstName ?? null,
-      last_name: employee.lastName ?? null,
-      employee_id: snapshot.employeeUniqueId ?? null,
-      email: snapshot.email ?? null,
-      job_title: snapshot.jobTitle ?? null,
-      department: snapshot.department ?? null,
-      employment_type: snapshot.employmentType ?? null,
-      request_id: record.requestNumber ?? null,
+      title: (code?: string | null) =>
+        (code && titles.find((item) => item.code === code)?.name) ||
+        code ||
+        null,
+      department: (code?: string | null) =>
+        (code && departments.find((item) => item.code === code)?.name) ||
+        code ||
+        null,
+    };
+  }
+
+  private employmentLabel(value?: string | null): string | null {
+    if (!value) return null;
+    const labels: Record<string, string> = {
+      employee: 'Employee',
+      contractor: 'Contractor',
+      full_time: 'Full-time',
+      part_time: 'Part-time',
+      intern: 'Intern',
+    };
+    return labels[value] ?? value;
+  }
+
+  /** The letter's merge values: always all ten keys, empty without a template. */
+  private tokensOf(
+    record: RequestRecordDocument,
+    names: Awaited<ReturnType<RequestsService['names']>>,
+  ) {
+    const empty = {
+      employee_name: null,
+      first_name: null,
+      last_name: null,
+      employee_id: null,
+      email: null,
+      job_title: null,
+      department: null,
+      employment_type: null,
+      request_id: null,
       today: null,
+    } as Record<string, string | null>;
+    const employee = record.employee;
+    if (!record.document || !employee) return empty;
+    const [first, ...rest] = (employee.employeeName ?? '').split(' ');
+    const sent = record.sentAt ?? record.raisedAt;
+    return {
+      employee_name: employee.employeeName ?? null,
+      first_name: first || null,
+      last_name: rest.join(' ') || null,
+      employee_id: employee.employeeUniqueId ?? null,
+      email: employee.email ?? null,
+      job_title: names.title(employee.jobTitle),
+      department: names.department(employee.department),
+      employment_type: this.employmentLabel(employee.employmentType),
+      request_id: record.requestNumber ?? null,
+      today: sent ? new Date(sent).toISOString().slice(0, 10) : null,
     };
   }
 
@@ -1591,8 +1661,17 @@ export class RequestsService {
       record.status === RequestStatus.IN_REVIEW &&
       !!step &&
       !!record.employeeId &&
-      this.approval.canActAs(actor, step.roleId, record.employeeId)
+      this.mayActOn(actor, step.roleId, record.employeeId)
     );
+  }
+
+  /** The Owner and HR Admin act on any step; others need the role and scope. */
+  private mayActOn(
+    actor: RequestActor,
+    roleId: string,
+    employeeId: string,
+  ): boolean {
+    return actor.isHrAdmin || this.approval.canActAs(actor, roleId, employeeId);
   }
 
   /**
@@ -1614,7 +1693,7 @@ export class RequestsService {
             ApproverStatus.APPROVED,
             ApproverStatus.DECLINED,
           ].includes(step.status) &&
-          this.approval.canActAs(actor, step.roleId, record.employeeId!),
+          this.mayActOn(actor, step.roleId, record.employeeId!),
       ) ||
       !!this.signableBy(record, actor, 'admin') ||
       (record.signatures ?? []).some(
@@ -1887,6 +1966,7 @@ export class RequestsService {
     actor: RequestActor,
     mode: Mode,
   ) {
+    const names = await this.names(record.organizationId);
     return {
       id: String(record._id),
       requestNumber: record.requestNumber ?? null,
@@ -1901,11 +1981,14 @@ export class RequestsService {
             employeeName: record.employee.employeeName,
             email: record.employee.email,
             employeeUniqueId: record.employee.employeeUniqueId,
-            department: record.employee.department,
-            jobTitle: record.employee.jobTitle,
-            employmentType: record.employee.employmentType,
+            department: names.department(record.employee.department),
+            jobTitle: names.title(record.employee.jobTitle),
+            employmentType: this.employmentLabel(
+              record.employee.employmentType,
+            ),
           }
         : null,
+      tokens: this.tokensOf(record, names),
       raisedBy: {
         userId: record.raisedBy?.userId ?? null,
         name: record.raisedBy?.name ?? null,
@@ -1948,7 +2031,6 @@ export class RequestsService {
             body: record.document.body,
             signatoryRoleIds: [...record.document.signatoryRoleIds],
             letterhead: record.document.letterhead ?? null,
-            tokens: record.document.tokens ?? null,
           }
         : null,
       signatures: (record.signatures ?? []).map((item) =>

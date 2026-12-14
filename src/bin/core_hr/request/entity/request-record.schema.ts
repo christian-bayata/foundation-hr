@@ -152,10 +152,6 @@ export class RecordDocumentSnapshot {
 
   @Prop({ type: String, default: null })
   letterhead: string | null;
-
-  // The letter's merge values. `today` is filled when the letter is issued.
-  @Prop({ type: Object, default: null })
-  tokens: Record<string, string | null> | null;
 }
 
 @Schema({ _id: false })
