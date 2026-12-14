@@ -1571,6 +1571,15 @@ export class RequestsService {
     };
   }
 
+  /** The employee step is only ever skipped because the type is restricted. */
+  private employeeAutoReason(
+    record: RequestRecordDocument,
+  ): 'restricted' | null {
+    return record.employeeStep?.status === EmployeeStepStatus.AUTO
+      ? 'restricted'
+      : null;
+  }
+
   private issuedLetter(record: RequestRecordDocument) {
     if (!record.issuedAt || !record.document) return null;
     return {
@@ -1933,7 +1942,10 @@ export class RequestsService {
           }
         : null,
       employeeStep: record.employeeStep
-        ? { status: record.employeeStep.status }
+        ? {
+            status: record.employeeStep.status,
+            autoReason: this.employeeAutoReason(record),
+          }
         : null,
       availableActions: this.availableActions(record, actor, mode),
       sentAt: this.iso(record.sentAt),
@@ -2020,6 +2032,7 @@ export class RequestsService {
       employeeStep: record.employeeStep
         ? {
             status: record.employeeStep.status,
+            autoReason: this.employeeAutoReason(record),
             actedAt: this.iso(record.employeeStep.actedAt),
             message: record.employeeStep.message ?? null,
           }

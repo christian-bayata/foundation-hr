@@ -272,6 +272,7 @@ describe('RequestsService', () => {
   describe('send', () => {
     it('waits for the employee and takes the snapshots', async () => {
       const result: any = await send();
+      expect(result.employeeStep.autoReason).toBeNull();
 
       expect(result).toMatchObject({
         status: 'awaiting_employee',
@@ -775,7 +776,10 @@ describe('RequestsService', () => {
 
       const result: any = await send();
 
-      expect(result.employeeStep.status).toBe('auto');
+      expect(result.employeeStep).toMatchObject({
+        status: 'auto',
+        autoReason: 'restricted',
+      });
       expect(result.status).toBe('in_review');
       expect(statuses(result)).toEqual(['current', 'pending']);
       expect(dispatch).not.toHaveBeenCalledWith(
