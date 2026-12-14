@@ -143,6 +143,11 @@ describe('RequestsService', () => {
           stored.push(record);
           return record;
         },
+        build: (data: any) => {
+          const record = document(data);
+          stored.push(record);
+          return record;
+        },
         findById: async (id: string) =>
           stored.find((r) => r._id === id) ?? null,
         findAll: async (where: any) =>
@@ -232,28 +237,51 @@ describe('RequestsService', () => {
       });
     });
 
-    it('turns a draft into the request, with the same id', async () => {
+    it('creates a new request from the body, leaving the draft alone', async () => {
       const { id } = await service.saveDraft(
         ORG,
         admin('hradmin') as any,
         {
           requestType: config.type,
+          values: [{ key: 'purpose', value: 'Visa' }],
         } as any,
       );
       const result: any = await service.send(
         ORG,
         admin('hradmin') as any,
         {
-          draftId: id,
           requestType: config.type,
           employeeId: EMP,
           values: [{ key: 'purpose', value: 'Visa' }],
         } as any,
       );
 
-      expect(result.id).toBe(id);
+      expect(result.id).not.toBe(id);
       expect(result.status).toBe('awaiting_employee');
-      expect(stored).toHaveLength(1);
+      expect(stored).toHaveLength(2);
+      expect(stored.find((r) => r._id === id).status).toBe('draft');
+    });
+
+    it('saves a draft with any known key, even incomplete, but not unknown keys', async () => {
+      await expect(
+        service.saveDraft(
+          ORG,
+          admin('hradmin') as any,
+          {
+            requestType: config.type,
+            values: [{ key: 'nope', value: 'x' }],
+          } as any,
+        ),
+      ).rejects.toThrow('not a field');
+      const { id } = await service.saveDraft(
+        ORG,
+        admin('hradmin') as any,
+        {
+          requestType: config.type,
+          values: [{ key: 'purpose', value: 'Visa' }],
+        } as any,
+      );
+      expect(stored.find((r) => r._id === id).values[0].key).toBe('purpose');
     });
 
     it.each([
@@ -428,6 +456,9 @@ describe('RequestsService', () => {
         'admin',
       );
       expect(result.status).toBe('withdrawn');
+      expect(stored.find((r) => r._id === id).employeeStep.status).toBe(
+        'pending',
+      );
       await expect(
         service.withdraw(ORG, admin('hradmin') as any, id, 'admin'),
       ).rejects.toThrow();

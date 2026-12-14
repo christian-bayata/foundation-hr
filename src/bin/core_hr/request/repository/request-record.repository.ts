@@ -19,6 +19,11 @@ export class RequestRecordRepository {
     return this.model.create(data);
   }
 
+  /** A new document that is not saved yet. */
+  build(data: Partial<RequestRecord>): RequestRecordDocument {
+    return new this.model(data);
+  }
+
   findById(id: string): Promise<RequestRecordDocument | null> {
     return this.model.findById(id).exec();
   }

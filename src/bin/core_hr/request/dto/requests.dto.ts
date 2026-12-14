@@ -71,12 +71,6 @@ class RequestBodyDto {
 }
 
 export class SendRequestDto extends RequestBodyDto {
-  // The draft that becomes the request.
-  @IsOptional()
-  @IsString()
-  @IsNotEmpty()
-  draftId?: string;
-
   @IsString()
   @IsNotEmpty()
   requestType: string;

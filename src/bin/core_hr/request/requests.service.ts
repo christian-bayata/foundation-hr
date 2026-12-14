@@ -150,10 +150,7 @@ export class RequestsService {
       this.fail('Only the employee can raise this request type.');
     }
 
-    const draft = dto.draftId
-      ? await this.ownDraftOrFail(organizationId, user, dto.draftId)
-      : null;
-    const employeeId = dto.employeeId ?? draft?.employeeId ?? null;
+    const employeeId = dto.employeeId ?? null;
     if (!employeeId) this.fail('Choose the employee this request is about.');
     const employee = await this.employeeOrFail(organizationId, employeeId!);
 
@@ -164,13 +161,11 @@ export class RequestsService {
     const attachments = this.checkAttachments(config, dto.attachments ?? []);
     const person = await this.adminPerson(user);
 
-    const record =
-      draft ??
-      (await this.records.create({
-        organizationId,
-        raisedBy: person,
-        raisedByEmployee: false,
-      } as never));
+    const record = this.records.build({
+      organizationId,
+      raisedBy: person,
+      raisedByEmployee: false,
+    } as never);
     await this.launch(record, {
       config,
       employee,
@@ -389,6 +384,15 @@ export class RequestsService {
     const person = await this.person(user, mode);
     record.status = RequestStatus.WITHDRAWN;
     record.dueAt = null;
+    // Nothing waits on anyone any more: the current step goes back to pending.
+    if (record.employeeStep?.status === EmployeeStepStatus.CURRENT) {
+      record.employeeStep.status = EmployeeStepStatus.PENDING;
+    } else {
+      const current = this.approvers(record).find(
+        (step) => step.status === ApproverStatus.CURRENT,
+      );
+      if (current) current.status = ApproverStatus.PENDING;
+    }
     this.log(record, RequestActivityKind.WITHDRAWN, person);
     await this.persist(record);
 
@@ -553,7 +557,7 @@ export class RequestsService {
     const attachments = this.checkAttachments(config, dto.attachments ?? []);
     const person = this.employeePerson(employee);
 
-    const record = await this.records.create({
+    const record = this.records.build({
       organizationId,
       raisedBy: person,
       raisedByEmployee: true,
@@ -805,10 +809,16 @@ export class RequestsService {
   }
 
   private fieldsOf(config: RequestTypeConfig): StoredFormField[] {
-    return (
-      (config.fields as StoredFormField[] | undefined) ??
-      defaultFieldsFor(config.type)
-    );
+    const stored = config.fields as StoredFormField[] | undefined;
+    if (!stored) return defaultFieldsFor(config.type);
+    // Plain copies: stored fields are Mongoose subdocuments, which do not spread.
+    return stored.map((field) => ({
+      key: field.key,
+      label: field.label,
+      type: field.type,
+      required: field.required,
+      options: field.options ? [...field.options] : undefined,
+    })) as StoredFormField[];
   }
 
   private async employeeOrFail(organizationId: string, employeeId: string) {
@@ -929,10 +939,38 @@ export class RequestsService {
         this.fail(`"${item.key}" is sent more than once.`);
       seen.add(item.key);
     }
+    if (!complete) {
+      // A draft only needs each key to exist on the type.
+      const known = new Set(fields.map((field) => field.key));
+      const unknown = values.filter((item) => !known.has(item.key));
+      if (unknown.length > 0) {
+        this.fail(
+          unknown
+            .map((item) => `"${item.key}" is not a field of this request.`)
+            .join(' '),
+        );
+      }
+      return fields.flatMap((field) => {
+        const item = values.find((entry) => entry.key === field.key);
+        const empty =
+          !item ||
+          item.value === undefined ||
+          item.value === null ||
+          item.value === '';
+        return empty
+          ? []
+          : [
+              {
+                key: field.key,
+                label: field.label,
+                type: field.type,
+                value: item!.value,
+              },
+            ];
+      });
+    }
     const cleaned = validateDetails(
-      complete
-        ? fields
-        : fields.map((field) => ({ ...field, required: false })),
+      fields,
       Object.fromEntries(values.map((item) => [item.key, item.value])),
     );
     return fields
