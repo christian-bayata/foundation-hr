@@ -197,8 +197,8 @@ class ListQueryDto {
 
 export class ListRequestsQueryDto extends ListQueryDto {
   @IsOptional()
-  @IsIn(['your', 'employee'])
-  scope?: 'your' | 'employee';
+  @IsIn(['your', 'employee', 'approvals'])
+  scope?: 'your' | 'employee' | 'approvals';
 
   // Only requests this admin can act on right now.
   @IsOptional()

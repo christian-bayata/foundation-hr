@@ -711,7 +711,54 @@ describe('RequestsService', () => {
       expect(await service.summary(ORG, admin('hradmin') as any)).toEqual({
         your: { total: 2 },
         employee: { total: 0 },
+        approvals: { total: 0, waiting: 0 },
       });
+    });
+
+    it('lists what waits on me or I already acted on, in both directions', async () => {
+      const { id }: any = await send();
+      const none: any = await service.list(
+        ORG,
+        admin('boss') as any,
+        { scope: 'approvals' } as any,
+      );
+      expect(none.count).toBe(0);
+
+      await service.selfAccept(ORG, ess as any, id);
+      const waiting: any = await service.list(
+        ORG,
+        admin('boss') as any,
+        { scope: 'approvals', myTurn: true } as any,
+      );
+      expect(waiting.data[0].availableActions).toEqual([
+        'view',
+        'approve',
+        'decline',
+      ]);
+      expect(
+        (await service.summary(ORG, admin('boss') as any)).approvals,
+      ).toEqual({ total: 1, waiting: 1 });
+
+      const notReached: any = await service.list(
+        ORG,
+        admin('money') as any,
+        { scope: 'approvals' } as any,
+      );
+      expect(notReached.count).toBe(0);
+
+      await service.approve(ORG, admin('boss') as any, id);
+      const history: any = await service.list(
+        ORG,
+        admin('boss') as any,
+        { scope: 'approvals' } as any,
+      );
+      const turn: any = await service.list(
+        ORG,
+        admin('boss') as any,
+        { scope: 'approvals', myTurn: true } as any,
+      );
+      expect(history.count).toBe(1);
+      expect(turn.count).toBe(0);
     });
 
     it('shows employee-raised requests to approvers who can act on them', async () => {

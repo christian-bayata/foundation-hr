@@ -133,13 +133,19 @@ export class RequestsService {
 
   async summary(organizationId: string, user: ICurrentUser) {
     const actor = await this.approval.actor(organizationId, user);
-    const [your, employee] = await Promise.all([
+    const [your, employee, approvals] = await Promise.all([
       this.scopeRecords(organizationId, user, actor, 'your', {}),
       this.scopeRecords(organizationId, user, actor, 'employee', {}),
+      this.scopeRecords(organizationId, user, actor, 'approvals', {}),
     ]);
     return {
       your: { total: your.length },
       employee: { total: employee.length },
+      approvals: {
+        total: approvals.length,
+        waiting: approvals.filter((record) => this.canAct(actor, record))
+          .length,
+      },
     };
   }
 
@@ -1267,6 +1273,28 @@ export class RequestsService {
     );
   }
 
+  /**
+   * The person is an approver on the route: their step is current, or they
+   * already approved or declined it. Steps the route has not reached are out.
+   */
+  private isApproverOn(
+    record: RequestRecordDocument,
+    actor: RequestActor,
+  ): boolean {
+    if (record.status === RequestStatus.DRAFT || !record.employeeId) {
+      return false;
+    }
+    return this.approvers(record).some(
+      (step) =>
+        [
+          ApproverStatus.CURRENT,
+          ApproverStatus.APPROVED,
+          ApproverStatus.DECLINED,
+        ].includes(step.status) &&
+        this.approval.canActAs(actor, step.roleId, record.employeeId!),
+    );
+  }
+
   private canWithdraw(
     record: RequestRecordDocument,
     actor: RequestActor,
@@ -1356,11 +1384,18 @@ export class RequestsService {
     organizationId: string,
     user: ICurrentUser,
     actor: RequestActor,
-    scope: 'your' | 'employee',
+    scope: 'your' | 'employee' | 'approvals',
     query: { status?: RequestStatus; requestType?: string; search?: string },
   ): Promise<RequestRecordDocument[]> {
     const where: Record<string, unknown> = { organizationId };
-    if (scope === 'your') {
+    if (scope === 'approvals') {
+      where.status = { $ne: RequestStatus.DRAFT };
+      if (!actor.isHrAdmin) {
+        where['route.approvers.roleId'] = {
+          $in: actor.roles.map((role) => role.id),
+        };
+      }
+    } else if (scope === 'your') {
       where['raisedBy.userId'] = user.userId;
       where.raisedByEmployee = false;
     } else {
@@ -1378,7 +1413,9 @@ export class RequestsService {
     const rows = await this.records.findAll(where as Where);
     const visible: RequestRecordDocument[] = [];
     for (const record of rows) {
-      if (await this.canView(record, actor, 'admin')) visible.push(record);
+      if (!(await this.canView(record, actor, 'admin'))) continue;
+      if (scope === 'approvals' && !this.isApproverOn(record, actor)) continue;
+      visible.push(record);
     }
     return visible;
   }
