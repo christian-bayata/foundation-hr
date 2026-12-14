@@ -21,6 +21,7 @@ import { SystemRole } from '../../generic/auth/enum/role.enum';
 import { ApprovalChainPreviewDto } from './dto/request-flow.dto';
 import {
   ApproveRequestDto,
+  SignRequestDto,
   DeclineRequestDto,
   DraftIdQueryDto,
   ListRequestsQueryDto,
@@ -182,6 +183,18 @@ export class RequestsController {
       dto.note,
     );
     return AppResponse.success('Request approved successfully', 200, data);
+  }
+
+  @Post('sign')
+  @Roles(...ADMIN_ROLES)
+  @HttpCode(HttpStatus.OK)
+  async sign(@CurrentUser() user: ICurrentUser, @Body() dto: SignRequestDto) {
+    const data = await this.requestsService.sign(
+      user.organizationId!,
+      user,
+      dto,
+    );
+    return AppResponse.success('Request signed successfully', 200, data);
   }
 
   @Post('decline')
@@ -347,6 +360,18 @@ export class RequestsSelfServiceController {
       dto.requestId,
     );
     return AppResponse.success('Request accepted successfully', 200, data);
+  }
+
+  @Post('sign')
+  @Roles(...ALL_ROLES)
+  @HttpCode(HttpStatus.OK)
+  async sign(@CurrentUser() user: ICurrentUser, @Body() dto: SignRequestDto) {
+    const data = await this.requestsService.selfSign(
+      user.organizationId!,
+      user,
+      dto,
+    );
+    return AppResponse.success('Request signed successfully', 200, data);
   }
 
   @Post('query')

@@ -2,6 +2,7 @@ export enum RequestStatus {
   DRAFT = 'draft',
   AWAITING_EMPLOYEE = 'awaiting_employee',
   IN_REVIEW = 'in_review',
+  AWAITING_SIGNATURES = 'awaiting_signatures',
   QUERIED = 'queried',
   COMPLETED = 'completed',
   DECLINED = 'declined',
@@ -13,6 +14,12 @@ export enum ApproverStatus {
   CURRENT = 'current',
   APPROVED = 'approved',
   DECLINED = 'declined',
+  AUTO = 'auto',
+}
+
+export enum SignatureStatus {
+  PENDING = 'pending',
+  SIGNED = 'signed',
   AUTO = 'auto',
 }
 
@@ -36,6 +43,7 @@ export enum RequestActivityKind {
   NUDGED = 'nudged',
   ISSUED = 'issued',
   AUTO_MARKED = 'auto_marked',
+  SIGNED = 'signed',
 }
 
 export const DECLINE_REASONS = [
@@ -49,5 +57,6 @@ export const DECLINE_REASONS = [
 export const OPEN_STATUSES: RequestStatus[] = [
   RequestStatus.AWAITING_EMPLOYEE,
   RequestStatus.IN_REVIEW,
+  RequestStatus.AWAITING_SIGNATURES,
   RequestStatus.QUERIED,
 ];

@@ -129,6 +129,22 @@ export class RequestIdDto {
   requestId: string;
 }
 
+export class SignatureImageDto {
+  @IsString()
+  @IsNotEmpty()
+  url: string;
+
+  @IsOptional()
+  @IsString()
+  publicId?: string;
+}
+
+export class SignRequestDto extends RequestIdDto {
+  @ValidateNested()
+  @Type(() => SignatureImageDto)
+  signature: SignatureImageDto;
+}
+
 export class ApproveRequestDto extends RequestIdDto {
   @IsOptional()
   @IsString()

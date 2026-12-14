@@ -37,6 +37,19 @@ const ess = {
 /** Just enough of a query to find what the service looks for. */
 const matches = (record: any, where: Record<string, any>): boolean =>
   Object.entries(where).every(([path, expected]) => {
+    if (path === '$or') {
+      return (expected as any[]).some((part) => matches(record, part));
+    }
+    if (path.startsWith('signatures.')) {
+      return (record.signatures ?? []).some((item: any) =>
+        (expected.$in ?? []).includes(item[path.split('.')[1]]),
+      );
+    }
+    if (path === 'document.signatoryRoleIds') {
+      return (record.document?.signatoryRoleIds ?? []).some((id: string) =>
+        (expected.$in ?? []).includes(id),
+      );
+    }
     const value = path
       .split('.')
       .reduce((item: any, key) => item?.[key], record);
@@ -62,6 +75,7 @@ describe('RequestsService', () => {
   let visibleTo: string[];
   let emailsOn: boolean;
   let config: any;
+  let signatories: string[];
   let dispatch: jest.Mock<any>;
   let email: jest.Mock<any>;
   const employees: Record<string, any> = {
@@ -93,6 +107,7 @@ describe('RequestsService', () => {
     ];
     visibleTo = ['approvers', 'employee'];
     emailsOn = true;
+    signatories = ['hr'];
     dispatch = jest.fn<any>();
     email = jest.fn<any>();
     config = {
@@ -174,7 +189,7 @@ describe('RequestsService', () => {
               id: 't1',
               name: 'Proof of employment',
               body: 'Dear {{first_name}}',
-              signatoryRoleIds: ['hr'],
+              signatoryRoleIds: signatories,
             },
           ],
           reminderPolicy: { slaWorkingDays: 3, notifyRequester: 'every' },
@@ -361,16 +376,51 @@ describe('RequestsService', () => {
       expect(statuses(first)).toEqual(['approved', 'current']);
 
       const done: any = await service.approve(ORG, admin('money') as any, id);
-      expect(done).toMatchObject({ status: 'completed', dueAt: null });
-      expect(done.issuedAt).not.toBeNull();
+      // The letter needs HR's signature first.
+      expect(done.status).toBe('awaiting_signatures');
+      expect(done.issuedAt).toBeNull();
+      expect(done.document.tokens.today).toBeNull();
+      expect(done.signatures).toMatchObject([
+        { roleName: 'hr', isEmployee: false, status: 'pending' },
+      ]);
       expect(done.availableActions).toContain('view_document');
-      expect(done.activity.map((entry: any) => entry.type)).toEqual([
+      expect(done.availableActions).not.toContain('withdraw');
+
+      await expect(
+        service.sign(
+          ORG,
+          admin('boss') as any,
+          {
+            requestId: id,
+            signature: { url: 'u' },
+          } as any,
+        ),
+      ).rejects.toThrow();
+      const signed: any = await service.sign(
+        ORG,
+        admin('hradmin') as any,
+        {
+          requestId: id,
+          signature: { url: 'https://x/sig.png', publicId: 'abc' },
+        } as any,
+      );
+      expect(signed).toMatchObject({ status: 'completed', dueAt: null });
+      expect(signed.issuedAt).not.toBeNull();
+      expect(signed.document.tokens.today).not.toBeNull();
+      expect(signed.signatures[0]).toMatchObject({
+        status: 'signed',
+        signedBy: { userId: 'hradmin' },
+        image: { url: 'https://x/sig.png', publicId: 'abc' },
+      });
+      expect(signed.activity.map((entry: any) => entry.type)).toEqual([
         'sent',
         'accepted',
         'approved',
         'approved',
+        'signed',
         'issued',
       ]);
+      expect(signed.activity[4].target).toBe('hr');
     });
 
     it('lets only someone who can act on the current step approve', async () => {
@@ -439,8 +489,53 @@ describe('RequestsService', () => {
 
       const result: any = await service.selfAccept(ORG, ess as any, id);
 
+      expect(result.status).toBe('awaiting_signatures');
+      expect(result.issuedAt).toBeNull();
+    });
+
+    it('completes on the last approval when the template needs no signature', async () => {
+      signatories = [];
+      config.routeId = null;
+      const { id }: any = await send();
+
+      const result: any = await service.selfAccept(ORG, ess as any, id);
+
       expect(result.status).toBe('completed');
+      expect(result.signatures).toEqual([]);
       expect(result.issuedAt).not.toBeNull();
+    });
+
+    it('lets the employee sign their own signature, in any order', async () => {
+      signatories = ['staff', 'hr'];
+      config.routeId = null;
+      const { id }: any = await send();
+      await service.selfAccept(ORG, ess as any, id);
+
+      const own: any = await service.selfRetrieve(ORG, ess as any, id);
+      expect(own.availableActions).toContain('sign');
+      expect(own.signatures.map((item: any) => item.isEmployee)).toEqual([
+        true,
+        false,
+      ]);
+      await service.sign(
+        ORG,
+        admin('hradmin') as any,
+        {
+          requestId: id,
+          signature: { url: 'u' },
+        } as any,
+      );
+      const done: any = await service.selfSign(
+        ORG,
+        ess as any,
+        {
+          requestId: id,
+          signature: { url: 'u2' },
+        } as any,
+      );
+
+      expect(done.status).toBe('completed');
+      expect(done.signatures[0].signedBy.userId).toBe(EMP);
     });
 
     it('lets the raiser withdraw, but only while it is open', async () => {
@@ -477,7 +572,7 @@ describe('RequestsService', () => {
       const done: any = await service.selfAccept(ORG, ess as any, id);
 
       expect(statuses(done)).toEqual(['auto', 'auto']);
-      expect(done.status).toBe('completed');
+      expect(done.status).toBe('awaiting_signatures');
       expect(
         done.activity.filter((e: any) => e.type === 'auto_marked'),
       ).toHaveLength(2);
@@ -713,6 +808,22 @@ describe('RequestsService', () => {
         employee: { total: 0 },
         approvals: { total: 0, waiting: 0 },
       });
+    });
+
+    it("counts a signature that waits on me, and the employee's own", async () => {
+      config.routeId = null;
+      const { id }: any = await send();
+      await service.selfAccept(ORG, ess as any, id);
+
+      const summary: any = await service.summary(ORG, admin('hradmin') as any);
+      const turn: any = await service.list(
+        ORG,
+        admin('hradmin') as any,
+        { scope: 'approvals', myTurn: true } as any,
+      );
+      expect(summary.approvals).toEqual({ total: 1, waiting: 1 });
+      expect(turn.data[0].availableActions).toContain('sign');
+      expect(turn.data[0].signatures[0].status).toBe('pending');
     });
 
     it('lists what waits on me or I already acted on, in both directions', async () => {

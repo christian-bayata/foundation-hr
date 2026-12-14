@@ -1,0 +1,346 @@
+{
+  "info": {
+    "name": "Foundation HR",
+    "description": "Most recent endpoints. Run 'Log in' first; it saves the access token.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Log in and save the access token",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const data = pm.response.json().data || {};",
+              "const auth = data.employeeAuth || data.adminAuth;",
+              "if (auth) { pm.environment.set('0_AUTH', auth.accessToken); }"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{FOUNDATION_HR_STAGING_URL}}/auth/login",
+          "host": [
+            "{{FOUNDATION_HR_STAGING_URL}}"
+          ],
+          "path": [
+            "auth",
+            "login"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Admin",
+      "item": [
+        {
+          "name": "Retrieve requests waiting on my approval or signature (Needs your approval tab)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/retrieve/all?scope=approvals&myTurn=true",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "requests",
+                "retrieve",
+                "all"
+              ],
+              "query": [
+                {
+                  "key": "scope",
+                  "value": "approvals"
+                },
+                {
+                  "key": "myTurn",
+                  "value": "true"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Retrieve all requests that are awaiting signatures",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/retrieve/all?scope=employee&status=awaiting_signatures",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "requests",
+                "retrieve",
+                "all"
+              ],
+              "query": [
+                {
+                  "key": "scope",
+                  "value": "employee"
+                },
+                {
+                  "key": "status",
+                  "value": "awaiting_signatures"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Retrieve a request with its signatures, document and activity",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/retrieve/single?requestId={{requestId}}",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "requests",
+                "retrieve",
+                "single"
+              ],
+              "query": [
+                {
+                  "key": "requestId",
+                  "value": "{{requestId}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Sign the document of a request as an admin holding a signatory role",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/sign",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "requests",
+                "sign"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"signature\": {\n    \"url\": \"https://res.cloudinary.com/demo/image/upload/signature.png\",\n    \"publicId\": \"signature\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Nudge everyone who still has a signature pending on a request",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/nudge",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "requests",
+                "nudge"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"requestId\": \"{{requestId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Employee self-service",
+      "item": [
+        {
+          "name": "Retrieve my requests that are awaiting signatures as an employee",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/self-service/retrieve/all?status=awaiting_signatures",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "requests",
+                "self-service",
+                "retrieve",
+                "all"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "awaiting_signatures"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Retrieve one of my requests with its signatures and document",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/self-service/retrieve/single?requestId={{requestId}}",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "requests",
+                "self-service",
+                "retrieve",
+                "single"
+              ],
+              "query": [
+                {
+                  "key": "requestId",
+                  "value": "{{requestId}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Sign the document of a request as the employee it is about",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/self-service/sign",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "requests",
+                "self-service",
+                "sign"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"signature\": {\n    \"url\": \"https://res.cloudinary.com/demo/image/upload/signature.png\",\n    \"publicId\": \"signature\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{0_AUTH}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "email",
+      "value": ""
+    },
+    {
+      "key": "password",
+      "value": ""
+    },
+    {
+      "key": "employeeId",
+      "value": ""
+    },
+    {
+      "key": "requestId",
+      "value": ""
+    },
+    {
+      "key": "draftId",
+      "value": ""
+    }
+  ]
+}

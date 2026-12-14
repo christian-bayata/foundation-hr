@@ -5,6 +5,7 @@ import {
   EmployeeStepStatus,
   RequestActivityKind,
   RequestStatus,
+  SignatureStatus,
 } from '../enum/request-record.enum';
 
 export type RequestRecordDocument = RequestRecord & Document;
@@ -148,6 +149,41 @@ export class RecordDocumentSnapshot {
 
   @Prop({ type: [String], default: [] })
   signatoryRoleIds: string[];
+
+  @Prop({ type: String, default: null })
+  letterhead: string | null;
+
+  // The letter's merge values. `today` is filled when the letter is issued.
+  @Prop({ type: Object, default: null })
+  tokens: Record<string, string | null> | null;
+}
+
+@Schema({ _id: false })
+export class RecordSignature {
+  @Prop({ type: String, required: true })
+  roleId: string;
+
+  @Prop({ type: String, required: true })
+  roleName: string;
+
+  @Prop({ type: Boolean, default: false })
+  isEmployee: boolean;
+
+  @Prop({
+    type: String,
+    enum: Object.values(SignatureStatus),
+    default: SignatureStatus.PENDING,
+  })
+  status: SignatureStatus;
+
+  @Prop({ type: RecordPerson, default: null })
+  signedBy: RecordPerson | null;
+
+  @Prop({ type: Date, default: null })
+  signedAt: Date | null;
+
+  @Prop({ type: Object, default: null })
+  image: { url: string; publicId: string | null } | null;
 }
 
 @Schema({ _id: false })
@@ -232,6 +268,9 @@ export class RequestRecord {
 
   @Prop({ type: RecordDocumentSnapshot, default: null })
   document: RecordDocumentSnapshot | null;
+
+  @Prop({ type: [RecordSignature], default: [] })
+  signatures: RecordSignature[];
 
   @Prop({ type: Date, default: null })
   issuedAt: Date | null;

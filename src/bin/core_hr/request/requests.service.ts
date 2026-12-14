@@ -22,6 +22,7 @@ import {
   RequestAttachmentInputDto,
   RequestValueDto,
   ResendRequestDto,
+  SignRequestDto,
   SaveRequestDraftDto,
   SelfServiceSendDto,
   SendRequestDto,
@@ -31,6 +32,7 @@ import { RunReminderDto } from './dto/request-flow.dto';
 import { RequestTypeConfig } from './entity/request-flow.schema';
 import {
   RecordApprover,
+  RecordSignature,
   RequestAutoReason,
   RequestRecordDocument,
 } from './entity/request-record.schema';
@@ -40,6 +42,7 @@ import {
   OPEN_STATUSES,
   RequestActivityKind,
   RequestStatus,
+  SignatureStatus,
 } from './enum/request-record.enum';
 import { defaultFieldsFor, validateDetails } from './form/request-fields';
 import type { StoredFormField } from './form/request-fields';
@@ -126,7 +129,7 @@ export class RequestsService {
     );
 
     if (query.myTurn) {
-      rows = rows.filter((record) => this.canAct(actor, record));
+      rows = rows.filter((record) => this.waitingOn(actor, record));
     }
     return this.page(rows, query, actor, 'admin');
   }
@@ -143,7 +146,7 @@ export class RequestsService {
       employee: { total: employee.length },
       approvals: {
         total: approvals.length,
-        waiting: approvals.filter((record) => this.canAct(actor, record))
+        waiting: approvals.filter((record) => this.waitingOn(actor, record))
           .length,
       },
     };
@@ -326,6 +329,54 @@ export class RequestsService {
     return this.detail(record, actor, 'admin');
   }
 
+  async sign(organizationId: string, user: ICurrentUser, dto: SignRequestDto) {
+    const actor = await this.approval.actor(organizationId, user);
+    const record = await this.loadVisible(
+      organizationId,
+      dto.requestId,
+      actor,
+      'admin',
+    );
+    const signature = this.signableBy(record, actor, 'admin');
+    if (!signature) {
+      this.fail('You cannot sign this request.', HttpStatus.FORBIDDEN);
+    }
+    await this.applySignature(
+      record,
+      signature!,
+      await this.adminPerson(user),
+      dto,
+      user,
+    );
+    return this.detail(record, actor, 'admin');
+  }
+
+  async selfSign(
+    organizationId: string,
+    user: ICurrentUser,
+    dto: SignRequestDto,
+  ) {
+    const actor = await this.approval.actor(organizationId, user);
+    const record = await this.loadVisible(
+      organizationId,
+      dto.requestId,
+      actor,
+      'ess',
+    );
+    const signature = this.signableBy(record, actor, 'ess');
+    if (!signature) {
+      this.fail('You cannot sign this request.', HttpStatus.FORBIDDEN);
+    }
+    await this.applySignature(
+      record,
+      signature!,
+      await this.person(user, 'ess'),
+      dto,
+      user,
+    );
+    return this.detail(record, actor, 'ess');
+  }
+
   async decline(
     organizationId: string,
     user: ICurrentUser,
@@ -422,9 +473,11 @@ export class RequestsService {
     );
     if (
       !this.isRaiser(record, actor) ||
-      ![RequestStatus.AWAITING_EMPLOYEE, RequestStatus.IN_REVIEW].includes(
-        record.status,
-      )
+      ![
+        RequestStatus.AWAITING_EMPLOYEE,
+        RequestStatus.IN_REVIEW,
+        RequestStatus.AWAITING_SIGNATURES,
+      ].includes(record.status)
     ) {
       this.fail('You cannot nudge this request.', HttpStatus.FORBIDDEN);
     }
@@ -480,6 +533,14 @@ export class RequestsService {
       step.actedAt = null;
       step.note = null;
     }
+    for (const signature of record.signatures ?? []) {
+      if (signature.status === SignatureStatus.SIGNED) {
+        signature.status = SignatureStatus.PENDING;
+        signature.signedBy = null;
+        signature.signedAt = null;
+        signature.image = null;
+      }
+    }
     record.status = RequestStatus.AWAITING_EMPLOYEE;
     record.dueAt = await this.dueDate(organizationId, new Date());
     this.log(record, RequestActivityKind.RESENT, await this.adminPerson(user));
@@ -522,8 +583,9 @@ export class RequestsService {
       sentToMe: { total: sentToMe.length },
       needsResponse: sentToMe.filter(
         (record) =>
-          record.status === RequestStatus.AWAITING_EMPLOYEE &&
-          record.employeeStep?.status === EmployeeStepStatus.CURRENT,
+          (record.status === RequestStatus.AWAITING_EMPLOYEE &&
+            record.employeeStep?.status === EmployeeStepStatus.CURRENT) ||
+          !!this.signableBy(record, actor, 'ess'),
       ).length,
     };
   }
@@ -707,7 +769,11 @@ export class RequestsService {
     const where: Where = {
       organizationId,
       status: {
-        $in: [RequestStatus.AWAITING_EMPLOYEE, RequestStatus.IN_REVIEW],
+        $in: [
+          RequestStatus.AWAITING_EMPLOYEE,
+          RequestStatus.IN_REVIEW,
+          RequestStatus.AWAITING_SIGNATURES,
+        ],
       },
       dueAt: { $lte: now },
     } as Where;
@@ -847,7 +913,7 @@ export class RequestsService {
     if (!record || record.organizationId !== organizationId) {
       this.fail('Request not found', HttpStatus.NOT_FOUND);
     }
-    return record!;
+    return this.withSignatures(record!);
   }
 
   private async ownDraftOrFail(
@@ -1061,6 +1127,8 @@ export class RequestsService {
           name: template.name,
           body: template.body ?? '',
           signatoryRoleIds: [...(template.signatoryRoleIds ?? [])],
+          letterhead: settings.templatesConfig?.letterhead ?? null,
+          tokens: this.letterTokens(record, employee),
         } as never)
       : null;
     record.route = route
@@ -1095,6 +1163,11 @@ export class RequestsService {
             message: null,
           } as never)
         : null;
+    record.signatures = (await this.buildSignatures(
+      organizationId,
+      template?.signatoryRoleIds ?? [],
+      employeeHidden,
+    )) as never;
     if (mode === 'admin') record.sentAt = now;
     else record.raisedAt = now;
 
@@ -1193,14 +1266,178 @@ export class RequestsService {
       return;
     }
 
+    // A document that still needs a signature is never issued.
+    if (this.pendingSignatures(record).length > 0) {
+      record.status = RequestStatus.AWAITING_SIGNATURES;
+      record.dueAt = await this.dueDate(organizationId, ctx.now);
+      return;
+    }
+    this.complete(record, ctx.now);
+  }
+
+  private complete(record: RequestRecordDocument, now: Date): void {
     record.status = RequestStatus.COMPLETED;
     record.dueAt = null;
     if (record.document) {
-      record.issuedAt = ctx.now;
+      record.issuedAt = now;
+      record.document.tokens = {
+        ...(record.document.tokens ?? {}),
+        today: now.toISOString().slice(0, 10),
+      };
       this.log(record, RequestActivityKind.ISSUED, null, {
         target: record.document.name,
       });
     }
+  }
+
+  private pendingSignatures(record: RequestRecordDocument): RecordSignature[] {
+    return (record.signatures ?? []).filter(
+      (item) => item.status === SignatureStatus.PENDING,
+    );
+  }
+
+  /** The signature this person may give now: an admin by role, the employee for their own. */
+  private signableBy(
+    record: RequestRecordDocument,
+    actor: RequestActor,
+    mode: Mode,
+  ): RecordSignature | null {
+    if (record.status !== RequestStatus.AWAITING_SIGNATURES) return null;
+    const pending = this.pendingSignatures(record);
+    if (mode === 'ess') {
+      return !!actor.employeeId && record.employeeId === actor.employeeId
+        ? (pending.find((item) => item.isEmployee) ?? null)
+        : null;
+    }
+    return (
+      pending.find(
+        (item) =>
+          !item.isEmployee &&
+          !!record.employeeId &&
+          this.approval.canActAs(actor, item.roleId, record.employeeId),
+      ) ?? null
+    );
+  }
+
+  /** Waiting on this admin: an approval to give or a signature to add. */
+  private waitingOn(
+    actor: RequestActor,
+    record: RequestRecordDocument,
+  ): boolean {
+    return (
+      this.canAct(actor, record) || !!this.signableBy(record, actor, 'admin')
+    );
+  }
+
+  private async applySignature(
+    record: RequestRecordDocument,
+    signature: RecordSignature,
+    person: Person,
+    dto: SignRequestDto,
+    user: ICurrentUser,
+  ): Promise<void> {
+    const now = new Date();
+    signature.status = SignatureStatus.SIGNED;
+    signature.signedBy = person as never;
+    signature.signedAt = now;
+    signature.image = {
+      url: dto.signature.url,
+      publicId: dto.signature.publicId ?? null,
+    };
+    this.log(record, RequestActivityKind.SIGNED, person, {
+      target: signature.roleName,
+    });
+    if (this.pendingSignatures(record).length === 0) {
+      this.complete(record, now);
+    }
+    record.markModified('signatures');
+    await this.persist(record);
+    await this.notifyProgress(
+      record,
+      user,
+      `${person.name ?? 'Someone'} signed the ${this.label(record)} request as ${signature.roleName}`,
+    );
+  }
+
+  private async buildSignatures(
+    organizationId: string,
+    roleIds: string[],
+    employeeAuto: boolean,
+  ): Promise<RecordSignature[]> {
+    if (roleIds.length === 0) return [];
+    const roles = await this.approval.roles(organizationId);
+    return roleIds.map((roleId) => {
+      const role = roles.find((item) => item.id === roleId);
+      const isEmployee = role?.parentSystemRole === SystemRole.EMPLOYEE;
+      return {
+        roleId,
+        roleName: role?.name ?? roleId,
+        isEmployee,
+        status:
+          isEmployee && employeeAuto
+            ? SignatureStatus.AUTO
+            : SignatureStatus.PENDING,
+        signedBy: null,
+        signedAt: null,
+        image: null,
+      } as RecordSignature;
+    });
+  }
+
+  /** Requests made before signatures existed get theirs from the template. */
+  private async withSignatures(
+    record: RequestRecordDocument,
+  ): Promise<RequestRecordDocument> {
+    const ids = record.document?.signatoryRoleIds ?? [];
+    if (
+      (record.signatures ?? []).length === 0 &&
+      ids.length > 0 &&
+      [
+        RequestStatus.AWAITING_EMPLOYEE,
+        RequestStatus.IN_REVIEW,
+        RequestStatus.AWAITING_SIGNATURES,
+        RequestStatus.QUERIED,
+      ].includes(record.status)
+    ) {
+      record.signatures = (await this.buildSignatures(
+        record.organizationId,
+        ids,
+        record.employeeStep?.status === EmployeeStepStatus.AUTO,
+      )) as never;
+    }
+    return record;
+  }
+
+  private letterTokens(record: RequestRecordDocument, employee: any) {
+    const snapshot = this.employeeSnapshot(employee);
+    return {
+      employee_name: snapshot.employeeName ?? null,
+      first_name: employee.firstName ?? null,
+      last_name: employee.lastName ?? null,
+      employee_id: snapshot.employeeUniqueId ?? null,
+      email: snapshot.email ?? null,
+      job_title: snapshot.jobTitle ?? null,
+      department: snapshot.department ?? null,
+      employment_type: snapshot.employmentType ?? null,
+      request_id: record.requestNumber ?? null,
+      today: null,
+    };
+  }
+
+  private signatureView(item: RecordSignature) {
+    return {
+      roleId: item.roleId,
+      roleName: item.roleName,
+      isEmployee: item.isEmployee,
+      status: item.status,
+      signedBy: item.signedBy
+        ? { userId: item.signedBy.userId, name: item.signedBy.name ?? null }
+        : null,
+      signedAt: this.iso(item.signedAt),
+      image: item.image
+        ? { url: item.image.url, publicId: item.image.publicId ?? null }
+        : null,
+    };
   }
 
   private async dueDate(organizationId: string, from: Date): Promise<Date> {
@@ -1284,14 +1521,20 @@ export class RequestsService {
     if (record.status === RequestStatus.DRAFT || !record.employeeId) {
       return false;
     }
-    return this.approvers(record).some(
-      (step) =>
-        [
-          ApproverStatus.CURRENT,
-          ApproverStatus.APPROVED,
-          ApproverStatus.DECLINED,
-        ].includes(step.status) &&
-        this.approval.canActAs(actor, step.roleId, record.employeeId!),
+    return (
+      this.approvers(record).some(
+        (step) =>
+          [
+            ApproverStatus.CURRENT,
+            ApproverStatus.APPROVED,
+            ApproverStatus.DECLINED,
+          ].includes(step.status) &&
+          this.approval.canActAs(actor, step.roleId, record.employeeId!),
+      ) ||
+      !!this.signableBy(record, actor, 'admin') ||
+      (record.signatures ?? []).some(
+        (item) => item.signedBy?.userId === actor.userId,
+      )
     );
   }
 
@@ -1306,7 +1549,11 @@ export class RequestsService {
         record.raisedByEmployee && record.status === RequestStatus.IN_REVIEW
       );
     }
-    return !record.raisedByEmployee && OPEN_STATUSES.includes(record.status);
+    return (
+      !record.raisedByEmployee &&
+      OPEN_STATUSES.includes(record.status) &&
+      record.status !== RequestStatus.AWAITING_SIGNATURES
+    );
   }
 
   private async canView(
@@ -1330,10 +1577,16 @@ export class RequestsService {
       return this.isRaiser(record, actor);
     if (actor.isHrAdmin || this.isRaiser(record, actor)) return true;
     if (visible && !visible.includes('approvers')) return false;
-    return (record.route?.approvers ?? []).some(
-      (step) =>
+    const roleIds = [
+      ...(record.route?.approvers ?? []).map((step) => step.roleId),
+      ...(record.signatures ?? [])
+        .filter((item) => !item.isEmployee)
+        .map((item) => item.roleId),
+    ];
+    return roleIds.some(
+      (roleId) =>
         !!record.employeeId &&
-        this.approval.canActAs(actor, step.roleId, record.employeeId),
+        this.approval.canActAs(actor, roleId, record.employeeId),
     );
   }
 
@@ -1360,7 +1613,11 @@ export class RequestsService {
       ) {
         actions.push('nudge', 'withdraw');
       }
+      if (raiser && status === RequestStatus.AWAITING_SIGNATURES) {
+        actions.push('nudge');
+      }
       if (this.canAct(actor, record)) actions.push('approve', 'decline');
+      if (this.signableBy(record, actor, 'admin')) actions.push('sign');
     } else {
       if (
         record.employeeId === actor.employeeId &&
@@ -1369,10 +1626,14 @@ export class RequestsService {
       ) {
         actions.push('accept', 'query');
       }
+      if (this.signableBy(record, actor, 'ess')) actions.push('sign');
       if (this.canWithdraw(record, actor, 'ess')) actions.push('withdraw');
     }
 
-    if (status === RequestStatus.COMPLETED && record.issuedAt) {
+    if (
+      status === RequestStatus.AWAITING_SIGNATURES ||
+      (status === RequestStatus.COMPLETED && record.issuedAt)
+    ) {
       actions.push('view_document');
     }
     return [...new Set(actions)];
@@ -1391,9 +1652,12 @@ export class RequestsService {
     if (scope === 'approvals') {
       where.status = { $ne: RequestStatus.DRAFT };
       if (!actor.isHrAdmin) {
-        where['route.approvers.roleId'] = {
-          $in: actor.roles.map((role) => role.id),
-        };
+        const mine = { $in: actor.roles.map((role) => role.id) };
+        where.$or = [
+          { 'route.approvers.roleId': mine },
+          { 'signatures.roleId': mine },
+          { 'document.signatoryRoleIds': mine },
+        ];
       }
     } else if (scope === 'your') {
       where['raisedBy.userId'] = user.userId;
@@ -1413,6 +1677,7 @@ export class RequestsService {
     const rows = await this.records.findAll(where as Where);
     const visible: RequestRecordDocument[] = [];
     for (const record of rows) {
+      await this.withSignatures(record);
       if (!(await this.canView(record, actor, 'admin'))) continue;
       if (scope === 'approvals' && !this.isApproverOn(record, actor)) continue;
       visible.push(record);
@@ -1445,6 +1710,7 @@ export class RequestsService {
     const rows = await this.records.findAll(where as Where);
     const visible: RequestRecordDocument[] = [];
     for (const record of rows) {
+      await this.withSignatures(record);
       if (await this.canView(record, actor, 'ess')) visible.push(record);
     }
     return visible;
@@ -1508,6 +1774,9 @@ export class RequestsService {
       availableActions: this.availableActions(record, actor, mode),
       sentAt: this.iso(record.sentAt),
       raisedAt: this.iso(record.raisedAt),
+      signatures: (record.signatures ?? []).map((item) =>
+        this.signatureView(item),
+      ),
       issuedLetter:
         record.issuedAt && record.document
           ? { name: record.document.name }
@@ -1596,8 +1865,13 @@ export class RequestsService {
             name: record.document.name,
             body: record.document.body,
             signatoryRoleIds: [...record.document.signatoryRoleIds],
+            letterhead: record.document.letterhead ?? null,
+            tokens: record.document.tokens ?? null,
           }
         : null,
+      signatures: (record.signatures ?? []).map((item) =>
+        this.signatureView(item),
+      ),
       issuedAt: this.iso(record.issuedAt),
       declineReason: record.declineReason ?? null,
       dueAt: OPEN_STATUSES.includes(record.status)
@@ -1705,6 +1979,26 @@ export class RequestsService {
       });
       return;
     }
+    if (record.status === RequestStatus.AWAITING_SIGNATURES) {
+      const pending = this.pendingSignatures(record);
+      const userIds = new Set<string>();
+      for (const item of pending.filter((entry) => !entry.isEmployee)) {
+        for (const id of await this.holders(record, item.roleId)) {
+          userIds.add(id);
+        }
+      }
+      await this.tell(record, user.userId, {
+        type: NotificationType.REQUEST_STEP_UPDATED,
+        message: `${this.label(record)} request needs your signature`,
+        userIds: [...userIds],
+        emails: pending.some((entry) => entry.isEmployee)
+          ? this.employeeEmails(record)
+          : [],
+        action: NotificationActionType.VIEW,
+        resolution: NotificationResolution.PENDING,
+      });
+      return;
+    }
     await this.tell(record, user.userId, {
       type:
         record.status === RequestStatus.COMPLETED
@@ -1766,16 +2060,28 @@ export class RequestsService {
   ): Promise<string> {
     const current = this.currentApprover(record);
     const waitingOnEmployee = record.status === RequestStatus.AWAITING_EMPLOYEE;
-    const target = waitingOnEmployee
-      ? 'Employee'
-      : (current?.roleName ?? 'Approver');
+    const signing = record.status === RequestStatus.AWAITING_SIGNATURES;
+    const pending = signing ? this.pendingSignatures(record) : [];
+    const target = signing
+      ? pending.map((item) => item.roleName).join(', ')
+      : waitingOnEmployee
+        ? 'Employee'
+        : (current?.roleName ?? 'Approver');
 
-    const userIds = waitingOnEmployee
-      ? []
-      : current
-        ? await this.holders(record, current.roleId)
+    let userIds: string[] = [];
+    if (signing) {
+      const ids = new Set<string>();
+      for (const item of pending.filter((entry) => !entry.isEmployee)) {
+        for (const id of await this.holders(record, item.roleId)) ids.add(id);
+      }
+      userIds = [...ids];
+    } else if (!waitingOnEmployee && current) {
+      userIds = await this.holders(record, current.roleId);
+    }
+    const emails =
+      waitingOnEmployee || pending.some((item) => item.isEmployee)
+        ? this.employeeEmails(record)
         : [];
-    const emails = waitingOnEmployee ? this.employeeEmails(record) : [];
 
     await this.tell(record, byUserId, {
       type: NotificationType.REQUEST_NUDGED,
