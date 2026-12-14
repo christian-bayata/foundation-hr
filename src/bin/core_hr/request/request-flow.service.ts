@@ -863,12 +863,32 @@ export class RequestFlowService {
     ) {
       fail('Approval route not found.');
     }
-    if (data.documentTemplateId) {
+    const templateId =
+      data.documentTemplateId !== undefined
+        ? data.documentTemplateId
+        : existing?.documentTemplateId;
+    if (templateId) {
       const settings = await this.settingsRepository.ensure(organizationId);
-      if (
-        !settings.templates.some((item) => item.id === data.documentTemplateId)
-      ) {
-        fail('Template not found.');
+      const template = settings.templates.find((item) => item.id === templateId);
+      if (!template) {
+        if (data.documentTemplateId) fail('Template not found.');
+        return;
+      }
+      // Issued the moment it is sent: nobody could attach the letter's PDF.
+      if (direction === RequestTypeDirection.FROM_EMPLOYEE) {
+        const routeId =
+          data.routeId !== undefined ? data.routeId : existing?.routeId;
+        const route = routeId
+          ? await this.approvalRouteRepository.findById(organizationId, routeId)
+          : null;
+        if (
+          (route?.approverRoleIds ?? []).length === 0 &&
+          (template.signatoryRoleIds ?? []).length === 0
+        ) {
+          fail(
+            'A type with a document needs an approver or a signatory, or the letter would be issued as soon as it is sent.',
+          );
+        }
       }
     }
   }

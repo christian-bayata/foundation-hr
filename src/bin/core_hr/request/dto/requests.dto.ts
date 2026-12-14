@@ -139,13 +139,31 @@ export class SignatureImageDto {
   publicId?: string;
 }
 
-export class SignRequestDto extends RequestIdDto {
+export class IssuedFileDto {
+  @IsString()
+  @IsNotEmpty()
+  url: string;
+
+  @IsOptional()
+  @IsString()
+  publicId?: string;
+}
+
+// Carried by the call that issues the letter; ignored by any other call.
+export class IssuedFileBodyDto extends RequestIdDto {
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => IssuedFileDto)
+  issuedFile?: IssuedFileDto;
+}
+
+export class SignRequestDto extends IssuedFileBodyDto {
   @ValidateNested()
   @Type(() => SignatureImageDto)
   signature: SignatureImageDto;
 }
 
-export class ApproveRequestDto extends RequestIdDto {
+export class ApproveRequestDto extends IssuedFileBodyDto {
   @IsOptional()
   @IsString()
   @MaxLength(2000)

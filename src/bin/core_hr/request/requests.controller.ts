@@ -21,6 +21,7 @@ import { SystemRole } from '../../generic/auth/enum/role.enum';
 import { ApprovalChainPreviewDto } from './dto/request-flow.dto';
 import {
   ApproveRequestDto,
+  IssuedFileBodyDto,
   SignRequestDto,
   DeclineRequestDto,
   DraftIdQueryDto,
@@ -181,6 +182,7 @@ export class RequestsController {
       user,
       dto.requestId,
       dto.note,
+      dto.issuedFile,
     );
     return AppResponse.success('Request approved successfully', 200, data);
   }
@@ -353,11 +355,15 @@ export class RequestsSelfServiceController {
   @Post('accept')
   @Roles(...ALL_ROLES)
   @HttpCode(HttpStatus.OK)
-  async accept(@CurrentUser() user: ICurrentUser, @Body() dto: RequestIdDto) {
+  async accept(
+    @CurrentUser() user: ICurrentUser,
+    @Body() dto: IssuedFileBodyDto,
+  ) {
     const data = await this.requestsService.selfAccept(
       user.organizationId!,
       user,
       dto.requestId,
+      dto.issuedFile,
     );
     return AppResponse.success('Request accepted successfully', 200, data);
   }

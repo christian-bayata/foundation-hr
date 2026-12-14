@@ -57,73 +57,77 @@
       "name": "Admin",
       "item": [
         {
-          "name": "Retrieve requests waiting on my approval or signature (Needs your approval tab)",
+          "name": "Approve the final step and issue the letter with its PDF (no signatures needed)",
           "request": {
-            "method": "GET",
+            "method": "POST",
             "header": [
               {
                 "key": "user-type",
                 "value": "admin"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
               }
             ],
             "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/retrieve/all?scope=approvals&myTurn=true",
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/approve",
               "host": [
                 "{{FOUNDATION_HR_STAGING_URL}}"
               ],
               "path": [
                 "requests",
-                "retrieve",
-                "all"
-              ],
-              "query": [
-                {
-                  "key": "scope",
-                  "value": "approvals"
-                },
-                {
-                  "key": "myTurn",
-                  "value": "true"
-                }
+                "approve"
               ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"note\": \"Approved\",\n  \"issuedFile\": {\n    \"url\": \"https://res.cloudinary.com/demo/raw/upload/RQ-004 Probation extension letter.pdf\",\n    \"publicId\": \"abc\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
           }
         },
         {
-          "name": "Retrieve all requests that are awaiting signatures",
+          "name": "Sign the document as an admin and issue the letter when it is the last signature",
           "request": {
-            "method": "GET",
+            "method": "POST",
             "header": [
               {
                 "key": "user-type",
                 "value": "admin"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
               }
             ],
             "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/retrieve/all?scope=employee&status=awaiting_signatures",
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/sign",
               "host": [
                 "{{FOUNDATION_HR_STAGING_URL}}"
               ],
               "path": [
                 "requests",
-                "retrieve",
-                "all"
-              ],
-              "query": [
-                {
-                  "key": "scope",
-                  "value": "employee"
-                },
-                {
-                  "key": "status",
-                  "value": "awaiting_signatures"
-                }
+                "sign"
               ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"signature\": {\n    \"url\": \"https://res.cloudinary.com/demo/image/upload/signature.png\",\n    \"publicId\": \"signature\"\n  },\n  \"issuedFile\": {\n    \"url\": \"https://res.cloudinary.com/demo/raw/upload/RQ-004 Probation extension letter.pdf\",\n    \"publicId\": \"abc\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
           }
         },
         {
-          "name": "Retrieve a request with its signatures, document and activity",
+          "name": "Retrieve a request with its issued letter (name and url)",
           "request": {
             "method": "GET",
             "header": [
@@ -150,76 +154,6 @@
               ]
             }
           }
-        },
-        {
-          "name": "Sign the document of a request as an admin holding a signatory role",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "user-type",
-                "value": "admin"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/sign",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "requests",
-                "sign"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"signature\": {\n    \"url\": \"https://res.cloudinary.com/demo/image/upload/signature.png\",\n    \"publicId\": \"signature\"\n  }\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        },
-        {
-          "name": "Nudge everyone who still has a signature pending on a request",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "user-type",
-                "value": "admin"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/nudge",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "requests",
-                "nudge"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"requestId\": \"{{requestId}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
         }
       ]
     },
@@ -227,57 +161,39 @@
       "name": "Employee self-service",
       "item": [
         {
-          "name": "Retrieve my requests that are awaiting signatures as an employee",
+          "name": "Accept a request and issue the letter when nothing else is left (no approvers or signatures)",
           "request": {
-            "method": "GET",
-            "header": [],
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/self-service/retrieve/all?status=awaiting_signatures",
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/self-service/accept",
               "host": [
                 "{{FOUNDATION_HR_STAGING_URL}}"
               ],
               "path": [
                 "requests",
                 "self-service",
-                "retrieve",
-                "all"
-              ],
-              "query": [
-                {
-                  "key": "status",
-                  "value": "awaiting_signatures"
-                }
+                "accept"
               ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"issuedFile\": {\n    \"url\": \"https://res.cloudinary.com/demo/raw/upload/RQ-004 Probation extension letter.pdf\",\n    \"publicId\": \"abc\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
           }
         },
         {
-          "name": "Retrieve one of my requests with its signatures and document",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/self-service/retrieve/single?requestId={{requestId}}",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "requests",
-                "self-service",
-                "retrieve",
-                "single"
-              ],
-              "query": [
-                {
-                  "key": "requestId",
-                  "value": "{{requestId}}"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "Sign the document of a request as the employee it is about",
+          "name": "Sign the document as the employee and issue the letter when it is the last signature",
           "request": {
             "method": "POST",
             "header": [
@@ -299,12 +215,37 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"signature\": {\n    \"url\": \"https://res.cloudinary.com/demo/image/upload/signature.png\",\n    \"publicId\": \"signature\"\n  }\n}",
+              "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"signature\": {\n    \"url\": \"https://res.cloudinary.com/demo/image/upload/signature.png\",\n    \"publicId\": \"signature\"\n  },\n  \"issuedFile\": {\n    \"url\": \"https://res.cloudinary.com/demo/raw/upload/RQ-004 Probation extension letter.pdf\",\n    \"publicId\": \"abc\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
+            }
+          }
+        },
+        {
+          "name": "Retrieve one of my requests with its issued letter (name and url)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/self-service/retrieve/single?requestId={{requestId}}",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "requests",
+                "self-service",
+                "retrieve",
+                "single"
+              ],
+              "query": [
+                {
+                  "key": "requestId",
+                  "value": "{{requestId}}"
+                }
+              ]
             }
           }
         }

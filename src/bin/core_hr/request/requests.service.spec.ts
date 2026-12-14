@@ -76,6 +76,9 @@ describe('RequestsService', () => {
   let emailsOn: boolean;
   let config: any;
   let signatories: string[];
+  let storeDocs: boolean;
+  let filed: any[];
+  const FILE = { url: 'https://x/RQ-001 letter.pdf', publicId: 'p1' };
   let dispatch: jest.Mock<any>;
   let email: jest.Mock<any>;
   const employees: Record<string, any> = {
@@ -87,6 +90,15 @@ describe('RequestsService', () => {
       lastName: 'Obi',
       supervisorId: 'boss',
     },
+  };
+
+  const copy = (value: any): any => {
+    if (value instanceof Date || typeof value !== 'object' || value === null) {
+      return value instanceof Date ? new Date(value) : value;
+    }
+    return Array.isArray(value)
+      ? value.map(copy)
+      : Object.fromEntries(Object.entries(value).map(([k, v]) => [k, copy(v)]));
   };
 
   const document = (data: any) => ({
@@ -108,6 +120,8 @@ describe('RequestsService', () => {
     visibleTo = ['approvers', 'employee'];
     emailsOn = true;
     signatories = ['hr'];
+    storeDocs = true;
+    filed = [];
     dispatch = jest.fn<any>();
     email = jest.fn<any>();
     config = {
@@ -163,12 +177,19 @@ describe('RequestsService', () => {
           stored.push(record);
           return record;
         },
-        findById: async (id: string) =>
-          stored.find((r) => r._id === id) ?? null,
+        // A copy, as a database gives: a call that fails saves nothing.
+        findById: async (id: string) => {
+          const found = stored.find((r) => r._id === id);
+          return found ? copy(found) : null;
+        },
         findAll: async (where: any) =>
           stored.filter((record) => matches(record, where)),
         count: async () => stored.length,
-        save: async (record: any) => record,
+        save: async (record: any) => {
+          const at = stored.findIndex((r) => r._id === record._id);
+          if (at >= 0) stored[at] = record;
+          return record;
+        },
         deleteById: async (id: string) => {
           stored = stored.filter((r) => r._id !== id);
           return null;
@@ -194,13 +215,20 @@ describe('RequestsService', () => {
           ],
           reminderPolicy: { slaWorkingDays: 3, notifyRequester: 'every' },
           visibilityPolicy: { restrictedVisibleTo: visibleTo, logViews: true },
+          templatesConfig: { storeIssuedDocs: storeDocs },
         }),
       } as any,
       { next: async () => `RQ-00${stored.length}` } as any,
       { create: jest.fn<any>(), findByRequest: async () => [] } as any,
       approval,
       { ensure: async () => undefined } as any,
-      { findById: async (id: string) => employees[id] ?? null } as any,
+      {
+        findById: async (id: string) => employees[id] ?? null,
+        updateById: async (id: string, data: any) => {
+          filed.push({ id, ...data });
+          return null;
+        },
+      } as any,
       {
         findUser: async ({ _id }: any) => ({
           firstName: _id,
@@ -210,6 +238,7 @@ describe('RequestsService', () => {
       } as any,
       { dispatch, emailsEnabled: async () => emailsOn } as any,
       { emailDispatcher: email } as any,
+      { findOrg: async () => ({ name: 'Mavins' }) } as any,
     );
   });
 
@@ -396,12 +425,23 @@ describe('RequestsService', () => {
           } as any,
         ),
       ).rejects.toThrow();
+      await expect(
+        service.sign(
+          ORG,
+          admin('hradmin') as any,
+          {
+            requestId: id,
+            signature: { url: 'https://x/sig.png', publicId: 'abc' },
+          } as any,
+        ),
+      ).rejects.toThrow('issuedFile is required to issue this document');
       const signed: any = await service.sign(
         ORG,
         admin('hradmin') as any,
         {
           requestId: id,
           signature: { url: 'https://x/sig.png', publicId: 'abc' },
+          issuedFile: FILE,
         } as any,
       );
       expect(signed).toMatchObject({ status: 'completed', dueAt: null });
@@ -421,6 +461,24 @@ describe('RequestsService', () => {
         'issued',
       ]);
       expect(signed.activity[4].target).toBe('hr');
+      expect(signed.issuedLetter).toEqual({
+        name: 'Proof of employment.pdf',
+        url: FILE.url,
+      });
+      expect(filed).toEqual([
+        {
+          id: EMP,
+          documents: [
+            {
+              name: 'Proof of employment',
+              uploadedBy: 'Mavins',
+              type: 'pdf',
+              uploadDate: expect.any(Date),
+              url: FILE.url,
+            },
+          ],
+        },
+      ]);
     });
 
     it('lets only someone who can act on the current step approve', async () => {
@@ -498,11 +556,36 @@ describe('RequestsService', () => {
       config.routeId = null;
       const { id }: any = await send();
 
-      const result: any = await service.selfAccept(ORG, ess as any, id);
+      await expect(service.selfAccept(ORG, ess as any, id)).rejects.toThrow(
+        'issuedFile is required',
+      );
+      const result: any = await service.selfAccept(ORG, ess as any, id, FILE);
 
       expect(result.status).toBe('completed');
       expect(result.signatures).toEqual([]);
       expect(result.issuedAt).not.toBeNull();
+    });
+
+    it('keeps the letter off the employee file when the toggle is off, and ignores the file when nothing is issued', async () => {
+      storeDocs = false;
+      const { id }: any = await send();
+      const early: any = await service.selfAccept(ORG, ess as any, id, FILE);
+      expect(early.issuedLetter).toBeNull();
+
+      await service.approve(ORG, admin('boss') as any, id, undefined, FILE);
+      await service.approve(ORG, admin('money') as any, id, undefined, FILE);
+      const done: any = await service.sign(
+        ORG,
+        admin('hradmin') as any,
+        {
+          requestId: id,
+          signature: { url: 'u' },
+          issuedFile: FILE,
+        } as any,
+      );
+
+      expect(done.issuedLetter.url).toBe(FILE.url);
+      expect(filed).toEqual([]);
     });
 
     it('lets the employee sign their own signature, in any order', async () => {
@@ -531,6 +614,7 @@ describe('RequestsService', () => {
         {
           requestId: id,
           signature: { url: 'u2' },
+          issuedFile: FILE,
         } as any,
       );
 

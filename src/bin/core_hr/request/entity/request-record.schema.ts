@@ -159,6 +159,22 @@ export class RecordDocumentSnapshot {
 }
 
 @Schema({ _id: false })
+export class RecordIssuedFile {
+  @Prop({ type: String, required: true })
+  name: string;
+
+  @Prop({ type: String, required: true })
+  url: string;
+
+  @Prop({ type: String, default: null })
+  publicId: string | null;
+
+  // Whether the letter went into the employee's documents when it was issued.
+  @Prop({ type: Boolean, default: false })
+  savedToEmployeeFile: boolean;
+}
+
+@Schema({ _id: false })
 export class RecordSignature {
   @Prop({ type: String, required: true })
   roleId: string;
@@ -271,6 +287,9 @@ export class RequestRecord {
 
   @Prop({ type: [RecordSignature], default: [] })
   signatures: RecordSignature[];
+
+  @Prop({ type: RecordIssuedFile, default: null })
+  issuedFile: RecordIssuedFile | null;
 
   @Prop({ type: Date, default: null })
   issuedAt: Date | null;

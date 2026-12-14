@@ -4,6 +4,7 @@ import type { CurrentUser as ICurrentUser } from '../../../common';
 import { AppResponse } from '../../../common/response/app-response';
 import { requestNudgeTemplate } from '../../../email/template/request-nudge.template';
 import { EmailService } from '../../../email/email.service';
+import { OrganizationRepository } from '../organization/repository/organization.repository';
 import { SystemRole } from '../../generic/auth/enum/role.enum';
 import { UserRepository } from '../../generic/auth/repository/user.repository';
 import {
@@ -63,6 +64,7 @@ import { DEFAULT_VISIBILITY_POLICY } from './util/visibility-policy';
 
 type Mode = 'admin' | 'ess';
 type Where = QueryFilter<RequestRecordDocument>;
+type IssuedFile = { url: string; publicId?: string | null };
 
 interface Person {
   userId: string;
@@ -109,6 +111,8 @@ export class RequestsService {
     private readonly notificationService: NotificationService,
     @Inject(EmailService)
     private readonly emailService: EmailService,
+    @Inject(OrganizationRepository)
+    private readonly organizationRepository: OrganizationRepository,
   ) {}
 
   // ---------------------------------------------------------------- admin
@@ -292,6 +296,7 @@ export class RequestsService {
     user: ICurrentUser,
     requestId: string,
     note?: string,
+    issuedFile?: IssuedFile | null,
   ) {
     const actor = await this.approval.actor(organizationId, user);
     const record = await this.loadVisible(
@@ -319,8 +324,9 @@ export class RequestsService {
       message: step!.note,
     });
 
-    await this.moveOn(record, { now, raiserActor: null });
+    await this.moveOn(record, { now, raiserActor: null, issuedFile });
     await this.persist(record);
+    await this.fileIssuedLetter(record);
     await this.notifyProgress(
       record,
       user,
@@ -646,6 +652,7 @@ export class RequestsService {
     organizationId: string,
     user: ICurrentUser,
     requestId: string,
+    issuedFile?: IssuedFile | null,
   ) {
     const { record, actor } = await this.ownEmployeeStep(
       organizationId,
@@ -656,8 +663,13 @@ export class RequestsService {
     record.employeeStep!.status = EmployeeStepStatus.ACCEPTED;
     record.employeeStep!.actedAt = new Date();
     this.log(record, RequestActivityKind.ACCEPTED, person);
-    await this.moveOn(record, { now: new Date(), raiserActor: null });
+    await this.moveOn(record, {
+      now: new Date(),
+      raiserActor: null,
+      issuedFile,
+    });
     await this.persist(record);
+    await this.fileIssuedLetter(record);
     await this.notifyProgress(
       record,
       user,
@@ -1191,7 +1203,11 @@ export class RequestsService {
       });
     }
 
-    await this.moveOn(record, { now, raiserActor: input.raiserActor });
+    await this.moveOn(record, {
+      now,
+      raiserActor: input.raiserActor,
+      launching: true,
+    });
     await this.persist(record);
 
     if (record.status === RequestStatus.AWAITING_EMPLOYEE) {
@@ -1211,7 +1227,12 @@ export class RequestsService {
    */
   private async moveOn(
     record: RequestRecordDocument,
-    ctx: { now: Date; raiserActor: RequestActor | null },
+    ctx: {
+      now: Date;
+      raiserActor: RequestActor | null;
+      issuedFile?: IssuedFile | null;
+      launching?: boolean;
+    },
   ): Promise<void> {
     const organizationId = record.organizationId;
     const step = record.employeeStep;
@@ -1272,13 +1293,37 @@ export class RequestsService {
       record.dueAt = await this.dueDate(organizationId, ctx.now);
       return;
     }
-    this.complete(record, ctx.now);
+    await this.complete(record, ctx.now, ctx.issuedFile, ctx.launching);
   }
 
-  private complete(record: RequestRecordDocument, now: Date): void {
+  private async complete(
+    record: RequestRecordDocument,
+    now: Date,
+    issuedFile?: IssuedFile | null,
+    launching = false,
+  ): Promise<void> {
+    if (record.document && launching) {
+      // The send form cannot make the PDF, so this setup cannot be sent.
+      this.fail(
+        'This request type would be issued as soon as it is sent. Give it an approver, a signatory or an employee step first.',
+      );
+    }
+    if (record.document && !issuedFile?.url) {
+      this.fail('issuedFile is required to issue this document');
+    }
     record.status = RequestStatus.COMPLETED;
     record.dueAt = null;
     if (record.document) {
+      const settings = await this.settingsRepository.ensure(
+        record.organizationId,
+      );
+      record.issuedFile = {
+        name: `${record.document.name}.pdf`,
+        url: issuedFile!.url,
+        publicId: issuedFile!.publicId ?? null,
+        // The toggle as it is now; later changes do not touch this letter.
+        savedToEmployeeFile: settings.templatesConfig?.storeIssuedDocs ?? true,
+      } as never;
       record.issuedAt = now;
       record.document.tokens = {
         ...(record.document.tokens ?? {}),
@@ -1288,6 +1333,37 @@ export class RequestsService {
         target: record.document.name,
       });
     }
+  }
+
+  /** Puts the issued letter in the employee's documents, when the toggle was on. */
+  private async fileIssuedLetter(record: RequestRecordDocument): Promise<void> {
+    const file = record.issuedFile;
+    if (
+      record.status !== RequestStatus.COMPLETED ||
+      !file?.savedToEmployeeFile ||
+      !record.employeeId
+    ) {
+      return;
+    }
+    const employee = await this.employeeRepository.findById(record.employeeId);
+    if (!employee) return;
+    const organization = await this.organizationRepository.findOrg(
+      { _id: record.organizationId },
+      'name',
+    );
+    const entry = {
+      name: record.document?.name ?? file.name,
+      uploadedBy: organization?.name ?? 'Organization',
+      type: 'pdf',
+      uploadDate: record.issuedAt ?? new Date(),
+      url: file.url,
+    };
+    const documents = [...(employee.documents ?? [])]
+      .map((item: any) => (item.toObject ? item.toObject() : item))
+      .filter((item: any) => item.url !== entry.url);
+    await this.employeeRepository.updateById(String(employee._id), {
+      documents: [...documents, entry],
+    });
   }
 
   private pendingSignatures(record: RequestRecordDocument): RecordSignature[] {
@@ -1348,10 +1424,11 @@ export class RequestsService {
       target: signature.roleName,
     });
     if (this.pendingSignatures(record).length === 0) {
-      this.complete(record, now);
+      await this.complete(record, now, dto.issuedFile);
     }
     record.markModified('signatures');
     await this.persist(record);
+    await this.fileIssuedLetter(record);
     await this.notifyProgress(
       record,
       user,
@@ -1421,6 +1498,14 @@ export class RequestsService {
       employment_type: snapshot.employmentType ?? null,
       request_id: record.requestNumber ?? null,
       today: null,
+    };
+  }
+
+  private issuedLetter(record: RequestRecordDocument) {
+    if (!record.issuedAt || !record.document) return null;
+    return {
+      name: record.issuedFile?.name ?? `${record.document.name}.pdf`,
+      url: record.issuedFile?.url ?? null,
     };
   }
 
@@ -1777,10 +1862,7 @@ export class RequestsService {
       signatures: (record.signatures ?? []).map((item) =>
         this.signatureView(item),
       ),
-      issuedLetter:
-        record.issuedAt && record.document
-          ? { name: record.document.name }
-          : null,
+      issuedLetter: this.issuedLetter(record),
     };
   }
 
@@ -1873,6 +1955,7 @@ export class RequestsService {
         this.signatureView(item),
       ),
       issuedAt: this.iso(record.issuedAt),
+      issuedLetter: this.issuedLetter(record),
       declineReason: record.declineReason ?? null,
       dueAt: OPEN_STATUSES.includes(record.status)
         ? this.iso(record.dueAt)
