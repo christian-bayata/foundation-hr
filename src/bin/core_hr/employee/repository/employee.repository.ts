@@ -304,7 +304,7 @@ export class EmployeeRepository {
           email: { $in: emails },
           organizationId: { $in: organizationIds },
         })
-        .select('firstName lastName email jobTitleCode organizationId')
+        .select('firstName lastName email avatarUrl jobTitleCode organizationId')
         .exec();
     } catch (error) {
       throw error;

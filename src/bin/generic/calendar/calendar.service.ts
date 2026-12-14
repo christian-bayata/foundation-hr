@@ -370,6 +370,7 @@ export class CalendarService {
             employeeName: birthday.employeeName,
             email: birthday.email,
             avatar: birthday.avatar,
+            avatarUrl: birthday.avatar,
             initials: birthday.initials,
           })),
         },
@@ -777,6 +778,7 @@ export class CalendarService {
             firstName: employee.firstName ?? null,
             lastName: employee.lastName ?? null,
             avatar: birthday.avatar,
+            avatarUrl: birthday.avatar,
             jobTitle: employee.jobTitleCode
               ? (jobTitles.get(employee.jobTitleCode) ?? null)
               : null,
@@ -889,6 +891,7 @@ export class CalendarService {
           employeeName,
           email: employee.email ?? null,
           avatar: employee.avatarUrl ?? null,
+          avatarUrl: employee.avatarUrl ?? null,
           initials: initialsFromName(employee.firstName, employee.lastName),
           date,
           label: `${employeeName}’s Birthday`,
@@ -991,6 +994,7 @@ export class CalendarService {
           firstName: person?.firstName ?? 'Unknown',
           lastName: person?.lastName ?? 'Employee',
           avatar: person?.avatar ?? null,
+          avatarUrl: person?.avatar ?? null,
           jobTitle: person?.jobTitle ?? null,
           email: person?.email ?? null,
           rsvp: invitee.rsvp ?? null,

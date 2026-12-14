@@ -54,6 +54,8 @@ export interface CompanyAdminRow {
   userId: string;
   /** The admin's employee _id; null for external admins. */
   employeeId: string | null;
+  /** The admin's avatar, falling back to their linked employee's. */
+  avatarUrl: string | null;
   firstName: string | null;
   lastName: string | null;
   name: string;

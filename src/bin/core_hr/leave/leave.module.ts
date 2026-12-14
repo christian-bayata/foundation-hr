@@ -16,6 +16,8 @@ import { LeaveSelfServiceController } from './leave-self-service.controller';
 import { LeaveService } from './leave.service';
 import { LeaveBalanceRepository } from './repository/leave-balance.repository';
 import { LeaveRequestRepository } from './repository/leave-request.repository';
+import { User, UserSchema } from '../../generic/auth/entity/user.schema';
+import { UserRepository } from '../../generic/auth/repository/user.repository';
 import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
 import {
   UserRole,
@@ -28,6 +30,7 @@ import {
       { name: LeaveRequest.name, schema: LeaveRequestSchema },
       { name: LeaveBalance.name, schema: LeaveBalanceSchema },
       { name: UserRole.name, schema: UserRoleSchema },
+      { name: User.name, schema: UserSchema },
     ]),
     EmployeeModule,
     OrganizationModule,
@@ -39,6 +42,7 @@ import {
     LeaveRequestRepository,
     LeaveBalanceRepository,
     UserRoleRepository,
+    UserRepository,
   ],
   exports: [LeaveService],
 })

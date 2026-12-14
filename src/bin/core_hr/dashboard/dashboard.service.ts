@@ -11,6 +11,8 @@ import { EmployeeRepository } from '../employee/repository/employee.repository';
 import { OnboardingStatus } from '../onboarding/enum/onboarding-status.enum';
 import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
 import { JobTitleRepository } from '../organization/repository/job-title.repository';
+import { UserRepository } from '../../generic/auth/repository/user.repository';
+import { avatarsByUserId } from '../../generic/auth/avatar.utility';
 import { RequestType } from '../../generic/setting/request-management/enum/request-management.enum';
 import {
   DashboardEmployeeDistributionQueryDto,
@@ -93,6 +95,8 @@ export class DashboardService {
     private readonly requestRepository: RequestRepository,
     @Inject(ExitTrackingRepository)
     private readonly exitTrackingRepository: ExitTrackingRepository,
+    @Inject(UserRepository)
+    private readonly userRepository: UserRepository,
   ) {}
 
   async getSummary(
@@ -560,6 +564,15 @@ export class DashboardService {
         jobTitles.map((jobTitle) => [jobTitle.code, jobTitle.name]),
       );
       const events: DashboardActivity[] = [];
+      const actorAvatars = await avatarsByUserId(
+        this.userRepository,
+        this.employeeRepository,
+        [
+          ...leaveRequests.map((request) => request.reviewedBy?.userId),
+          ...exitRequests.map((request) => request.createdBy?.userId),
+          ...trackings.map((tracking) => tracking.completedByUserId),
+        ],
+      );
 
       for (const employee of employees as EmployeeWithTimestamps[]) {
         const createdAt = toDate(employee.createdAt);
@@ -644,6 +657,8 @@ export class DashboardService {
               ? {
                   userId: request.reviewedBy.userId,
                   name: request.reviewedBy.name,
+                  avatarUrl:
+                    actorAvatars.get(request.reviewedBy.userId) ?? null,
                 }
               : null,
             employee,
@@ -670,6 +685,8 @@ export class DashboardService {
               ? {
                   userId: request.createdBy.userId,
                   name: request.createdBy.name,
+                  avatarUrl:
+                    actorAvatars.get(request.createdBy.userId) ?? null,
                 }
               : null,
             employee,
@@ -694,6 +711,8 @@ export class DashboardService {
             ? {
                 userId: tracking.completedByUserId ?? '',
                 name: tracking.completedByName,
+                avatarUrl:
+                  actorAvatars.get(tracking.completedByUserId ?? '') ?? null,
               }
             : null,
           employee,

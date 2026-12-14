@@ -91,6 +91,7 @@ export interface DashboardEmployeeDistribution {
 export interface DashboardActivityActor {
   userId: string;
   name: string | null;
+  avatarUrl: string | null;
 }
 
 export interface DashboardActivityEmployee {

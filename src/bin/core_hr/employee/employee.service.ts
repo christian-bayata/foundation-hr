@@ -406,11 +406,11 @@ export class EmployeeService {
    * when they have one. Null when unassigned or the user no longer exists.
    *
    * @param employee - The employee whose supervisor to resolve
-   * @returns {Promise<{ id: string; name: string; avatar: string | null } | null>}
+   * @returns {Promise<{ id: string; name: string; avatar: string | null; avatarUrl: string | null } | null>}
    */
   private async resolveSupervisor(
     employee: EmployeeDocument,
-  ): Promise<{ id: string; name: string; avatar: string | null } | null> {
+  ): Promise<{ id: string; name: string; avatar: string | null; avatarUrl: string | null } | null> {
     if (!employee.supervisorId) return null;
 
     const admin = await this.userRepository.findUser(
@@ -430,6 +430,7 @@ export class EmployeeService {
         [admin.firstName, admin.lastName].filter(Boolean).join(' ') ||
         admin.email,
       avatar: admin.avatarUrl ?? record?.avatarUrl ?? null,
+      avatarUrl: admin.avatarUrl ?? record?.avatarUrl ?? null,
     };
   }
 
@@ -2069,7 +2070,7 @@ export class EmployeeService {
       const employees = await MssContext.filterEmployees(
         await this.employeeRepository.findByOrganization(
           organizationId,
-          '_id firstName lastName employeeUniqueId departmentCode jobTitleCode supervisorId lineManagerId',
+          '_id firstName lastName employeeUniqueId avatarUrl departmentCode jobTitleCode supervisorId lineManagerId',
         ),
       );
 
@@ -2080,6 +2081,7 @@ export class EmployeeService {
           firstName: obj.firstName,
           lastName: obj.lastName,
           employeeUniqueId: obj.employeeUniqueId,
+          avatarUrl: obj.avatarUrl ?? null,
           departmentCode: obj.departmentCode ?? null,
           jobTitleCode: obj.jobTitleCode ?? null,
           supervisorId: obj.supervisorId ?? null,

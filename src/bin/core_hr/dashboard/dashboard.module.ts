@@ -19,6 +19,7 @@ import {
 import { RequestRepository } from '../request/repository/request.repository';
 import { DashboardController } from './dashboard.controller';
 import { DashboardService } from './dashboard.service';
+import { UserRepository } from '../../generic/auth/repository/user.repository';
 import { User, UserSchema } from '../../generic/auth/entity/user.schema';
 import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
 import {
@@ -45,7 +46,7 @@ import {
     RequestRepository,
     ExitTrackingRepository,
     UserRoleRepository,
-    UserRoleRepository,
+    UserRepository,
   ],
   exports: [DashboardService],
 })

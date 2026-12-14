@@ -17,6 +17,7 @@ export interface CalendarEventInvitee {
   firstName: string;
   lastName: string;
   avatar: string | null;
+  avatarUrl: string | null;
   jobTitle: string | null;
   email: string | null;
   rsvp: CalendarRsvp | null;
@@ -27,6 +28,7 @@ export interface CalendarPerson {
   firstName: string;
   lastName: string;
   avatar: string | null;
+  avatarUrl: string | null;
   jobTitle: string | null;
   email: string | null;
   isEmployeeRecord: boolean;
@@ -60,6 +62,7 @@ export interface CalendarBirthdayEmployee {
   employeeName: string;
   email: string | null;
   avatar: string | null;
+  avatarUrl: string | null;
   initials: string;
 }
 
@@ -69,6 +72,7 @@ export interface CalendarBirthdayView {
   employeeName: string;
   email: string | null;
   avatar: string | null;
+  avatarUrl: string | null;
   initials: string;
   date: string;
   label: string;
@@ -99,6 +103,7 @@ export interface CalendarBirthdayItem {
     firstName: string | null;
     lastName: string | null;
     avatar: string | null;
+    avatarUrl: string | null;
     jobTitle: string | null;
     email: string | null;
   };

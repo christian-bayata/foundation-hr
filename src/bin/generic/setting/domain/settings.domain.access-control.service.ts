@@ -1164,6 +1164,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
         role,
         jobTitleName,
         employeeId: employee ? String(employee._id) : null,
+        avatarUrl: user.avatarUrl ?? employee?.avatarUrl ?? null,
       });
     } catch (error: any) {
       error.location = `SettingsDomainAccessControlService.${this.addCompanyAdmin.name}`;
@@ -1797,6 +1798,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
           : null,
         role: roleFor(assignment),
         employeeId: employee ? String(employee._id) : null,
+        avatarUrl: user?.avatarUrl ?? employee?.avatarUrl ?? null,
         jobTitleName: jobTitleCode
           ? (jobTitleByCode.get(jobTitleCode) ?? null)
           : null,
@@ -1855,6 +1857,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
       role: RoleDocument | null;
       jobTitleName: string | null;
       employeeId: string | null;
+      avatarUrl?: string | null;
       actor: {
         _id: unknown;
         firstName: string;
@@ -1882,6 +1885,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
       id: String(assignment._id),
       userId: assignment.userId,
       employeeId: resolved.employeeId,
+      avatarUrl: resolved.avatarUrl ?? null,
       firstName: resolved.user?.firstName ?? null,
       lastName: resolved.user?.lastName ?? null,
       name: resolved.user

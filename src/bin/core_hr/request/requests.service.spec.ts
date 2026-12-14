@@ -157,6 +157,10 @@ describe('RequestsService', () => {
       { isOwner: async () => false, findOrg: async () => null } as any,
       {
         findById: async (id: string) => employees[id] ?? null,
+        findMany: async (where: any) =>
+          (where._id?.$in ?? [])
+            .map((id: string) => employees[id])
+            .filter(Boolean),
         findOne: async () => null,
         findIds: async (where: any) =>
           where.$or[0].supervisorId === 'boss' ? [EMP] : [],
@@ -228,6 +232,10 @@ describe('RequestsService', () => {
       { ensure: async () => undefined } as any,
       {
         findById: async (id: string) => employees[id] ?? null,
+        findMany: async (where: any) =>
+          (where._id?.$in ?? [])
+            .map((id: string) => employees[id])
+            .filter(Boolean),
         updateById: async (id: string, data: any) => {
           filed.push({ id, ...data });
           return null;

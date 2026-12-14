@@ -369,6 +369,7 @@ describe('CalendarService', () => {
       firstName: 'John',
       lastName: 'Doe',
       avatar: null,
+      avatarUrl: null,
       jobTitle: 'Head of Department',
       email: 'john.doe@example.com',
     });

@@ -309,6 +309,7 @@ describe('EmployeeService', () => {
         id: 'admin1',
         name: 'Mike Ross',
         avatar: null,
+        avatarUrl: null,
       });
     });
 
@@ -1641,7 +1642,7 @@ describe('EmployeeService', () => {
 
       expect(employeeRepository.findByOrganization).toHaveBeenCalledWith(
         ORG_ID,
-        '_id firstName lastName employeeUniqueId departmentCode jobTitleCode supervisorId lineManagerId',
+        '_id firstName lastName employeeUniqueId avatarUrl departmentCode jobTitleCode supervisorId lineManagerId',
       );
       expect(result.map((e: any) => [e._id, e.supervisorId])).toEqual([
         ['emp1', null],

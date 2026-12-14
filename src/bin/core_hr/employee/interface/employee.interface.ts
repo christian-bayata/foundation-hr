@@ -51,7 +51,7 @@ export interface EmployeeDirectoryEntry {
   departmentCode: string | null;
   jobTitleCode: string | null;
   supervisorId: string | null;
-  supervisor: { id: string; name: string; avatar: string | null } | null;
+  supervisor: { id: string; name: string; avatar: string | null; avatarUrl: string | null } | null;
   lineManagerId: string | null;
   lineManager: LineManagerSummary | null;
   location: string | null;

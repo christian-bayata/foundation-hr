@@ -39,7 +39,7 @@ export class InviteeUserRepository {
       }
       return await this.userModel
         .find({ _id: { $in: userIds } })
-        .select('firstName lastName email _id');
+        .select('firstName lastName email avatarUrl _id');
     } catch (error) {
       throw error;
     }

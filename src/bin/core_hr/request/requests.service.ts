@@ -1942,7 +1942,28 @@ export class RequestsService {
     return visible;
   }
 
-  private page(
+  /** The current avatar of each requester, read live because the record keeps only a snapshot. */
+  private async avatarsFor(
+    employeeIds: Array<string | null | undefined>,
+  ): Promise<Map<string, string | null>> {
+    const ids = [
+      ...new Set(
+        employeeIds.filter(
+          (id): id is string => !!id && Types.ObjectId.isValid(id),
+        ),
+      ),
+    ];
+    if (ids.length === 0) return new Map();
+    const found = await this.employeeRepository.findMany(
+      { _id: { $in: ids } } as never,
+      'avatarUrl',
+    );
+    return new Map(
+      found.map((item) => [String(item._id), item.avatarUrl ?? null]),
+    );
+  }
+
+  private async page(
     rows: RequestRecordDocument[],
     query: { search?: string; batch?: number; limit?: number },
     actor: RequestActor,
@@ -1961,17 +1982,24 @@ export class RequestsService {
       : rows;
     const limit = query.limit ?? PAGE;
     const start = ((query.batch ?? 1) - 1) * limit;
+    const slice = matched.slice(start, start + limit);
+    const avatars = await this.avatarsFor(
+      slice.map((record) => record.employee?.employeeId),
+    );
     return {
-      data: matched
-        .slice(start, start + limit)
-        .map((record) => this.row(record, actor, mode)),
+      data: slice.map((record) => this.row(record, actor, mode, avatars)),
       count: matched.length,
     };
   }
 
   // ---------------------------------------------------------------- views
 
-  private row(record: RequestRecordDocument, actor: RequestActor, mode: Mode) {
+  private row(
+    record: RequestRecordDocument,
+    actor: RequestActor,
+    mode: Mode,
+    avatars: Map<string, string | null>,
+  ) {
     return {
       id: String(record._id),
       requestNumber: record.requestNumber ?? null,
@@ -1983,6 +2011,7 @@ export class RequestsService {
             employeeId: record.employee.employeeId,
             employeeName: record.employee.employeeName,
             email: record.employee.email,
+            avatarUrl: avatars.get(record.employee.employeeId) ?? null,
           }
         : null,
       route: record.route
@@ -2032,6 +2061,7 @@ export class RequestsService {
     mode: Mode,
   ) {
     const names = await this.names(record.organizationId);
+    const avatars = await this.avatarsFor([record.employee?.employeeId]);
     return {
       id: String(record._id),
       requestNumber: record.requestNumber ?? null,
@@ -2046,6 +2076,7 @@ export class RequestsService {
             employeeName: record.employee.employeeName,
             email: record.employee.email,
             employeeUniqueId: record.employee.employeeUniqueId,
+            avatarUrl: avatars.get(record.employee.employeeId) ?? null,
             department: names.department(record.employee.department),
             jobTitle: names.title(record.employee.jobTitle),
             employmentType: this.employmentLabel(

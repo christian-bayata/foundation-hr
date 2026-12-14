@@ -1,4 +1,6 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import { UserRepository } from '../../generic/auth/repository/user.repository';
+import { avatarsByUserId } from '../../generic/auth/avatar.utility';
 import { MssContext } from '../../../common/mss/mss-context';
 import { QueryFilter } from 'mongoose';
 import type { CurrentUser as ICurrentUser } from '../../../common';
@@ -117,7 +119,20 @@ export class LeaveService {
     private readonly jobTitleRepository: JobTitleRepository,
     @Inject(NotificationService)
     private readonly notificationService: NotificationService,
+    @Inject(UserRepository)
+    private readonly userRepository: UserRepository,
   ) {}
+
+  /** The current avatar of each reviewer, keyed by their admin user id. */
+  private reviewerAvatars(
+    requests: Array<{ reviewedBy?: { userId: string } | null }>,
+  ) {
+    return avatarsByUserId(
+      this.userRepository,
+      this.employeeRepository,
+      requests.map((request) => request.reviewedBy?.userId),
+    );
+  }
 
   async listRequests(organizationId: string, query: ListLeaveRequestQueryDto) {
     try {
@@ -148,9 +163,11 @@ export class LeaveService {
         this.getCurrentLeaveBalances(organizationId, employeeIds),
       ]);
 
+      const avatars = await this.reviewerAvatars(items);
+
       return {
         data: items.map((request) => ({
-          ...this.toLeaveRequestView(request),
+          ...this.toLeaveRequestView(request, avatars),
           leaveBalance: leaveBalances.get(request.employeeId),
           summary: history
             .filter((entry) => entry.employeeId === request.employeeId)
@@ -174,7 +191,10 @@ export class LeaveService {
         dto.leaveRequestId,
       );
 
-      return this.toLeaveRequestView(request);
+      return this.toLeaveRequestView(
+        request,
+        await this.reviewerAvatars([request]),
+      );
     } catch (error: unknown) {
       this.handleError(error, this.retrieveRequest.name);
     }
@@ -215,7 +235,11 @@ export class LeaveService {
         user,
       );
 
-      return this.toLeaveRequestView(updated ?? request);
+      const result = updated ?? request;
+      return this.toLeaveRequestView(
+        result,
+        await this.reviewerAvatars([result]),
+      );
     } catch (error: unknown) {
       this.handleError(error, this.approveRequest.name);
     }
@@ -256,7 +280,11 @@ export class LeaveService {
         user,
       );
 
-      return this.toLeaveRequestView(updated ?? request);
+      const result = updated ?? request;
+      return this.toLeaveRequestView(
+        result,
+        await this.reviewerAvatars([result]),
+      );
     } catch (error: unknown) {
       this.handleError(error, this.rejectRequest.name);
     }
@@ -1489,7 +1517,10 @@ export class LeaveService {
     };
   }
 
-  private toLeaveRequestView(request: LeaveRequestDocument) {
+  private toLeaveRequestView(
+    request: LeaveRequestDocument,
+    avatars: Map<string, string | null> = new Map(),
+  ) {
     return {
       id: String(request._id),
       status: request.status,
@@ -1521,6 +1552,7 @@ export class LeaveService {
             userId: request.reviewedBy.userId,
             email: request.reviewedBy.email,
             name: request.reviewedBy.name ?? null,
+            avatarUrl: avatars.get(request.reviewedBy.userId) ?? null,
           }
         : null,
       reviewedAt: this.formatDateTime(request.reviewedAt),
