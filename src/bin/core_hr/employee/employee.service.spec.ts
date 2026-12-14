@@ -1202,6 +1202,136 @@ describe('EmployeeService', () => {
       });
     });
 
+    describe('updateOwnPersonalInfo', () => {
+      const existing = () =>
+        employee({
+          firstName: 'Jobi',
+          lastName: 'Daniels',
+          middleName: 'Ade',
+          personalDetails: {
+            phone: '+234-1111111',
+            sex: 'male',
+            dateOfBirth: new Date('1990-05-20'),
+            nationality: 'Nigerian',
+          },
+          homeAddress: {
+            address: 'Old street',
+            country: 'Nigeria',
+            state: 'Lagos',
+          },
+        });
+
+      it('writes the profile fields themselves and keeps the rest of personalDetails and homeAddress', async () => {
+        employeeRepository.findByEmail.mockResolvedValue(existing());
+        employeeRepository.updateById.mockResolvedValue(existing());
+
+        await service.updateOwnPersonalInfo(EMAIL, {
+          firstName: 'Jobi',
+          lastName: 'Daniels',
+          middleName: 'Ade',
+          personalDetails: { sex: 'female' as any, phone: '+234-9068075097' },
+          homeAddress: { address: '15 Okunola-Aina St, Lagos' },
+        });
+
+        const [id, update] = employeeRepository.updateById.mock.calls[0] as [
+          string,
+          Record<string, any>,
+        ];
+        expect(id).toBe(INVITE_ID);
+        expect(update).toEqual({
+          firstName: 'Jobi',
+          lastName: 'Daniels',
+          middleName: 'Ade',
+          personalDetails: {
+            phone: '+234-9068075097',
+            sex: 'female',
+            dateOfBirth: new Date('1990-05-20'),
+            nationality: 'Nigerian',
+          },
+          homeAddress: {
+            address: '15 Okunola-Aina St, Lagos',
+            country: 'Nigeria',
+            state: 'Lagos',
+          },
+        });
+        expect(update).not.toHaveProperty('onboarding');
+        expect(update).not.toHaveProperty('email');
+      });
+
+      it('clears the middle name with a blank value and leaves it alone when not sent', async () => {
+        employeeRepository.findByEmail.mockResolvedValue(existing());
+        employeeRepository.updateById.mockResolvedValue(existing());
+
+        await service.updateOwnPersonalInfo(EMAIL, {
+          firstName: 'Jobi',
+          lastName: 'Daniels',
+          middleName: '  ',
+        });
+        await service.updateOwnPersonalInfo(EMAIL, {
+          firstName: 'Jobi',
+          lastName: 'Daniels',
+        });
+
+        expect(employeeRepository.updateById.mock.calls[0][1]).toMatchObject({
+          middleName: null,
+        });
+        expect(
+          employeeRepository.updateById.mock.calls[1][1],
+        ).not.toHaveProperty('middleName');
+        expect(
+          employeeRepository.updateById.mock.calls[1][1],
+        ).not.toHaveProperty('personalDetails');
+      });
+
+      it('creates personalDetails and homeAddress for an employee who has none yet', async () => {
+        employeeRepository.findByEmail.mockResolvedValue(employee());
+        employeeRepository.updateById.mockResolvedValue(employee());
+
+        await service.updateOwnPersonalInfo(EMAIL, {
+          firstName: 'John',
+          lastName: 'Doe',
+          personalDetails: { phone: '+234-9068075097' },
+          homeAddress: { address: '1 Main St' },
+        });
+
+        expect(employeeRepository.updateById.mock.calls[0][1]).toMatchObject({
+          personalDetails: { phone: '+234-9068075097' },
+          homeAddress: { address: '1 Main St' },
+        });
+      });
+
+      it('returns the same shape as the onboarding retrieve', async () => {
+        employeeRepository.findByEmail.mockResolvedValue(existing());
+        employeeRepository.updateById.mockResolvedValue(
+          employee({ firstName: 'Jobi', lastName: 'Daniels' }),
+        );
+
+        const result: any = await service.updateOwnPersonalInfo(EMAIL, {
+          firstName: 'Jobi',
+          lastName: 'Daniels',
+        });
+        const retrieved: any = await service.getOnboarding(EMAIL);
+
+        expect(Object.keys(result).sort()).toEqual(
+          Object.keys(retrieved).sort(),
+        );
+      });
+
+      it('refuses an employee who has not accepted the invite', async () => {
+        employeeRepository.findByEmail.mockResolvedValue(
+          employee({ hasJoinedOrg: false }),
+        );
+
+        await expect(
+          service.updateOwnPersonalInfo(EMAIL, {
+            firstName: 'A',
+            lastName: 'B',
+          }),
+        ).rejects.toThrow(AppException);
+        expect(employeeRepository.updateById).not.toHaveBeenCalled();
+      });
+    });
+
     describe('saveOnboardingBasicInformation', () => {
       it('persists personal details and marks the step complete', async () => {
         employeeRepository.findByEmail.mockResolvedValue(employee());

@@ -54,243 +54,396 @@
       "response": []
     },
     {
-      "name": "Admin",
+      "name": "Shared login (admin and employee)",
       "item": [
         {
-          "name": "Retrieve a request with top-level tokens and display names",
-          "request": {
-            "method": "GET",
-            "header": [
-              {
-                "key": "user-type",
-                "value": "admin"
-              }
-            ],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/retrieve/single?requestId={{requestId}}",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "requests",
-                "retrieve",
-                "single"
-              ],
-              "query": [
-                {
-                  "key": "requestId",
-                  "value": "{{requestId}}"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "Approve the current step as Owner or HR Admin, whatever its role",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "user-type",
-                "value": "admin"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/approve",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "requests",
-                "approve"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"note\": \"Approved\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        },
-        {
-          "name": "Decline the current step as Owner or HR Admin, whatever its role",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "user-type",
-                "value": "admin"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/decline",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "requests",
-                "decline"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"reason\": \"Missing information\",\n  \"message\": \"Please attach the signed review\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        },
-        {
-          "name": "Sign any pending non-employee signature as Owner or HR Admin",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "user-type",
-                "value": "admin"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/sign",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "requests",
-                "sign"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"signature\": {\n    \"url\": \"https://res.cloudinary.com/demo/image/upload/signature.png\",\n    \"publicId\": \"signature\"\n  },\n  \"issuedFile\": {\n    \"url\": \"https://res.cloudinary.com/demo/raw/upload/RQ-004 Probation extension letter.pdf\",\n    \"publicId\": \"abc\"\n  }\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        },
-        {
-          "name": "Update a request draft and get the full draft back",
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "user-type",
-                "value": "admin"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/draft/update",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "requests",
-                "draft",
-                "update"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"draftId\": \"{{draftId}}\",\n  \"requestType\": \"employment_agreement_amendment\",\n  \"employeeId\": \"{{employeeId}}\",\n  \"values\": [\n    {\n      \"key\": \"whatsChanging\",\n      \"value\": \"Salary\"\n    },\n    {\n      \"key\": \"effectiveFrom\",\n      \"value\": \"2027-01-01\"\n    },\n    {\n      \"key\": \"newValue\",\n      \"value\": 9600000\n    }\n  ],\n  \"attachments\": [\n    {\n      \"fileName\": \"Review.pdf\",\n      \"url\": \"https://example.com/Review.pdf\",\n      \"publicId\": \"abc\",\n      \"format\": \"pdf\",\n      \"size\": 120400\n    }\n  ]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        },
-        {
-          "name": "Preview the approval chain using to_employee or from_employee as direction",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "user-type",
-                "value": "admin"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/approval-chain/preview",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "requests",
-                "approval-chain",
-                "preview"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"requestType\": \"employment_agreement_amendment\",\n  \"direction\": \"to_employee\",\n  \"employeeId\": \"{{employeeId}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        }
-      ]
-    },
-    {
-      "name": "Employee self-service",
-      "item": [
-        {
-          "name": "Retrieve one of my requests with top-level tokens and display names",
+          "name": "Retrieve my profile with admin personal fields and the shared security block",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/requests/self-service/retrieve/single?requestId={{requestId}}",
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/auth/me",
               "host": [
                 "{{FOUNDATION_HR_STAGING_URL}}"
               ],
               "path": [
-                "requests",
-                "self-service",
-                "retrieve",
-                "single"
+                "auth",
+                "me"
+              ]
+            },
+            "description": "Now returns only employeeData and adminData (no refreshTokens or resetToken), plus a top-level shared security block. adminData gained sex, phone and homeAddress (null until set).\n\nResponse data:\n{\n  \"adminData\": {\n    \"firstName\": \"Jobi\",\n    \"lastName\": \"Daniels\",\n    \"email\": \"jobidaniels@foundation.com\",\n    \"avatarUrl\": \"https://...\",\n    \"sex\": \"male\",\n    \"phone\": \"+234-9068075097\",\n    \"homeAddress\": \"15 Okunola-Aina St, Lagos\"\n  },\n  \"employeeData\": {\n    \"...\": \"...\"\n  },\n  \"security\": {\n    \"passwordChangedAt\": \"2025-11-29T10:00:00.000Z\",\n    \"twoFactor\": {\n      \"enabled\": true,\n      \"enabledAt\": \"2026-11-04T09:12:00.000Z\",\n      \"phone\": \"+234-9068075097\"\n    }\n  }\n}"
+          },
+          "response": []
+        },
+        {
+          "name": "Change the shared password and sign out every other device",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/auth/change-password",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
               ],
-              "query": [
+              "path": [
+                "auth",
+                "change-password"
+              ]
+            },
+            "description": "newPassword must be more than 8 characters. Wrong currentPassword is a 400. Applies to the admin and employee login together, sets security.passwordChangedAt, and signs out every device except the one making the request.\n\nResponse data:\n{\n  \"passwordChangedAt\": \"2026-12-14T10:00:00.000Z\"\n}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"currentPassword\": \"old-password\",\n  \"newPassword\": \"new-password-123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Turn on 2-step verification or change its phone number for the shared login",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/auth/two-factor",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "auth",
+                "two-factor"
+              ]
+            },
+            "description": "Display setting only: no code is sent and sign-in does not change. enabledAt keeps its first value when the number is updated.\n\nResponse data:\n{\n  \"enabled\": true,\n  \"enabledAt\": \"2026-11-04T09:12:00.000Z\",\n  \"phone\": \"+234-9068075097\"\n}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"+234-9068075097\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Turn off 2-step verification for the shared login",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/auth/two-factor",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "auth",
+                "two-factor"
+              ]
+            },
+            "description": "No body.\n\nResponse data:\n{\n  \"enabled\": false,\n  \"enabledAt\": null,\n  \"phone\": null\n}"
+          },
+          "response": []
+        },
+        {
+          "name": "List the devices where I am logged in, most recent first",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/auth/sessions",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "auth",
+                "sessions"
+              ]
+            },
+            "description": "One entry per sign-in on a device, not per account type. location is null unless the host passes geo headers.\n\nResponse data:\n[\n  {\n    \"sessionId\": \"6a998366edccd08bb60931eb\",\n    \"deviceName\": \"Chrome on macOS\",\n    \"location\": \"Lagos, Nigeria\",\n    \"lastActiveAt\": \"2026-12-14T10:40:00.000Z\",\n    \"isCurrent\": true\n  }\n]"
+          },
+          "response": []
+        },
+        {
+          "name": "Remove a logged-in device from both the admin and employee accounts",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/auth/sessions/{{sessionId}}",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "auth",
+                "sessions",
+                "{{sessionId}}"
+              ]
+            },
+            "description": "Revokes that session's admin and employee refresh tokens. Removing the current session is allowed and acts like logout. 404 if the session is not on this login.\n\nResponse data:\n{\n  \"sessionId\": \"6a998366edccd08bb60931eb\"\n}"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Admin account settings",
+      "item": [
+        {
+          "name": "Edit admin personal info: name, gender, phone and home address",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/account/admin/personal-info",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "account",
+                "admin",
+                "personal-info"
+              ]
+            },
+            "description": "Edits the admin record only. email, middleName and any other field are rejected with 400. sex is male or female. Returns the updated adminData.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Jobi\",\n  \"lastName\": \"Daniels\",\n  \"sex\": \"male\",\n  \"phone\": \"+234-9068075097\",\n  \"homeAddress\": \"15 Okunola-Aina St, Lagos\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Upload the admin profile picture (jpg, png or webp, up to 5 MB)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/account/admin/avatar",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "account",
+                "admin",
+                "avatar"
+              ]
+            },
+            "description": "multipart/form-data, field 'file'. Updates avatarUrl on the admin record only.\n\nResponse data:\n{\n  \"avatarUrl\": \"https://...\"\n}",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
                 {
-                  "key": "requestId",
-                  "value": "{{requestId}}"
+                  "key": "file",
+                  "type": "file",
+                  "src": []
                 }
               ]
             }
-          }
+          },
+          "response": []
+        },
+        {
+          "name": "Retrieve the admin notification preferences",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/account/admin/notification-preferences",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "account",
+                "admin",
+                "notification-preferences"
+              ]
+            },
+            "description": "Response data:\n{\n  \"channels\": {\n    \"inApp\": true,\n    \"email\": true,\n    \"push\": true\n  },\n  \"categories\": {\n    \"leaveManagement\": true,\n    \"attendance\": true,\n    \"performance\": true,\n    \"tasksAndRequests\": true,\n    \"payrollAndPayslips\": true,\n    \"companyAnnouncements\": true,\n    \"trainingAndDevelopment\": true,\n    \"systemUpdates\": true,\n    \"productTips\": true\n  }\n}"
+          },
+          "response": []
+        },
+        {
+          "name": "Turn off the email channel and leave notifications for the admin account",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/account/admin/notification-preferences",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "account",
+                "admin",
+                "notification-preferences"
+              ]
+            },
+            "description": "Partial body, one toggle at a time is fine. Unknown keys are a 400. Returns the full object.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"channels\": {\n    \"email\": false\n  },\n  \"categories\": {\n    \"leaveManagement\": false\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Employee account settings",
+      "item": [
+        {
+          "name": "Edit employee personal info: name, gender, phone and home address on the employee profile",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/account/employee/personal-info",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "account",
+                "employee",
+                "personal-info"
+              ]
+            },
+            "description": "Writes the same fields onboarding and HR use, not a copy. An empty middleName clears it. dateOfBirth, email and every other personalDetails or homeAddress field are rejected with 400; country and state are kept. Returns the same shape as GET /employees/onboarding/retrieve.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Jobi\",\n  \"middleName\": \"Ade\",\n  \"lastName\": \"Daniels\",\n  \"personalDetails\": {\n    \"sex\": \"male\",\n    \"phone\": \"+234-9068075097\"\n  },\n  \"homeAddress\": {\n    \"address\": \"15 Okunola-Aina St, Lagos\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Upload the employee profile picture (jpg, png or webp, up to 5 MB)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/account/employee/avatar",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "account",
+                "employee",
+                "avatar"
+              ]
+            },
+            "description": "multipart/form-data, field 'file'. Updates avatarUrl on the employee record only.\n\nResponse data:\n{\n  \"avatarUrl\": \"https://...\"\n}",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": []
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Retrieve the employee notification preferences",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/account/employee/notification-preferences",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "account",
+                "employee",
+                "notification-preferences"
+              ]
+            },
+            "description": "Response data:\n{\n  \"channels\": {\n    \"inApp\": true,\n    \"email\": true,\n    \"push\": true\n  },\n  \"categories\": {\n    \"leaveManagement\": true,\n    \"attendance\": true,\n    \"performance\": true,\n    \"tasksAndRequests\": true,\n    \"payrollAndPayslips\": true,\n    \"companyAnnouncements\": true,\n    \"trainingAndDevelopment\": true,\n    \"systemUpdates\": true,\n    \"productTips\": true\n  }\n}"
+          },
+          "response": []
+        },
+        {
+          "name": "Turn off the email channel and leave notifications for the employee account",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/account/employee/notification-preferences",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "account",
+                "employee",
+                "notification-preferences"
+              ]
+            },
+            "description": "Employee preferences are separate from the admin ones. Returns the full object.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"channels\": {\n    \"email\": false\n  },\n  \"categories\": {\n    \"leaveManagement\": false\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
         }
       ]
     }
@@ -315,15 +468,7 @@
       "value": ""
     },
     {
-      "key": "employeeId",
-      "value": ""
-    },
-    {
-      "key": "requestId",
-      "value": ""
-    },
-    {
-      "key": "draftId",
+      "key": "sessionId",
       "value": ""
     }
   ]

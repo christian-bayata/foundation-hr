@@ -11,6 +11,7 @@ import { OrganizationService } from '../../core_hr/organization/organization.ser
 import { SettingService } from '../setting/setting.service';
 import { EmployeeRepository } from '../../core_hr/employee/repository/employee.repository';
 import { EmployeeService } from '../../core_hr/employee/employee.service';
+import { NotificationService } from '../notification/notification.service';
 import { LeaveService } from '../../core_hr/leave/leave.service';
 import { PrincipalType } from './enum/principal-type.enum';
 import { SystemRole } from './enum/role.enum';
@@ -70,6 +71,7 @@ describe('AuthService (unified principal flow)', () => {
     buildDefaultEmployeeWorkflow: jest.Mock<() => any>;
   };
   let employeeService: { buildAuthProfile: jest.Mock<AnyPromiseFn> };
+  let notificationService: { dispatch: jest.Mock<AnyPromiseFn> };
   let leaveService: { getEmployeeLeaveBalance: jest.Mock<AnyPromiseFn> };
   let configService: { get: jest.Mock<(key: string) => string | undefined> };
 
@@ -173,6 +175,7 @@ describe('AuthService (unified principal flow)', () => {
         .fn<AnyPromiseFn>()
         .mockResolvedValue('acme'),
     };
+    notificationService = { dispatch: jest.fn<AnyPromiseFn>() };
     employeeService = {
       buildAuthProfile: jest
         .fn<AnyPromiseFn>()
@@ -237,6 +240,7 @@ describe('AuthService (unified principal flow)', () => {
         AuthService,
         { provide: LeaveService, useValue: leaveService },
         { provide: EmployeeService, useValue: employeeService },
+        { provide: NotificationService, useValue: notificationService },
         { provide: UserRepository, useValue: userRepository },
         { provide: EmployeeRepository, useValue: employeeRepository },
         { provide: TokenService, useValue: tokenService },
@@ -830,6 +834,342 @@ describe('AuthService (unified principal flow)', () => {
       expect(adminUpdate.refreshTokens).toEqual([
         { tokenHash: 'hashed-keepme' },
       ]);
+    });
+  });
+  describe('account security and sessions', () => {
+    const now = Date.now();
+    const days = (n: number) => new Date(now + n * 24 * 60 * 60 * 1000);
+    const entry = (over: Record<string, any>): any => ({
+      tokenHash: 'hash',
+      expiresAt: days(5),
+      createdAt: new Date(now - 1000),
+      ...over,
+    });
+    const user: any = {
+      userId: ADMIN_ID,
+      email: EMAIL,
+      organizationId: ORG_ID,
+      sessionId: 'sess-current',
+    };
+    const bothAccounts = (over: Record<string, any> = {}) => {
+      employeeRepository.findByEmailWithPassword.mockResolvedValue(
+        employee(over),
+      );
+      userRepository.findUser.mockResolvedValue(adminUser(over));
+    };
+
+    describe('sign-in and refresh sessions', () => {
+      it('starts a session on sign-in and stamps its id on the token and both records', async () => {
+        bothAccounts();
+
+        await service.signIn({
+          email: EMAIL,
+          password: 'secret123',
+          req: {
+            headers: {
+              'user-agent':
+                'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+              'x-vercel-ip-city': 'Lagos',
+              'x-vercel-ip-country': 'NG',
+            },
+          },
+        } as any);
+
+        const payload: any = tokenService.generateTokenPair.mock.calls[0][0];
+        expect(payload.sessionId).toMatch(/^[0-9a-f]{24}$/);
+        const [, employeeUpdate] = employeeRepository.updateById.mock
+          .calls[0] as [string, Record<string, any>];
+        const [, adminUpdate] = userRepository.updateUser.mock.calls[0] as [
+          unknown,
+          Record<string, any>,
+        ];
+        for (const update of [employeeUpdate, adminUpdate]) {
+          expect(update.refreshTokens[0]).toMatchObject({
+            sessionId: payload.sessionId,
+            deviceName: 'Chrome on macOS',
+            location: 'Lagos, Nigeria',
+          });
+        }
+      });
+
+      it('keeps the same session across a refresh and moves lastActiveAt', async () => {
+        tokenService.verifyRefreshToken.mockResolvedValue({ email: EMAIL });
+        const old = entry({
+          tokenHash: 'hashed-old',
+          sessionId: 'sess-1',
+          deviceName: 'Firefox on Linux',
+          lastActiveAt: new Date(now - 60 * 60 * 1000),
+        });
+        bothAccounts({ refreshTokens: [old] });
+
+        await service.refresh({ refreshToken: 'old' });
+
+        expect(
+          (tokenService.generateTokenPair.mock.calls[0][0] as any).sessionId,
+        ).toBe('sess-1');
+        const [, update] = employeeRepository.updateById.mock.calls[0] as [
+          string,
+          Record<string, any>,
+        ];
+        expect(update.refreshTokens).toHaveLength(1);
+        expect(update.refreshTokens[0]).toMatchObject({
+          sessionId: 'sess-1',
+          deviceName: 'Firefox on Linux',
+        });
+        expect(
+          update.refreshTokens[0].lastActiveAt.getTime(),
+        ).toBeGreaterThan(old.lastActiveAt.getTime());
+      });
+    });
+
+    describe('changePassword', () => {
+      it('rejects a wrong current password and changes nothing', async () => {
+        bothAccounts();
+
+        await expect(
+          service.changePassword(user, {
+            currentPassword: 'nope',
+            newPassword: 'new-password-123',
+          }),
+        ).rejects.toMatchObject({ status: 400 });
+        expect(employeeRepository.updateById).not.toHaveBeenCalled();
+        expect(userRepository.updateUser).not.toHaveBeenCalled();
+      });
+
+      it('writes one new password to both records, stamps the date and keeps only the current session', async () => {
+        const sessions = [
+          entry({ tokenHash: 'h1', sessionId: 'sess-current' }),
+          entry({ tokenHash: 'h2', sessionId: 'sess-other' }),
+        ];
+        bothAccounts({ refreshTokens: sessions });
+
+        const result: any = await service.changePassword(user, {
+          currentPassword: 'secret123',
+          newPassword: 'new-password-123',
+        });
+
+        const [, employeeUpdate] = employeeRepository.updateById.mock
+          .calls[0] as [string, Record<string, any>];
+        const [, adminUpdate] = userRepository.updateUser.mock.calls[0] as [
+          unknown,
+          Record<string, any>,
+        ];
+        for (const update of [employeeUpdate, adminUpdate]) {
+          expect(update.password).toBe('hashed:new-password-123');
+          expect(update.passwordChangedAt).toBeInstanceOf(Date);
+          expect(update.resetToken).toBeNull();
+          expect(update.refreshTokens.map((e: any) => e.sessionId)).toEqual([
+            'sess-current',
+          ]);
+        }
+        expect(result.passwordChangedAt).toBeInstanceOf(Date);
+      });
+
+      it('leaves sessions alone when the token has no session id', async () => {
+        bothAccounts({
+          refreshTokens: [entry({ tokenHash: 'h1' }), entry({ tokenHash: 'h2' })],
+        });
+
+        await service.changePassword(
+          { ...user, sessionId: undefined },
+          { currentPassword: 'secret123', newPassword: 'new-password-123' },
+        );
+
+        const [, update] = employeeRepository.updateById.mock.calls[0] as [
+          string,
+          Record<string, any>,
+        ];
+        expect(update.refreshTokens).toHaveLength(2);
+      });
+
+      it('tells both account types about it, through the systemUpdates category', async () => {
+        bothAccounts();
+
+        await service.changePassword(user, {
+          currentPassword: 'secret123',
+          newPassword: 'new-password-123',
+        });
+
+        expect(notificationService.dispatch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: 'account_password_changed',
+            organizationId: ORG_ID,
+            recipientUserIds: [ADMIN_ID, EMPLOYEE_ID],
+            includeAdmins: false,
+          }),
+        );
+      });
+    });
+
+    describe('two-factor', () => {
+      it('turns on with the phone and stamps enabledAt on both records', async () => {
+        bothAccounts();
+
+        const result: any = await service.enableTwoFactor(user, '+234-9068075097');
+
+        expect(result).toMatchObject({ enabled: true, phone: '+234-9068075097' });
+        expect(result.enabledAt).toBeInstanceOf(Date);
+        const [, adminUpdate] = userRepository.updateUser.mock.calls[0] as [
+          unknown,
+          Record<string, any>,
+        ];
+        const [, employeeUpdate] = employeeRepository.updateById.mock
+          .calls[0] as [string, Record<string, any>];
+        expect(adminUpdate.twoFactor).toEqual(result);
+        expect(employeeUpdate.twoFactor).toEqual(result);
+      });
+
+      it('keeps the original enabledAt when the number changes', async () => {
+        const since = new Date('2026-11-04T09:12:00.000Z');
+        bothAccounts({
+          twoFactor: { enabled: true, enabledAt: since, phone: '+234-1111111' },
+        });
+
+        const result: any = await service.enableTwoFactor(user, '+234-9068075097');
+
+        expect(result.enabledAt).toEqual(since);
+        expect(result.phone).toBe('+234-9068075097');
+        expect(notificationService.dispatch).not.toHaveBeenCalled();
+      });
+
+      it('turns off, clearing the date and the phone', async () => {
+        bothAccounts({
+          twoFactor: { enabled: true, enabledAt: new Date(), phone: '+234-1111111' },
+        });
+
+        const result = await service.disableTwoFactor(user);
+
+        expect(result).toEqual({ enabled: false, enabledAt: null, phone: null });
+        expect(notificationService.dispatch).toHaveBeenCalledWith(
+          expect.objectContaining({ type: 'account_two_factor_disabled' }),
+        );
+      });
+
+      it('shows up in GET /auth/me as one shared security block', async () => {
+        const since = new Date('2026-11-04T09:12:00.000Z');
+        const changed = new Date('2025-11-29T10:00:00.000Z');
+        bothAccounts({
+          passwordChangedAt: changed,
+          twoFactor: { enabled: true, enabledAt: since, phone: '+234-9068075097' },
+        });
+
+        const result: any = await service.userProfile(EMAIL);
+
+        expect(result.security).toEqual({
+          passwordChangedAt: changed,
+          twoFactor: { enabled: true, enabledAt: since, phone: '+234-9068075097' },
+        });
+        expect(result.adminData).toMatchObject({
+          sex: null,
+          phone: null,
+          homeAddress: null,
+        });
+      });
+
+      it('reads as off, with nulls, when nothing was ever set', async () => {
+        bothAccounts();
+
+        const result: any = await service.userProfile(EMAIL);
+
+        expect(result.security).toEqual({
+          passwordChangedAt: null,
+          twoFactor: { enabled: false, enabledAt: null, phone: null },
+        });
+      });
+    });
+
+    describe('sessions', () => {
+      it('lists one session per sign-in across both records, newest first, flagging the current one', async () => {
+        const shared = entry({
+          tokenHash: 'h1',
+          sessionId: 'sess-current',
+          deviceName: 'Chrome on macOS',
+          location: 'Lagos, Nigeria',
+          lastActiveAt: new Date(now - 1000),
+        });
+        const older = entry({
+          tokenHash: 'h2',
+          sessionId: 'sess-old',
+          deviceName: 'Safari on iOS',
+          lastActiveAt: new Date(now - 3600 * 1000),
+        });
+        const expired = entry({
+          tokenHash: 'h3',
+          sessionId: 'sess-expired',
+          expiresAt: new Date(now - 1000),
+        });
+        bothAccounts({ refreshTokens: [older, shared, expired] });
+
+        const result: any = await service.listSessions(user);
+
+        expect(result).toEqual([
+          {
+            sessionId: 'sess-current',
+            deviceName: 'Chrome on macOS',
+            location: 'Lagos, Nigeria',
+            lastActiveAt: shared.lastActiveAt,
+            isCurrent: true,
+          },
+          {
+            sessionId: 'sess-old',
+            deviceName: 'Safari on iOS',
+            location: null,
+            lastActiveAt: older.lastActiveAt,
+            isCurrent: false,
+          },
+        ]);
+      });
+
+      it('removes a device from both records and tells the person', async () => {
+        const sessions = [
+          entry({ tokenHash: 'h1', sessionId: 'sess-current' }),
+          entry({ tokenHash: 'h2', sessionId: 'sess-old', deviceName: 'Safari on iOS' }),
+        ];
+        bothAccounts({ refreshTokens: sessions });
+
+        await service.removeSession(user, 'sess-old');
+
+        const [, employeeUpdate] = employeeRepository.updateById.mock
+          .calls[0] as [string, Record<string, any>];
+        const [, adminUpdate] = userRepository.updateUser.mock.calls[0] as [
+          unknown,
+          Record<string, any>,
+        ];
+        expect(employeeUpdate.refreshTokens.map((e: any) => e.sessionId)).toEqual([
+          'sess-current',
+        ]);
+        expect(adminUpdate.refreshTokens.map((e: any) => e.sessionId)).toEqual([
+          'sess-current',
+        ]);
+        expect(notificationService.dispatch).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: 'account_device_removed',
+            message: 'Safari on iOS was signed out of your account',
+          }),
+        );
+      });
+
+      it('lets the current session be removed, like a logout', async () => {
+        bothAccounts({
+          refreshTokens: [entry({ tokenHash: 'h1', sessionId: 'sess-current' })],
+        });
+
+        await service.removeSession(user, 'sess-current');
+
+        const [, update] = userRepository.updateUser.mock.calls[0] as [
+          unknown,
+          Record<string, any>,
+        ];
+        expect(update.refreshTokens).toEqual([]);
+      });
+
+      it('404s for a session that is not on this login', async () => {
+        bothAccounts({ refreshTokens: [entry({ sessionId: 'sess-current' })] });
+
+        await expect(
+          service.removeSession(user, 'sess-unknown'),
+        ).rejects.toMatchObject({ status: 404 });
+      });
     });
   });
 });

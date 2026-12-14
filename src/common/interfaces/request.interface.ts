@@ -9,6 +9,8 @@ export interface CurrentUser {
   employeeId?: string;
   adminUserId?: string;
   organizationId?: string;
+  /** The sign-in on a device that issued this access token. */
+  sessionId?: string;
 }
 
 export interface IRequest extends Request {

@@ -2320,8 +2320,15 @@ export class RequestsService {
     });
 
     if (await this.notificationService.emailsEnabled(record.organizationId)) {
+      const wanted = await this.notificationService.emailAllowed(
+        NotificationType.REQUEST_NUDGED,
+        {
+          adminUserIds: userIds.filter((item) => item !== byUserId),
+          employeeEmails: emails,
+        },
+      );
       const recipients: { email: string; name: string }[] = [];
-      for (const id of userIds.filter((item) => item !== byUserId)) {
+      for (const id of wanted.adminUserIds) {
         const admin = await this.userRepository.findUser(
           { _id: id },
           'firstName email',
@@ -2333,7 +2340,7 @@ export class RequestsService {
           });
         }
       }
-      for (const email of emails) {
+      for (const email of wanted.employeeEmails) {
         recipients.push({
           email,
           name: record.employee?.employeeName ?? 'there',

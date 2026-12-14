@@ -29,6 +29,20 @@ export class UserRepository {
   }
 
   /**
+   * @Responsibility: Repo to retrieve several users as plain objects
+   *
+   * @param where
+   * @param attributes
+   * @returns {Promise<any[]>}
+   */
+  async findMany(
+    where: PropDataInput,
+    attributes: string = '',
+  ): Promise<any[]> {
+    return this.userModel.find(where).select(attributes).lean();
+  }
+
+  /**
    * @Responsibility: dedicated data access for creating a user
    *
    * @param data

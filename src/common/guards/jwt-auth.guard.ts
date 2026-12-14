@@ -24,6 +24,7 @@ export interface JwtPayload {
   employeeId?: string;
   adminUserId?: string;
   organizationId?: string;
+  sessionId?: string;
 }
 
 @Injectable()
@@ -69,6 +70,7 @@ export class JwtAuthGuard implements CanActivate {
       employeeId: payload.employeeId,
       adminUserId: payload.adminUserId,
       organizationId: payload.organizationId,
+      sessionId: payload.sessionId,
     };
 
     // Access tokens outlive a termination or suspension, so check the

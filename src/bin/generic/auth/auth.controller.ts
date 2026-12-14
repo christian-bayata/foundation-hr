@@ -1,10 +1,13 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
+  Param,
   Post,
+  Put,
   Query,
   Req,
   UseGuards,
@@ -21,6 +24,8 @@ import { ResetPasswordDto } from './dto/reset-password.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { OrganizationDetailsDto } from './dto/organization-details.dto';
 import { ProductChoiceDto } from './dto/product-choice.dto';
+import { ChangePasswordDto } from './dto/change-password.dto';
+import { TwoFactorDto } from './dto/two-factor.dto';
 import {
   forgotPasswordSchema,
   refreshTokenSchema,
@@ -177,6 +182,58 @@ export class AuthController {
     const data = await this.authService.userProfile(req.user?.email ?? '');
 
     return success('Successfully retrieved user profile', 200, data);
+  }
+
+  @Post('/change-password')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  async changePassword(
+    @CurrentUser() user: ICurrentUser,
+    @Body() changePasswordDto: ChangePasswordDto,
+  ) {
+    const data = await this.authService.changePassword(user, changePasswordDto);
+
+    return success('Password changed successfully', 200, data);
+  }
+
+  @Put('/two-factor')
+  @HttpCode(HttpStatus.OK)
+  async enableTwoFactor(
+    @CurrentUser() user: ICurrentUser,
+    @Body() twoFactorDto: TwoFactorDto,
+  ) {
+    const data = await this.authService.enableTwoFactor(
+      user,
+      twoFactorDto.phone,
+    );
+
+    return success('2-step verification saved', 200, data);
+  }
+
+  @Delete('/two-factor')
+  @HttpCode(HttpStatus.OK)
+  async disableTwoFactor(@CurrentUser() user: ICurrentUser) {
+    const data = await this.authService.disableTwoFactor(user);
+
+    return success('2-step verification turned off', 200, data);
+  }
+
+  @Get('/sessions')
+  async listSessions(@CurrentUser() user: ICurrentUser) {
+    const data = await this.authService.listSessions(user);
+
+    return success('Sessions retrieved successfully', 200, data);
+  }
+
+  @Delete('/sessions/:sessionId')
+  @HttpCode(HttpStatus.OK)
+  async removeSession(
+    @CurrentUser() user: ICurrentUser,
+    @Param('sessionId') sessionId: string,
+  ) {
+    const data = await this.authService.removeSession(user, sessionId);
+
+    return success('Device signed out', 200, data);
   }
 
   @Post('/logout')

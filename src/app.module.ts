@@ -8,6 +8,7 @@ import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { AnalyticsModule } from './bin/core_hr/analytics/analytics.module';
 import { AuthModule } from './bin/generic/auth/auth.module';
+import { AccountModule } from './bin/generic/account/account.module';
 import { CalendarModule } from './bin/generic/calendar/calendar.module';
 import { DashboardModule } from './bin/core_hr/dashboard/dashboard.module';
 import { EmployeeModule } from './bin/core_hr/employee/employee.module';
@@ -33,6 +34,7 @@ import { FeedbackModule } from './bin/performance_mgt/360-feedback/360-feedback.
     ThrottlerModule.forRoot([{ ttl: 60000, limit: 100 }]),
     AnalyticsModule,
     AuthModule,
+    AccountModule,
     CalendarModule,
     DashboardModule,
     EmployeeModule,

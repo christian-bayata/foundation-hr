@@ -16,6 +16,10 @@ import {
   WorkMode,
 } from '../enum/employee.enum';
 import {
+  RefreshTokenEntry,
+  TwoFactorSettings,
+} from '../../../generic/auth/interface/auth.interface';
+import {
   DueDate,
 } from '../../../generic/setting/employee-profiles/enum/employee-profile.enum';
 
@@ -375,11 +379,35 @@ export class Employee {
         tokenHash: { type: String },
         expiresAt: { type: Date },
         createdAt: { type: Date },
+        sessionId: { type: String },
+        deviceName: { type: String, default: null },
+        location: { type: String, default: null },
+        lastActiveAt: { type: Date },
       },
     ],
     default: [],
   })
-  refreshTokens: { tokenHash: string; expiresAt: Date; createdAt: Date }[];
+  refreshTokens: RefreshTokenEntry[];
+
+  /** Shared login: written to the admin and the employee record together. */
+  @Prop({ type: Date, default: null })
+  passwordChangedAt?: Date | null;
+
+  /** A display setting only; it changes nothing about how sign-in works. */
+  @Prop({
+    type: {
+      enabled: { type: Boolean, default: false },
+      enabledAt: { type: Date, default: null },
+      phone: { type: String, default: null },
+    },
+    default: null,
+    _id: false,
+  })
+  twoFactor?: TwoFactorSettings | null;
+
+  /** Per account type; read through NotificationPreferenceService. */
+  @Prop({ type: Object, default: undefined })
+  notificationPreferences?: Record<string, any>;
 
   @Prop({ type: PersonalDetailsSchema, default: null })
   personalDetails: PersonalDetails | null;

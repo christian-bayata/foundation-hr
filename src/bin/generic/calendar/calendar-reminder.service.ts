@@ -165,8 +165,17 @@ export class CalendarReminderService implements OnModuleInit, OnModuleDestroy {
       includeAdmins: false,
     });
 
-    for (const [, person] of recipients) {
-      if (!person.email) {
+    const emailable = new Set(
+      (
+        await this.notificationService.emailAllowed(
+          NotificationType.MEETING_REMINDER,
+          { adminUserIds: recipientUserIds },
+        )
+      ).adminUserIds,
+    );
+
+    for (const [id, person] of recipients) {
+      if (!person.email || !emailable.has(id)) {
         continue;
       }
 

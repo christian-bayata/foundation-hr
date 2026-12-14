@@ -46,6 +46,7 @@ describe('OnboardingService', () => {
   let notificationService: {
     dispatch: jest.Mock<AnyPromiseFn>;
     emailsEnabled: jest.Mock<AnyPromiseFn>;
+    emailAllowed: jest.Mock<AnyPromiseFn>;
   };
   let service: OnboardingService;
 
@@ -70,6 +71,13 @@ describe('OnboardingService', () => {
     notificationService = {
       dispatch: jest.fn(),
       emailsEnabled: jest.fn<AnyPromiseFn>().mockResolvedValue(true),
+      emailAllowed: jest
+        .fn<AnyPromiseFn>()
+        .mockImplementation(async (_type: unknown, who: any) => ({
+          adminUserIds: who.adminUserIds ?? [],
+          employeeIds: who.employeeIds ?? [],
+          employeeEmails: who.employeeEmails ?? [],
+        })),
     };
 
     service = new OnboardingService(

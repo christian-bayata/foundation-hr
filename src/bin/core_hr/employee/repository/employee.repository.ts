@@ -51,6 +51,14 @@ export class EmployeeRepository {
     }
   }
 
+  /** Employees matching a condition as plain objects, with only the given fields. */
+  async findMany(
+    where: QueryFilter<EmployeeDocument>,
+    attributes: string = '',
+  ): Promise<any[]> {
+    return this.employeeModel.find(where).select(attributes).lean();
+  }
+
   /** The ids of the employees matching a manager condition. */
   async findIds(where: QueryFilter<EmployeeDocument>): Promise<string[]> {
     const employees = await this.employeeModel.find(where).select('_id');

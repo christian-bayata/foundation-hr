@@ -40,6 +40,10 @@ import {
 import type { ListNotificationsQueryDto } from './dto/notification.dto';
 
 import { EmployeeRepository } from '../../core_hr/employee/repository/employee.repository';
+import { NotificationPreferenceService } from './notification-preference.service';
+import { NOTIFICATION_TYPE_PREFERENCE } from './notification-preference.constants';
+import { NotificationPreferenceChannel } from './enum/notification-preference.enum';
+import { AccountType } from '../account/enum/account.enum';
 
 @Injectable()
 export class NotificationService implements OnModuleInit {
@@ -55,6 +59,7 @@ export class NotificationService implements OnModuleInit {
     private readonly organizationRepository: OrganizationRepository,
     private readonly userRepository: UserRepository,
     private readonly eventService: EventService,
+    private readonly preferences: NotificationPreferenceService,
   ) {}
 
   onModuleInit(): void {
@@ -133,7 +138,17 @@ export class NotificationService implements OnModuleInit {
       }
     }
 
-    const recipients = Array.from(recipientMap.values());
+    // A recipient who turned this channel or category off gets nothing.
+    const wanted = new Set(
+      await this.preferences.filterIds(
+        Array.from(recipientMap.keys()),
+        NotificationPreferenceChannel.IN_APP,
+        NOTIFICATION_TYPE_PREFERENCE[input.type] ?? null,
+      ),
+    );
+    const recipients = Array.from(recipientMap.values()).filter((recipient) =>
+      wanted.has(recipient.userId),
+    );
 
     const notification = await this.notificationRepository.create({
       organizationId: input.organizationId,
@@ -195,6 +210,43 @@ export class NotificationService implements OnModuleInit {
       'notifications',
     );
     return organization?.notifications?.emailNotifications !== false;
+  }
+
+  /**
+   * @Responsibility: Of these people, who still wants an email for this kind
+   * of notification. Used by every place that sends one, next to the
+   * organization-wide emailsEnabled switch.
+   *
+   * @param type - The notification the email accompanies
+   * @param who.adminUserIds - Admin accounts, checked against their admin preferences
+   * @param who.employeeIds - Employee accounts, checked against their employee preferences
+   * @param who.employeeEmails - Employee addresses, checked the same way
+   */
+  async emailAllowed(
+    type: NotificationType,
+    who: {
+      adminUserIds?: string[];
+      employeeIds?: string[];
+      employeeEmails?: string[];
+    },
+  ): Promise<{
+    adminUserIds: string[];
+    employeeIds: string[];
+    employeeEmails: string[];
+  }> {
+    const category = NOTIFICATION_TYPE_PREFERENCE[type] ?? null;
+    const channel = NotificationPreferenceChannel.EMAIL;
+    const [adminUserIds, employeeIds, employeeEmails] = await Promise.all([
+      this.preferences.filterIds(who.adminUserIds ?? [], channel, category),
+      this.preferences.filterIds(who.employeeIds ?? [], channel, category),
+      this.preferences.filterEmails(
+        AccountType.EMPLOYEE,
+        who.employeeEmails ?? [],
+        channel,
+        category,
+      ),
+    ]);
+    return { adminUserIds, employeeIds, employeeEmails };
   }
 
   /**

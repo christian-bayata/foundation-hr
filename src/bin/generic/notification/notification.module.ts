@@ -23,6 +23,7 @@ import { UserRepository } from '../auth/repository/user.repository';
 import { NotificationRepository } from './repository/notification.repository';
 import { NotificationDeliveryRepository } from './repository/notification-delivery.repository';
 import { NotificationService } from './notification.service';
+import { NotificationPreferenceService } from './notification-preference.service';
 import { NotificationController } from './notification.controller';
 import { AdminNotificationController } from './admin-notification.controller';
 
@@ -48,6 +49,7 @@ import { EmployeeRepository } from '../../core_hr/employee/repository/employee.r
   controllers: [NotificationController, AdminNotificationController],
   providers: [
     NotificationService,
+    NotificationPreferenceService,
     NotificationRepository,
     NotificationDeliveryRepository,
     RoleRepository,
@@ -56,6 +58,6 @@ import { EmployeeRepository } from '../../core_hr/employee/repository/employee.r
     UserRepository,
     EmployeeRepository,
   ],
-  exports: [NotificationService],
+  exports: [NotificationService, NotificationPreferenceService],
 })
 export class NotificationModule {}

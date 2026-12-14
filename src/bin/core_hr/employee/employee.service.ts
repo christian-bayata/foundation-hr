@@ -21,6 +21,7 @@ import {
   ContactType,
   EmployeeStatus,
   OnboardingStep,
+  Sex,
 } from './enum/employee.enum';
 import { EmployeeRepository } from './repository/employee.repository';
 import {
@@ -414,7 +415,7 @@ export class EmployeeService {
 
     const admin = await this.userRepository.findUser(
       { _id: employee.supervisorId },
-      'firstName lastName email',
+      'firstName lastName email avatarUrl',
     );
     if (!admin) return null;
 
@@ -428,7 +429,7 @@ export class EmployeeService {
       name:
         [admin.firstName, admin.lastName].filter(Boolean).join(' ') ||
         admin.email,
-      avatar: record?.avatarUrl ?? null,
+      avatar: admin.avatarUrl ?? record?.avatarUrl ?? null,
     };
   }
 
@@ -1151,6 +1152,80 @@ export class EmployeeService {
       return 'Onboarding basic information saved';
     } catch (error: any) {
       error.location = `EmployeeServices.${this.saveOnboardingBasicInformation.name} method`;
+      AppResponse.error(error);
+      throw error;
+    }
+  }
+
+  /**
+   * @Responsibility: Let an employee edit their own name, gender, phone and
+   * home address from account settings. These are the same fields onboarding
+   * saves, not a copy, so the change shows wherever the profile is shown.
+   * Anything not sent, and every other personalDetails and homeAddress field
+   * (birthday, nationality, country, state ...), is left as it is.
+   *
+   * @param email - Authenticated user's email
+   * @param changes - firstName and lastName; optional middleName (blank clears
+   * it), personalDetails.sex and .phone, homeAddress.address
+   * @returns The same shape as GET /employees/onboarding/retrieve
+   *
+   * @throws {404} Employee not found
+   * @throws {403} Invite has not been accepted yet
+   */
+  async updateOwnPersonalInfo(
+    email: string,
+    changes: {
+      firstName: string;
+      lastName: string;
+      middleName?: string | null;
+      personalDetails?: { sex?: Sex; phone?: string };
+      homeAddress?: { address?: string };
+    },
+  ): Promise<unknown> {
+    try {
+      const employee = await this.resolveOnboardingEmployee(email);
+      const plain: Record<string, any> =
+        typeof (employee as any).toObject === 'function'
+          ? employee.toObject()
+          : { ...employee };
+
+      const update: Record<string, any> = {
+        firstName: changes.firstName,
+        lastName: changes.lastName,
+      };
+      if (changes.middleName !== undefined) {
+        update.middleName = changes.middleName?.trim() || null;
+      }
+      if (changes.personalDetails?.sex || changes.personalDetails?.phone) {
+        update.personalDetails = {
+          ...(plain.personalDetails ?? {}),
+          ...(changes.personalDetails.sex
+            ? { sex: changes.personalDetails.sex }
+            : {}),
+          ...(changes.personalDetails.phone
+            ? { phone: changes.personalDetails.phone }
+            : {}),
+        };
+      }
+      if (changes.homeAddress?.address) {
+        update.homeAddress = {
+          ...(plain.homeAddress ?? {}),
+          address: changes.homeAddress.address,
+        };
+      }
+
+      const saved = await this.employeeRepository.updateById(
+        employee._id.toString(),
+        update,
+      );
+
+      return {
+        ...this.buildOnboardingPayload(saved ?? employee),
+        lineManagerId: employee.lineManagerId ?? null,
+        lineManager: await this.resolveLineManager(employee),
+      };
+    } catch (error: any) {
+      error.location = `EmployeeServices.${this.updateOwnPersonalInfo.name} method`;
       AppResponse.error(error);
       throw error;
     }

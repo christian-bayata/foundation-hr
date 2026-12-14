@@ -18,6 +18,7 @@ import {
 } from '../../core_hr/employee/entity/employee.schema';
 import { EmployeeModule } from '../../core_hr/employee/employee.module';
 import { LeaveModule } from '../../core_hr/leave/leave.module';
+import { NotificationModule } from '../notification/notification.module';
 
 @Module({
   imports: [
@@ -32,6 +33,7 @@ import { LeaveModule } from '../../core_hr/leave/leave.module';
     SettingModule,
     LeaveModule,
     EmployeeModule,
+    NotificationModule,
   ],
   controllers: [AuthController],
   providers: [

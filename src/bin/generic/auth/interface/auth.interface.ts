@@ -12,6 +12,17 @@ export class RefreshTokenEntry {
   tokenHash: string;
   expiresAt: Date;
   createdAt: Date;
+  /** One id per sign-in on a device; it survives refresh-token rotation. */
+  sessionId?: string;
+  deviceName?: string | null;
+  location?: string | null;
+  lastActiveAt?: Date;
+}
+
+export class TwoFactorSettings {
+  enabled: boolean;
+  enabledAt: Date | null;
+  phone: string | null;
 }
 
 /**
@@ -46,7 +57,25 @@ export interface LoginResponse {
   adminAuth?: AdminAuthBlock;
 }
 
+export interface SecurityBlock {
+  passwordChangedAt: Date | null;
+  twoFactor: {
+    enabled: boolean;
+    enabledAt: Date | null;
+    phone: string | null;
+  };
+}
+
 export interface AuthProfileResponse {
   employeeData?: Record<string, any>;
   adminData?: Record<string, any>;
+  security?: SecurityBlock;
+}
+
+export interface SessionView {
+  sessionId: string;
+  deviceName: string | null;
+  location: string | null;
+  lastActiveAt: Date | null;
+  isCurrent: boolean;
 }

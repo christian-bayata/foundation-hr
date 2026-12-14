@@ -24,6 +24,8 @@ import {
   EmployeeAuthBlock,
   LoginResponse,
   RefreshTokenEntry,
+  SecurityBlock,
+  SessionView,
 } from './interface/auth.interface';
 import { passwordResetTemplate } from '../../../email/template/password-reset.template';
 import { emailVerificationTemplate } from '../../../email/template/email-verification.template';
@@ -41,8 +43,26 @@ import { v4 as uuidv4 } from 'uuid';
 import * as crypto from 'crypto';
 import { EmployeeService } from '../../core_hr/employee/employee.service';
 import { LeaveService } from '../../core_hr/leave/leave.service';
+import { Types } from 'mongoose';
+import { NotificationService } from '../notification/notification.service';
+import {
+  NotificationActionType,
+  NotificationCategory,
+  NotificationEntityType,
+  NotificationType,
+} from '../notification/enum/notification.enum';
+import { ChangePasswordDto } from './dto/change-password.dto';
+import { describeDevice, describeLocation } from './session.utility';
+import type { CurrentUser as ICurrentUser, IRequest } from '../../../common';
 
 const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** What identifies one sign-in on a device across both of its records. */
+interface SessionMeta {
+  sessionId: string;
+  deviceName: string | null;
+  location: string | null;
+}
 
 const EMPLOYEE_PRIVATE_FIELDS = [
   'password',
@@ -78,6 +98,8 @@ export class AuthService {
     private readonly employeeRepository: EmployeeRepository,
     @Inject(LeaveService) private readonly leaveService: LeaveService,
     @Inject(EmployeeService) private readonly employeeService: EmployeeService,
+    @Inject(NotificationService)
+    private readonly notificationService: NotificationService,
   ) {}
 
   /**
@@ -270,13 +292,20 @@ export class AuthService {
         employee,
         adminUser,
       );
+      const session = this.newSession(signInDto.req);
       const tokens = await this.tokenService.generateTokenPair(
-        this.buildTokenPayload({ employee, adminUser }, email, organizationId),
+        this.buildTokenPayload(
+          { employee, adminUser },
+          email,
+          organizationId,
+          session.sessionId,
+        ),
       );
 
       await this.appendRefreshToken(
         { employee, adminUser },
         tokens.refreshToken,
+        session,
       );
 
       return this.buildLoginResponse(
@@ -346,14 +375,26 @@ export class AuthService {
         employee,
         adminUser,
       );
+      // The refreshed pair stays in the same session; only the token turns over.
+      const session = this.continueSession(
+        { employee, adminUser },
+        tokenHash,
+        refreshTokenDto.req,
+      );
       const tokens = await this.tokenService.generateTokenPair(
-        this.buildTokenPayload({ employee, adminUser }, email, organizationId),
+        this.buildTokenPayload(
+          { employee, adminUser },
+          email,
+          organizationId,
+          session.sessionId,
+        ),
       );
 
       await this.replaceRefreshToken(
         { employee, adminUser },
         tokenHash,
         tokens.refreshToken,
+        session,
       );
 
       return {
@@ -530,48 +571,82 @@ export class AuthService {
       }
 
       if (adminUser) {
-        const adminUserId = adminUser._id.toString();
-        const organizationId = await this.resolveOrganizationId(
-          null,
-          adminUser,
-        );
-
-        const organization =
-          (await this.organizationRepository.findOrg({
-            ownerId: adminUserId,
-          })) ??
-          (organizationId
-            ? await this.organizationRepository.findOrg({
-                _id: organizationId,
-              })
-            : null);
-
-        const roleDetails = organizationId
-          ? await this.settingService.getUserRoleDetails(
-              adminUserId,
-              organizationId,
-            )
-          : { roles: [], status: 'created' };
-
-        response.adminData = {
-          _id: adminUserId,
-          userId: adminUserId,
-          firstName: adminUser.firstName,
-          lastName: adminUser.lastName,
-          email: adminUser.email,
-          avatarUrl: employee?.avatarUrl ?? null,
-          status: roleDetails.status,
-          employeeId: employee ? String(employee._id) : null,
-          roles: roleDetails.roles,
-          orgDetails: this.toOrgSummary(organization),
-        };
+        response.adminData = await this.buildAdminData(adminUser, employee);
       }
+
+      response.security = this.buildSecurity({ employee, adminUser });
 
       return response;
     } catch (error: any) {
       error.location = `AuthServices.${this.userProfile.name} method`;
       AppResponse.error(error);
     }
+  }
+
+  /**
+   * @Responsibility: The adminData block of GET /auth/me
+   */
+  private async buildAdminData(
+    adminUser: any,
+    employee: any | null,
+  ): Promise<Record<string, any>> {
+    const adminUserId = adminUser._id.toString();
+    const organizationId = await this.resolveOrganizationId(null, adminUser);
+
+    const organization =
+      (await this.organizationRepository.findOrg({
+        ownerId: adminUserId,
+      })) ??
+      (organizationId
+        ? await this.organizationRepository.findOrg({
+            _id: organizationId,
+          })
+        : null);
+
+    const roleDetails = organizationId
+      ? await this.settingService.getUserRoleDetails(
+          adminUserId,
+          organizationId,
+        )
+      : { roles: [], status: 'created' };
+
+    return {
+      _id: adminUserId,
+      userId: adminUserId,
+      firstName: adminUser.firstName,
+      lastName: adminUser.lastName,
+      email: adminUser.email,
+      // The admin's own picture; a person with an employee record who never
+      // set one keeps showing the employee one.
+      avatarUrl: adminUser.avatarUrl ?? employee?.avatarUrl ?? null,
+      sex: adminUser.sex ?? null,
+      phone: adminUser.phone ?? null,
+      homeAddress: adminUser.homeAddress ?? null,
+      status: roleDetails.status,
+      employeeId: employee ? String(employee._id) : null,
+      roles: roleDetails.roles,
+      orgDetails: this.toOrgSummary(organization),
+    };
+  }
+
+  /**
+   * @Responsibility: Just the adminData block, for the settings that edit it
+   *
+   * @throws {403} The person has no admin account
+   */
+  async getAdminData(email: string): Promise<Record<string, any>> {
+    const { employee, adminUser } = await this.resolvePrincipals(
+      (email ?? '').toLowerCase(),
+    );
+
+    if (!adminUser) {
+      AppResponse.error({
+        message: `This account has no admin access.`,
+        status: HttpStatus.FORBIDDEN,
+      });
+    }
+
+    return this.buildAdminData(adminUser, employee);
   }
 
   /**
@@ -606,6 +681,333 @@ export class AuthService {
       error.location = `AuthServices.${this.logout.name} method`;
       AppResponse.error(error);
     }
+  }
+
+  /**
+   * @Responsibility: Change the shared password. It is written to the admin and
+   * the employee record together, so both logins use the new one.
+   *
+   * @param user - The signed-in person
+   * @param dto - The current password and the new one
+   * @returns When the password was changed
+   *
+   * Every other device is signed out; the session making the request stays.
+   * A token from before sessions existed cannot be told apart from the rest,
+   * so in that case no session is touched.
+   *
+   * @throws {400} The current password is wrong
+   */
+  async changePassword(
+    user: ICurrentUser,
+    dto: ChangePasswordDto,
+  ): Promise<unknown> {
+    try {
+      const principals = await this.principalsOf(user);
+      const holder = principals.employee ?? principals.adminUser;
+
+      if (
+        !holder?.password ||
+        !(await compare(dto.currentPassword, holder.password))
+      ) {
+        AppResponse.error({
+          message: `Current password is incorrect`,
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+
+      const hashedPassword = await hash(dto.newPassword, 10);
+      const passwordChangedAt = new Date();
+      const keepOnly = (current: RefreshTokenEntry[]) =>
+        user.sessionId
+          ? current.filter((entry) => this.sessionKey(entry) === user.sessionId)
+          : current;
+
+      await this.writeToPrincipals(principals, (document) => ({
+        password: hashedPassword,
+        passwordChangedAt,
+        resetToken: null,
+        refreshTokens: keepOnly(document.refreshTokens ?? []),
+      }));
+
+      await this.notifyAccountChange(
+        user,
+        principals,
+        NotificationType.ACCOUNT_PASSWORD_CHANGED,
+        'Your password was changed',
+      );
+
+      return { passwordChangedAt };
+    } catch (error: any) {
+      error.location = `AuthServices.${this.changePassword.name} method`;
+      AppResponse.error(error);
+    }
+  }
+
+  /**
+   * @Responsibility: Turn 2-step verification on, or change its number. A
+   * display setting only: nothing is sent and sign-in is unchanged. The date
+   * it was first turned on is kept when the number changes.
+   *
+   * @returns The twoFactor block
+   */
+  async enableTwoFactor(user: ICurrentUser, phone: string): Promise<unknown> {
+    try {
+      const principals = await this.principalsOf(user);
+      const current = this.buildSecurity(principals).twoFactor;
+      const twoFactor = {
+        enabled: true,
+        enabledAt:
+          current.enabled && current.enabledAt ? current.enabledAt : new Date(),
+        phone,
+      };
+
+      await this.writeToPrincipals(principals, () => ({ twoFactor }));
+
+      if (!current.enabled) {
+        await this.notifyAccountChange(
+          user,
+          principals,
+          NotificationType.ACCOUNT_TWO_FACTOR_ENABLED,
+          '2-step verification was turned on',
+        );
+      }
+
+      return twoFactor;
+    } catch (error: any) {
+      error.location = `AuthServices.${this.enableTwoFactor.name} method`;
+      AppResponse.error(error);
+    }
+  }
+
+  /**
+   * @Responsibility: Turn 2-step verification off
+   *
+   * @returns The twoFactor block
+   */
+  async disableTwoFactor(user: ICurrentUser): Promise<unknown> {
+    try {
+      const principals = await this.principalsOf(user);
+      const wasOn = this.buildSecurity(principals).twoFactor.enabled;
+      const twoFactor = { enabled: false, enabledAt: null, phone: null };
+
+      await this.writeToPrincipals(principals, () => ({ twoFactor }));
+
+      if (wasOn) {
+        await this.notifyAccountChange(
+          user,
+          principals,
+          NotificationType.ACCOUNT_TWO_FACTOR_DISABLED,
+          '2-step verification was turned off',
+        );
+      }
+
+      return twoFactor;
+    } catch (error: any) {
+      error.location = `AuthServices.${this.disableTwoFactor.name} method`;
+      AppResponse.error(error);
+    }
+  }
+
+  /**
+   * @Responsibility: The devices signed in to this login, most recent first.
+   * One sign-in is one session however many account types it covers.
+   */
+  async listSessions(user: ICurrentUser): Promise<unknown> {
+    try {
+      const principals = await this.principalsOf(user);
+      const now = Date.now();
+      const sessions = new Map<string, SessionView>();
+
+      for (const document of [principals.adminUser, principals.employee]) {
+        for (const entry of (document?.refreshTokens ??
+          []) as RefreshTokenEntry[]) {
+          if (!entry?.tokenHash || new Date(entry.expiresAt).getTime() <= now) {
+            continue;
+          }
+          const sessionId = this.sessionKey(entry);
+          const lastActiveAt = entry.lastActiveAt ?? entry.createdAt ?? null;
+          const seen = sessions.get(sessionId);
+
+          if (
+            !seen ||
+            (lastActiveAt &&
+              (!seen.lastActiveAt ||
+                new Date(lastActiveAt) > new Date(seen.lastActiveAt)))
+          ) {
+            sessions.set(sessionId, {
+              sessionId,
+              deviceName: entry.deviceName ?? seen?.deviceName ?? null,
+              location: entry.location ?? seen?.location ?? null,
+              lastActiveAt,
+              isCurrent:
+                Boolean(user.sessionId) && sessionId === user.sessionId,
+            });
+          }
+        }
+      }
+
+      return [...sessions.values()].sort(
+        (a, b) =>
+          new Date(b.lastActiveAt ?? 0).getTime() -
+          new Date(a.lastActiveAt ?? 0).getTime(),
+      );
+    } catch (error: any) {
+      error.location = `AuthServices.${this.listSessions.name} method`;
+      AppResponse.error(error);
+    }
+  }
+
+  /**
+   * @Responsibility: Sign a device out of both account types by revoking its
+   * refresh tokens on the admin and the employee record. Removing the session
+   * making the request is allowed and acts like logging out.
+   *
+   * @throws {404} No such session on this login
+   */
+  async removeSession(user: ICurrentUser, sessionId: string): Promise<unknown> {
+    try {
+      const principals = await this.principalsOf(user);
+      const entries = [principals.employee, principals.adminUser].flatMap(
+        (document) => (document?.refreshTokens ?? []) as RefreshTokenEntry[],
+      );
+      const removed = entries.find(
+        (entry) => this.sessionKey(entry) === sessionId,
+      );
+
+      if (!removed) {
+        AppResponse.error({
+          message: `Session not found`,
+          status: HttpStatus.NOT_FOUND,
+        });
+      }
+
+      await this.persistRefreshTokens(principals, (current) =>
+        current.filter((entry) => this.sessionKey(entry) !== sessionId),
+      );
+
+      await this.notifyAccountChange(
+        user,
+        principals,
+        NotificationType.ACCOUNT_DEVICE_REMOVED,
+        `${removed?.deviceName ?? 'A device'} was signed out of your account`,
+      );
+
+      return { sessionId };
+    } catch (error: any) {
+      error.location = `AuthServices.${this.removeSession.name} method`;
+      AppResponse.error(error);
+    }
+  }
+
+  /**
+   * @Responsibility: The records behind a signed-in person, by email
+   *
+   * @throws {404} No employee or admin user record for the email
+   */
+  private async principalsOf(
+    user: ICurrentUser,
+  ): Promise<Required<AuthPrincipals>> {
+    const principals = await this.resolvePrincipals(
+      (user.email ?? '').toLowerCase(),
+    );
+
+    if (!principals.employee && !principals.adminUser) {
+      AppResponse.error({
+        message: `User not found`,
+        status: HttpStatus.NOT_FOUND,
+      });
+    }
+
+    return principals;
+  }
+
+  /**
+   * @Responsibility: Write the same kind of change to every record the login
+   * covers. The data may differ per record (each keeps its own sessions).
+   */
+  private async writeToPrincipals(
+    principals: AuthPrincipals,
+    build: (document: any) => Record<string, any>,
+  ): Promise<void> {
+    const { employee, adminUser } = principals;
+
+    await Promise.all([
+      employee
+        ? this.employeeRepository.updateById(
+            employee._id.toString(),
+            build(employee),
+          )
+        : Promise.resolve(null),
+      adminUser
+        ? this.userRepository.updateUser(
+            { _id: adminUser._id.toString() },
+            build(adminUser),
+          )
+        : Promise.resolve(null),
+    ]);
+  }
+
+  /**
+   * @Responsibility: The shared-login security block for GET /auth/me. Both
+   * records are written together, so either one holds it; whichever has data
+   * is used.
+   */
+  private buildSecurity(principals: AuthPrincipals): SecurityBlock {
+    const { employee, adminUser } = principals;
+    const holder =
+      [adminUser, employee].find(
+        (document) => document?.twoFactor || document?.passwordChangedAt,
+      ) ??
+      adminUser ??
+      employee;
+
+    return {
+      passwordChangedAt: holder?.passwordChangedAt ?? null,
+      twoFactor: {
+        enabled: holder?.twoFactor?.enabled === true,
+        enabledAt: holder?.twoFactor?.enabled
+          ? (holder.twoFactor.enabledAt ?? null)
+          : null,
+        phone: holder?.twoFactor?.enabled
+          ? (holder.twoFactor.phone ?? null)
+          : null,
+      },
+    };
+  }
+
+  /**
+   * @Responsibility: Tell the person about a change to their account or
+   * security, in-app, to each account type they hold. Their systemUpdates
+   * preference on that account type decides whether it is delivered.
+   */
+  private async notifyAccountChange(
+    user: ICurrentUser,
+    principals: AuthPrincipals,
+    type: NotificationType,
+    message: string,
+  ): Promise<void> {
+    const organizationId =
+      user.organizationId ?? principals.employee?.organizationId;
+    const recipientUserIds = [
+      principals.adminUser?._id?.toString(),
+      principals.employee?._id?.toString(),
+    ].filter(Boolean) as string[];
+
+    if (!organizationId || recipientUserIds.length === 0) return;
+
+    await this.notificationService.dispatch({
+      organizationId,
+      type,
+      category: NotificationCategory.SYSTEM,
+      message,
+      createdByUserId: recipientUserIds[0],
+      createdByEmail: (user.email ?? '').toLowerCase(),
+      actor: { name: 'FoundationHR' },
+      entity: { type: NotificationEntityType.SYSTEM, id: null },
+      action: { type: NotificationActionType.NONE },
+      recipientUserIds,
+      includeAdmins: false,
+    });
   }
 
   /**
@@ -779,7 +1181,7 @@ export class AuthService {
   ): Promise<Required<AuthPrincipals>> {
     const [employee, adminUser] = await Promise.all([
       this.employeeRepository.findByEmailWithPassword(email),
-      this.userRepository.findUser({ email }, '-refreshTokens'),
+      this.userRepository.findUser({ email }),
     ]);
 
     return { employee, adminUser };
@@ -835,6 +1237,7 @@ export class AuthService {
     principals: AuthPrincipals,
     email: string,
     organizationId?: string,
+    sessionId?: string,
   ): AccessTokenPayload {
     const { employee, adminUser } = principals;
 
@@ -846,6 +1249,7 @@ export class AuthService {
       employeeId: employee?._id?.toString(),
       adminUserId: adminUser?._id?.toString(),
       organizationId,
+      sessionId,
     };
   }
 
@@ -978,8 +1382,9 @@ export class AuthService {
   private async appendRefreshToken(
     principals: AuthPrincipals,
     refreshToken: string,
+    session: SessionMeta,
   ): Promise<void> {
-    const entry = this.buildRefreshTokenEntry(refreshToken);
+    const entry = this.buildRefreshTokenEntry(refreshToken, session);
 
     await this.persistRefreshTokens(principals, (current) => [
       ...current,
@@ -995,8 +1400,9 @@ export class AuthService {
     principals: AuthPrincipals,
     staleTokenHash: string,
     refreshToken: string,
+    session: SessionMeta,
   ): Promise<void> {
-    const entry = this.buildRefreshTokenEntry(refreshToken);
+    const entry = this.buildRefreshTokenEntry(refreshToken, session);
 
     await this.persistRefreshTokens(principals, (current) => [
       ...current.filter((token) => token?.tokenHash !== staleTokenHash),
@@ -1022,12 +1428,60 @@ export class AuthService {
   /**
    * @Responsibility: Build the stored refresh token entry for a raw token
    */
-  private buildRefreshTokenEntry(refreshToken: string): RefreshTokenEntry {
+  private buildRefreshTokenEntry(
+    refreshToken: string,
+    session: SessionMeta,
+  ): RefreshTokenEntry {
+    const now = new Date();
     return {
       tokenHash: this.authUtility.hash(refreshToken),
-      expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
-      createdAt: new Date(),
+      expiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL_MS),
+      createdAt: now,
+      sessionId: session.sessionId,
+      deviceName: session.deviceName,
+      location: session.location,
+      lastActiveAt: now,
     };
+  }
+
+  /**
+   * @Responsibility: Start a session for a new sign-in, named from the request
+   */
+  private newSession(req?: IRequest): SessionMeta {
+    return {
+      sessionId: new Types.ObjectId().toHexString(),
+      deviceName: describeDevice(req?.headers?.['user-agent']),
+      location: describeLocation(req?.headers),
+    };
+  }
+
+  /**
+   * @Responsibility: The session a refresh token already belongs to. Tokens
+   * issued before sessions existed have none, so they get one here.
+   */
+  private continueSession(
+    principals: AuthPrincipals,
+    tokenHash: string,
+    req?: IRequest,
+  ): SessionMeta {
+    const entry = [principals.employee, principals.adminUser]
+      .flatMap((document) => document?.refreshTokens ?? [])
+      .find((token: RefreshTokenEntry) => token?.tokenHash === tokenHash);
+    const fresh = this.newSession(req);
+
+    return {
+      sessionId: entry?.sessionId ?? fresh.sessionId,
+      deviceName: entry?.deviceName ?? fresh.deviceName,
+      location: entry?.location ?? fresh.location,
+    };
+  }
+
+  /**
+   * @Responsibility: The id a session is listed and removed by. Tokens from
+   * before sessions existed are keyed by their hash until their first refresh.
+   */
+  private sessionKey(entry: RefreshTokenEntry): string {
+    return entry.sessionId ?? String(entry.tokenHash).slice(0, 24);
   }
 
   /**
@@ -1115,6 +1569,7 @@ export class AuthService {
     const { employee, adminUser } = principals;
     const update = {
       password: hashedPassword,
+      passwordChangedAt: new Date(),
       resetToken: null,
       refreshTokens: [],
     };

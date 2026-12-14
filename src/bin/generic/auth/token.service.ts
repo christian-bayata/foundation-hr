@@ -16,12 +16,15 @@ export interface AccessTokenPayload {
   employeeId?: string;
   adminUserId?: string;
   organizationId?: string;
+  /** The sign-in on a device this token belongs to. */
+  sessionId?: string;
 }
 
 export interface RefreshTokenPayload {
   sub: string;
   email: string;
   principalType: PrincipalType;
+  sessionId?: string;
 }
 
 @Injectable()
@@ -54,7 +57,12 @@ export class TokenService {
   async generateTokenPair(payload: AccessTokenPayload): Promise<TokenPair> {
     const [accessToken, refreshToken] = await Promise.all([
       this.generateAccessToken(payload),
-      this.generateRefreshToken(payload?.sub, payload?.principalType, payload?.email),
+      this.generateRefreshToken(
+        payload?.sub,
+        payload?.principalType,
+        payload?.email,
+        payload?.sessionId,
+      ),
     ]);
 
     return { accessToken, refreshToken };
@@ -71,10 +79,11 @@ export class TokenService {
     userId: string,
     principalType: PrincipalType,
     email: string,
+    sessionId?: string,
   ): Promise<string> {
     const expiresIn = this.configService.get<string>('JWT_REFRESH_EXPIRES_IN') ?? '7d';
     return this.jwtService.signAsync(
-      { sub: userId, principalType, email },
+      { sub: userId, principalType, email, sessionId },
       {
         secret: this.configService.get<string>('JWT_REFRESH_SECRET'),
         expiresIn,

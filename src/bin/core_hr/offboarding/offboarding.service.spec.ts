@@ -171,6 +171,7 @@ describe('OffboardingService', () => {
   let notificationService: {
     dispatch: jest.Mock<AnyPromiseFn>;
     emailsEnabled: jest.Mock<AnyPromiseFn>;
+    emailAllowed: jest.Mock<AnyPromiseFn>;
   };
   let emailService: { emailDispatcher: jest.Mock<AnyPromiseFn> };
   let departmentRepository: { findByOrganization: jest.Mock<AnyPromiseFn> };
@@ -218,6 +219,13 @@ describe('OffboardingService', () => {
     notificationService = {
       dispatch: jest.fn(),
       emailsEnabled: jest.fn<AnyPromiseFn>().mockResolvedValue(true),
+      emailAllowed: jest.fn<AnyPromiseFn>().mockImplementation(
+        async (_type: unknown, who: any) => ({
+        adminUserIds: who.adminUserIds ?? [],
+        employeeIds: who.employeeIds ?? [],
+        employeeEmails: who.employeeEmails ?? [],
+      }),
+      ),
     };
     emailService = { emailDispatcher: jest.fn() };
     departmentRepository = { findByOrganization: jest.fn<AnyPromiseFn>() };

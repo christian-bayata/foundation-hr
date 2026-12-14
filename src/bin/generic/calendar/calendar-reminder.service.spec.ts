@@ -36,7 +36,16 @@ describe('CalendarReminderService', () => {
     claimReminder: jest.fn<AnyPromiseFn>(),
   };
   const directory = { resolve: jest.fn<AnyPromiseFn>() };
-  const notifications = { dispatch: jest.fn<AnyPromiseFn>() };
+  const notifications = {
+    dispatch: jest.fn<AnyPromiseFn>(),
+    emailAllowed: jest
+      .fn<AnyPromiseFn>()
+      .mockImplementation(async (_type: unknown, who: any) => ({
+        adminUserIds: who.adminUserIds ?? [],
+        employeeIds: [],
+        employeeEmails: [],
+      })),
+  };
   const email = { brevoEmailDispatcher: jest.fn<AnyPromiseFn>() };
   let service: CalendarReminderService;
 

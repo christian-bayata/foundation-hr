@@ -240,7 +240,15 @@ describe('RequestsService', () => {
           email: `${_id}@x.com`,
         }),
       } as any,
-      { dispatch, emailsEnabled: async () => emailsOn } as any,
+      {
+        dispatch,
+        emailsEnabled: async () => emailsOn,
+        emailAllowed: async (_type: unknown, who: any) => ({
+          adminUserIds: who.adminUserIds ?? [],
+          employeeIds: who.employeeIds ?? [],
+          employeeEmails: who.employeeEmails ?? [],
+        }),
+      } as any,
       { emailDispatcher: email } as any,
       { findOrg: async () => ({ name: 'Mavins' }) } as any,
       {

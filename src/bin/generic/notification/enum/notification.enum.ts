@@ -20,6 +20,10 @@ export enum NotificationType {
   EMPLOYEE_INVITED = 'employee_invited',
   MEETING_REMINDER = 'meeting_reminder',
   BROADCAST = 'broadcast',
+  ACCOUNT_PASSWORD_CHANGED = 'account_password_changed',
+  ACCOUNT_DEVICE_REMOVED = 'account_device_removed',
+  ACCOUNT_TWO_FACTOR_ENABLED = 'account_two_factor_enabled',
+  ACCOUNT_TWO_FACTOR_DISABLED = 'account_two_factor_disabled',
 }
 
 export enum NotificationCategory {

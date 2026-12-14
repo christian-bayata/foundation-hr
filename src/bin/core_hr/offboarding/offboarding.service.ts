@@ -1093,7 +1093,15 @@ export class OffboardingService {
 
       // A reminder is an in-app notification, plus an email if the
       // organization sends them.
-      if (await this.notificationService.emailsEnabled(organizationId)) {
+      if (
+        (await this.notificationService.emailsEnabled(organizationId)) &&
+        (
+          await this.notificationService.emailAllowed(
+            NotificationType.EXIT_REQUEST_NUDGED,
+            { employeeEmails: [employee!.email] },
+          )
+        ).employeeEmails.length > 0
+      ) {
         await this.emailService.emailDispatcher({
           to: employee!.email,
           from: 'Foundation HR <no-reply@foundationhr.com>',
