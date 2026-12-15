@@ -103,3 +103,20 @@ export enum OnboardingStep {
   ASSOCIATED_CONTACTS = 'associated_contacts',
   FINANCE_INFORMATION = 'finance_information',
 }
+
+export enum ContractType {
+  INDIVIDUAL = 'individual',
+  COMPANY = 'company',
+}
+
+/** automatic: invoices are generated on the contractor's behalf. */
+export enum ContractInvoicing {
+  AUTOMATIC = 'automatic',
+  CONTRACTOR = 'contractor',
+}
+
+export enum ContractOption {
+  OWN = 'own',
+  FOUNDATION_HR = 'foundation_hr',
+  NONE = 'none',
+}

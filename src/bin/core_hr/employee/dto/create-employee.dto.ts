@@ -23,6 +23,7 @@ import {
   HomeAddress,
   PersonalDetails,
 } from '../entity/employee.schema';
+import type { ContractDetailsInput } from '../entity/employee.schema';
 import { EmployeeContactDto } from './onboarding-contacts.dto';
 
 export interface SupervisorInput {
@@ -106,6 +107,10 @@ export class CreateEmployeeDto {
   @IsOptional()
   @IsString()
   salaryCurrency?: string;
+
+  /** Contractor-only fields; checked in EmployeeService. */
+  @IsOptional()
+  contractDetails?: ContractDetailsInput;
 
   req?: IRequest;
 }

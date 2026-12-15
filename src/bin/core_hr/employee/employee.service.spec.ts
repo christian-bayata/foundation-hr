@@ -879,6 +879,193 @@ describe('EmployeeService', () => {
     });
   });
 
+  describe('contractors', () => {
+    const file = {
+      url: 'https://res.cloudinary.com/x/contract.pdf',
+      publicId: 'contracts/abc123',
+      fileName: 'Ada contract.pdf',
+      format: 'pdf',
+      size: 284311,
+    };
+    const details = {
+      contractType: 'individual',
+      contractId: 'CTR-0012',
+      contractDate: '2026-12-15T00:00:00.000Z',
+      invoicing: 'automatic',
+      contractOption: 'foundation_hr',
+      contractBody: 'Agreement on {{contract_date}} with {{first_name}}',
+      finalContract: null,
+      scopeOfWork: 'Build the site',
+      contractFee: 450000,
+      contractFeeCurrency: 'ngn',
+    };
+    const contractor = {
+      employeeType: 'contractor',
+      firstName: 'Ada',
+      lastName: 'Okafor',
+      email: 'ada@email.com',
+      contractDuration: '6M',
+      workMode: 'remote',
+    };
+
+    it('creates a contractor without employee-only fields and saves contractDetails', async () => {
+      employeeRepository.findOne.mockResolvedValue(null);
+      employeeRepository.create.mockResolvedValue({});
+
+      await service.createEmployee({
+        ...contractor,
+        contractDetails: details,
+      } as any);
+
+      const saved: any = employeeRepository.create.mock.calls[0][0];
+      expect(saved.contractDetails).toMatchObject({
+        contractOption: 'foundation_hr',
+        contractBody: details.contractBody,
+        finalContract: null,
+        contractFee: 450000,
+        contractFeeCurrency: 'NGN',
+      });
+      expect(saved.contractDetails.contractDate).toBeInstanceOf(Date);
+    });
+
+    it('requires the uploaded file for an own contract and rejects one for foundation_hr', async () => {
+      employeeRepository.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.createEmployee({
+          ...contractor,
+          contractDetails: {
+            ...details,
+            contractOption: 'own',
+            contractBody: null,
+          },
+        } as any),
+      ).rejects.toMatchObject({ status: 400 });
+      await expect(
+        service.createEmployee({
+          ...contractor,
+          contractDetails: { ...details, finalContract: file },
+        } as any),
+      ).rejects.toMatchObject({ status: 400 });
+
+      employeeRepository.create.mockResolvedValue({});
+      await service.createEmployee({
+        ...contractor,
+        contractDetails: {
+          ...details,
+          contractOption: 'own',
+          contractBody: null,
+          finalContract: file,
+        },
+      } as any);
+      expect(
+        (employeeRepository.create.mock.calls[0][0] as any).contractDetails
+          .finalContract,
+      ).toMatchObject({ publicId: 'contracts/abc123' });
+    });
+
+    it('rejects contractDetails for a regular employee', async () => {
+      employeeRepository.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.createEmployee({
+          ...contractor,
+          employeeType: 'employee',
+          contractDetails: details,
+        } as any),
+      ).rejects.toMatchObject({ status: 400 });
+    });
+
+    it('keeps the body and signed contract when an edit tries to change them', async () => {
+      const stored = {
+        ...details,
+        contractDate: new Date(details.contractDate),
+        contractFeeCurrency: 'NGN',
+        finalContract: file,
+      };
+      employeeRepository.findOne.mockResolvedValue({
+        _id: INVITE_ID,
+        employeeType: 'contractor',
+        contractDetails: stored,
+        toObject: () => ({ _id: INVITE_ID, employeeType: 'contractor' }),
+      });
+      employeeRepository.updateById.mockResolvedValue({});
+
+      await service.updateEmployeeDetails(
+        INVITE_ID,
+        {
+          contractDetails: {
+            contractBody: 'Changed text',
+            finalContract: null,
+            contractFee: 500000,
+          },
+        } as any,
+        { userId: ADMIN_ID, adminUserId: ADMIN_ID, email: 'a@b.com' } as any,
+      );
+
+      const update: any = employeeRepository.updateById.mock.calls[0][1];
+      expect(update.contractDetails.contractBody).toBe(details.contractBody);
+      expect(update.contractDetails.finalContract).toMatchObject({
+        publicId: 'contracts/abc123',
+      });
+      expect(update.contractDetails.contractFee).toBe(500000);
+    });
+
+    it('saves the signed contract once, only for a foundation_hr contract', async () => {
+      const base = {
+        _id: INVITE_ID,
+        email: 'ada@email.com',
+        hasJoinedOrg: true,
+        employeeType: 'contractor',
+      };
+      employeeRepository.updateById.mockResolvedValue({});
+
+      employeeRepository.findByEmail.mockResolvedValue({
+        ...base,
+        contractDetails: details,
+      });
+      const result: any = await service.saveOnboardingContract(
+        'ada@email.com',
+        { finalContract: file } as any,
+      );
+      expect(employeeRepository.updateById).toHaveBeenCalledWith(INVITE_ID, {
+        'contractDetails.finalContract': file,
+      });
+      expect(result.finalContract).toEqual(file);
+      expect(result.contractBody).toBe(details.contractBody);
+
+      employeeRepository.findByEmail.mockResolvedValue({
+        ...base,
+        contractDetails: { ...details, finalContract: file },
+      });
+      await expect(
+        service.saveOnboardingContract('ada@email.com', {
+          finalContract: file,
+        } as any),
+      ).rejects.toMatchObject({ status: 400 });
+
+      employeeRepository.findByEmail.mockResolvedValue({
+        ...base,
+        contractDetails: { ...details, contractOption: 'own' },
+      });
+      await expect(
+        service.saveOnboardingContract('ada@email.com', {
+          finalContract: file,
+        } as any),
+      ).rejects.toMatchObject({ status: 400 });
+
+      employeeRepository.findByEmail.mockResolvedValue({
+        ...base,
+        contractDetails: details,
+      });
+      await expect(
+        service.saveOnboardingContract('ada@email.com', {
+          finalContract: { url: 'x' },
+        } as any),
+      ).rejects.toMatchObject({ status: 400 });
+    });
+  });
+
   describe('employeeAcceptInvite', () => {
     const dto = { email: 'John@Example.com', orgSlug: 'acme' };
 

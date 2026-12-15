@@ -3,6 +3,9 @@ import { Document } from 'mongoose';
 import {
   ContactType,
   ContractDuration,
+  ContractInvoicing,
+  ContractOption,
+  ContractType,
   Department,
   EducationLevel,
   EmployeeStatus,
@@ -273,6 +276,71 @@ export const EmployeeUploadedDocumentSchema = SchemaFactory.createForClass(
   EmployeeUploadedDocument,
 );
 
+@Schema({ _id: false })
+export class ContractFile {
+  @Prop({ type: String, trim: true, required: true })
+  url: string;
+
+  @Prop({ type: String, trim: true, required: true })
+  publicId: string;
+
+  @Prop({ type: String, trim: true, required: true })
+  fileName: string;
+
+  @Prop({ type: String, trim: true, default: null })
+  format: string | null;
+
+  @Prop({ type: Number, default: null })
+  size: number | null;
+}
+
+export const ContractFileSchema = SchemaFactory.createForClass(ContractFile);
+
+@Schema({ _id: false })
+export class ContractDetails {
+  @Prop({ type: String, enum: Object.values(ContractType), required: true })
+  contractType: ContractType;
+
+  @Prop({ type: String, trim: true, required: true })
+  contractId: string;
+
+  @Prop({ type: Date, required: true })
+  contractDate: Date;
+
+  @Prop({ type: String, enum: Object.values(ContractInvoicing), required: true })
+  invoicing: ContractInvoicing;
+
+  @Prop({ type: String, enum: Object.values(ContractOption), required: true })
+  contractOption: ContractOption;
+
+  /** The contract text with {{tokens}} left in, saved as sent. */
+  @Prop({ type: String, default: null })
+  contractBody: string | null;
+
+  /** The contract of record: uploaded (own) or set when the contractor signs. */
+  @Prop({ type: ContractFileSchema, default: null })
+  finalContract: ContractFile | null;
+
+  @Prop({ type: String, trim: true, required: true })
+  scopeOfWork: string;
+
+  /** Monthly. */
+  @Prop({ type: Number, required: true })
+  contractFee: number;
+
+  @Prop({ type: String, trim: true, required: true })
+  contractFeeCurrency: string;
+}
+
+export const ContractDetailsSchema = SchemaFactory.createForClass(ContractDetails);
+
+export type ContractDetailsInput = Partial<
+  Omit<ContractDetails, 'contractDate' | 'finalContract'>
+> & {
+  contractDate?: string | Date;
+  finalContract?: Partial<ContractFile> | null;
+};
+
 @Schema({ timestamps: true })
 export class Employee {
   @Prop({
@@ -281,6 +349,10 @@ export class Employee {
     default: null,
   })
   employeeType: EmployeeType | null;
+
+  /** Only set for contractors. */
+  @Prop({ type: ContractDetailsSchema, default: null })
+  contractDetails: ContractDetails | null;
 
   @Prop({ type: String, trim: true, default: null })
   firstName: string | null;

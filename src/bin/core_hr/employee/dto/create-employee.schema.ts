@@ -93,6 +93,8 @@ export const createEmployeeSchema = Joi.object({
   salary: Joi.number().optional().allow('', null),
   salaryCurrency: Joi.string().trim().optional().allow('', null),
   personalEmail: Joi.string().trim().optional().allow('', null),
+  // Checked in the service, where the stored value is known.
+  contractDetails: Joi.object().unknown(true).optional(),
   req: Joi.any(),
 });
 

@@ -54,108 +54,10 @@
       "response": []
     },
     {
-      "name": "Activities, notifications and employee changes",
+      "name": "Contractors and contract details",
       "item": [
         {
-          "name": "Retrieve every activity of one employee with search, type, triggered-by and date filters",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/:employeeId/activities/retrieve?batch=1&limit=10&search=promoted&type=promotion&actorUserId=&date=2026-12-14",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "employees",
-                ":employeeId",
-                "activities",
-                "retrieve"
-              ],
-              "query": [
-                {
-                  "key": "batch",
-                  "value": "1"
-                },
-                {
-                  "key": "limit",
-                  "value": "10"
-                },
-                {
-                  "key": "search",
-                  "value": "promoted"
-                },
-                {
-                  "key": "type",
-                  "value": "promotion"
-                },
-                {
-                  "key": "actorUserId",
-                  "value": ""
-                },
-                {
-                  "key": "date",
-                  "value": "2026-12-14"
-                }
-              ]
-            },
-            "description": "Returns every DashboardActivityType the employee has, same items as the dashboard. Filters combine: search (title and description), type, actorUserId, date (YYYY-MM-DD, UTC). The response also has actors: everyone who triggered any of the employee's activities (deduplicated, sorted by name, ignores filters and page). hasData is false when the filtered list is empty."
-          },
-          "response": []
-        },
-        {
-          "name": "Retrieve the dashboard recent activities including request, exit, onboarding and role change events",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/dashboard/recent-activities/retrieve?type=request_step_updated",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "dashboard",
-                "recent-activities",
-                "retrieve"
-              ],
-              "query": [
-                {
-                  "key": "type",
-                  "value": "request_step_updated"
-                }
-              ]
-            },
-            "description": "New types: onboarding_nudged, onboarding_cancelled, exit_updated, exit_nudged, request_submitted, request_step_updated, request_approved, request_rejected, request_cancelled, request_nudged. Request items carry requestType {id, name} and requestId; request_step_updated action is approved or queried (or declined). hasData is false when the filtered list is empty."
-          },
-          "response": []
-        },
-        {
-          "name": "Retrieve my notifications filtered by the trimmed notification types",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/notifications/all?type=request_nudged",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "notifications",
-                "all"
-              ],
-              "query": [
-                {
-                  "key": "type",
-                  "value": "request_nudged"
-                }
-              ]
-            },
-            "description": "NotificationType no longer has request_submitted, request_step_updated, request_approved, request_rejected, request_cancelled, onboarding_created, onboarding_step_updated, employee_invited, offboarding_checklist_updated or offboarding_document_updated. Those events are activities now. Leave decisions notify only the employee who asked."
-          },
-          "response": []
-        },
-        {
-          "name": "Change an employee's job title and department and log it as a promotion",
+          "name": "Create a contractor with a Foundation HR contract to be signed during onboarding",
           "request": {
             "method": "POST",
             "header": [
@@ -165,20 +67,19 @@
               }
             ],
             "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/role-change/:employeeId",
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/create",
               "host": [
                 "{{FOUNDATION_HR_STAGING_URL}}"
               ],
               "path": [
                 "employees",
-                "role-change",
-                ":employeeId"
+                "create"
               ]
             },
-            "description": "isPromotion true logs a promotion, otherwise a role_change. Validation errors are no longer duplicated.",
+            "description": "employeeType contractor. Employee-only fields (employeeId, employmentDate, jobType, probationPeriod, salary, salaryCurrency) are not required. contractOption foundation_hr needs contractBody (tokens saved as sent) and finalContract null.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jobTitleCode\": \"ozVCXgfjmy\",\n  \"departmentCode\": \"LhRbYH1vdB\",\n  \"effectiveDate\": \"2027-01-01\",\n  \"reason\": \"Took over the legal team after restructuring\",\n  \"isPromotion\": true\n}",
+              "raw": "{\n  \"employeeType\": \"contractor\",\n  \"firstName\": \"Ada\",\n  \"lastName\": \"Okafor\",\n  \"middleName\": \"Chioma\",\n  \"email\": \"ada@email.com\",\n  \"contractDuration\": \"6M\",\n  \"workMode\": \"remote\",\n  \"departmentCode\": \"ENG\",\n  \"jobTitleCode\": \"FE-DEV\",\n  \"supervisorId\": \"6aafad5f843d4861546dfafd\",\n  \"contractDetails\": {\n    \"contractType\": \"individual\",\n    \"contractId\": \"CTR-0012\",\n    \"contractDate\": \"2026-12-15T00:00:00.000Z\",\n    \"invoicing\": \"automatic\",\n    \"contractOption\": \"foundation_hr\",\n    \"contractBody\": \"This Contractor Agreement is made on {{contract_date}} between the Company and {{first_name}} {{last_name}}...\",\n    \"finalContract\": null,\n    \"scopeOfWork\": \"Design and build the marketing site\",\n    \"contractFee\": 450000,\n    \"contractFeeCurrency\": \"NGN\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -189,7 +90,7 @@
           "response": []
         },
         {
-          "name": "Change an employee's salary and currency and log it as an increase or decrease",
+          "name": "Create a contractor with their own uploaded contract",
           "request": {
             "method": "POST",
             "header": [
@@ -199,20 +100,19 @@
               }
             ],
             "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/salary-change/:employeeId",
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/create",
               "host": [
                 "{{FOUNDATION_HR_STAGING_URL}}"
               ],
               "path": [
                 "employees",
-                "salary-change",
-                ":employeeId"
+                "create"
               ]
             },
-            "description": "salaryCurrency is optional (3-letter code, saved with the salary; the current currency when omitted).",
+            "description": "contractOption own: finalContract (the uploaded file object) is required and contractBody is not sent. Use contractOption none for no contract: both are null.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"salary\": 1800000,\n  \"salaryCurrency\": \"NGN\",\n  \"effectiveDate\": \"2027-01-01\",\n  \"reason\": \"Annual review\"\n}",
+              "raw": "{\n  \"employeeType\": \"contractor\",\n  \"firstName\": \"Ada\",\n  \"lastName\": \"Okafor\",\n  \"middleName\": \"Chioma\",\n  \"email\": \"ada@email.com\",\n  \"contractDuration\": \"6M\",\n  \"workMode\": \"remote\",\n  \"departmentCode\": \"ENG\",\n  \"jobTitleCode\": \"FE-DEV\",\n  \"supervisorId\": \"6aafad5f843d4861546dfafd\",\n  \"contractDetails\": {\n    \"contractType\": \"individual\",\n    \"contractId\": \"CTR-0012\",\n    \"contractDate\": \"2026-12-15T00:00:00.000Z\",\n    \"invoicing\": \"automatic\",\n    \"contractOption\": \"own\",\n    \"contractBody\": null,\n    \"finalContract\": {\n      \"url\": \"https://res.cloudinary.com/demo/raw/upload/contracts/ada-contract.pdf\",\n      \"publicId\": \"contracts/abc123\",\n      \"fileName\": \"Ada contract.pdf\",\n      \"format\": \"pdf\",\n      \"size\": 284311\n    },\n    \"scopeOfWork\": \"Design and build the marketing site\",\n    \"contractFee\": 450000,\n    \"contractFeeCurrency\": \"NGN\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -223,7 +123,27 @@
           "response": []
         },
         {
-          "name": "Edit employee details without job title, department or salary",
+          "name": "Retrieve one contractor with contractDetails",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/retrieve/:employeeId",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "employees",
+                "retrieve",
+                ":employeeId"
+              ]
+            },
+            "description": "Returns contractDetails exactly as saved (contractBody and finalContract included) when employeeType is contractor. Employees do not have the key. GET employees/retrieve/all returns it per contractor too."
+          },
+          "response": []
+        },
+        {
+          "name": "Edit a contractor's contract details",
           "request": {
             "method": "PATCH",
             "header": [
@@ -248,16 +168,70 @@
                 }
               ]
             },
-            "description": "jobTitleCode, departmentCode, salary and salaryCurrency are rejected with 400; use the role-change and salary-change endpoints so every change is logged.",
+            "description": "Same fields and rules as create; a partial contractDetails is merged over the saved one. After the contractor signs, changes to contractBody and finalContract are ignored.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"lineManagerId\": \"6af43ef32ad35a1a4922d750\"\n}",
+              "raw": "{\n  \"contractDetails\": {\n    \"scopeOfWork\": \"Design, build and maintain the marketing site\",\n    \"contractFee\": 500000,\n    \"contractFeeCurrency\": \"NGN\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             }
+          },
+          "response": []
+        },
+        {
+          "name": "Contractor signs the Foundation HR contract during onboarding",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/onboarding/contract",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "employees",
+                "onboarding",
+                "contract"
+              ]
+            },
+            "description": "Logged-in contractor. Saves finalContract to contractDetails.finalContract and returns the updated contractDetails. Only when contractOption is foundation_hr and finalContract is still null, otherwise 400. Not an onboarding step: progress is unchanged.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"finalContract\": {\n    \"url\": \"https://res.cloudinary.com/demo/raw/upload/contracts/signed-xyz789.pdf\",\n    \"publicId\": \"contracts/signed-xyz789\",\n    \"fileName\": \"Contractor agreement - Ada Okafor.pdf\",\n    \"format\": \"pdf\",\n    \"size\": 192044\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Retrieve the contractor's onboarding data with contractDetails to sign",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/onboarding/retrieve",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "employees",
+                "onboarding",
+                "retrieve"
+              ]
+            },
+            "description": "Also returns contractDetails for contractors, so the contract can be shown for signing."
           },
           "response": []
         }

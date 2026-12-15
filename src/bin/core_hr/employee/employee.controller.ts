@@ -57,6 +57,7 @@ import {
   inviteIdParamSchema,
   listEmployeeQuerySchema,
 } from './dto/employee.schemas';
+import { OnboardingContractDto } from './dto/onboarding-contract.dto';
 import { ListEmployeesQueryDto } from './dto/list-employees.dto';
 import { MssContext } from '../../../common/mss/mss-context';
 import { SystemRole } from '../../generic/auth/enum/role.enum';
@@ -394,6 +395,21 @@ export class EmployeeController {
       200,
       data,
     );
+  }
+
+  // The contractor signs the Foundation HR contract; this is not an onboarding step.
+  @Post('/onboarding/contract')
+  @HttpCode(HttpStatus.OK)
+  async saveOnboardingContract(
+    @CurrentUser() user: ICurrentUser,
+    @Body() onboardingContractDto: OnboardingContractDto,
+  ) {
+    const data = await this.employeeService.saveOnboardingContract(
+      user.email,
+      onboardingContractDto,
+    );
+
+    return AppResponse.success('Contract saved successfully', 200, data);
   }
 
   @Post('/onboarding/associated-contacts')

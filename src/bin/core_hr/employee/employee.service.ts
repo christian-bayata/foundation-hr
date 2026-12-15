@@ -19,7 +19,9 @@ import { OnboardingContactsDto } from './dto/onboarding-contacts.dto';
 import { OnboardingFinanceInformationDto } from './dto/onboarding-finance.dto';
 import {
   ContactType,
+  ContractOption,
   EmployeeStatus,
+  EmployeeType,
   OnboardingStep,
   Sex,
 } from './enum/employee.enum';
@@ -45,6 +47,8 @@ import { MssContext } from '../../../common/mss/mss-context';
 import { SystemRole } from '../../generic/auth/enum/role.enum';
 import { EmployeeAcceptInviteDto } from './dto/invite-employees.dto';
 import { EmployeeSetPasswordDto } from './dto/set-password.dto';
+import { contractDetailsSchema, contractFileSchema } from './dto/contract-details.schema';
+import { OnboardingContractDto } from './dto/onboarding-contract.dto';
 import { UserRepository } from '../../generic/auth/repository/user.repository';
 import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
 import { RoleDocument } from '../../generic/setting/access-control/entity/role.schema';
@@ -266,6 +270,13 @@ export class EmployeeService {
           });
         }
 
+        this.applyContractDetails(
+          payload,
+          createEmployeeDto,
+          payload.employeeType ?? invited.employeeType,
+          invited.contractDetails,
+        );
+
         const updated = await this.employeeRepository.updateById(
           inviteId,
           payload,
@@ -283,6 +294,13 @@ export class EmployeeService {
           status: HttpStatus.CONFLICT,
         });
       }
+
+      this.applyContractDetails(
+        payload,
+        createEmployeeDto,
+        payload.employeeType,
+        null,
+      );
 
       const employee = await this.employeeRepository.create({
         ...payload,
@@ -338,6 +356,7 @@ export class EmployeeService {
         string,
         any
       >;
+      this.stripContractDetails(profile);
 
       return {
         ...profile,
@@ -580,6 +599,14 @@ export class EmployeeService {
       const update: Record<string, any> = dto
         ? this.buildEmployeePayload(dto)
         : {};
+      if (dto) {
+        this.applyContractDetails(
+          update,
+          dto,
+          update.employeeType ?? employee.employeeType,
+          employee.contractDetails,
+        );
+      }
 
       await this.assertSupervisor(
         update.supervisorId,
@@ -664,6 +691,14 @@ export class EmployeeService {
       const update: Record<string, any> = dto
         ? this.buildEmployeeUpdatePayload(dto, employee.toObject())
         : {};
+      if (dto) {
+        this.applyContractDetails(
+          update,
+          dto,
+          update.employeeType ?? employee.employeeType,
+          employee.contractDetails,
+        );
+      }
 
       if (
         update.supervisorId !== undefined &&
@@ -1635,7 +1670,14 @@ export class EmployeeService {
   ): Record<string, any> {
     const completedSteps = employee.onboarding?.completedSteps ?? [];
 
+    const contract: Record<string, any> = {
+      employeeType: employee.employeeType,
+      contractDetails: employee.contractDetails ?? null,
+    };
+    this.stripContractDetails(contract);
+
     return {
+      ...contract,
       employeeId: employee._id?.toString(),
       firstName: employee.firstName ?? null,
       lastName: employee.lastName ?? null,
@@ -1653,6 +1695,140 @@ export class EmployeeService {
       progress: this.computeProgress(completedSteps),
       status: employee.status,
     };
+  }
+
+  /**
+   * @Responsibility: Contractor details only belong on contractors, so drop
+   * the key from every other employee's response.
+   */
+  private stripContractDetails(record: Record<string, any>): void {
+    if (record.employeeType !== EmployeeType.CONTRACTOR) {
+      delete record.contractDetails;
+    }
+  }
+
+  /**
+   * @Responsibility: Validate the contractDetails sent on create/update and
+   * put the value to save on the payload. An update is merged over the stored
+   * details before it is checked, so a partial edit works. Once a Foundation
+   * HR contract is signed, its body and final contract can no longer change.
+   *
+   * @throws {400} Not a contractor, or the details break the contract rules
+   */
+  private applyContractDetails(
+    payload: Record<string, any>,
+    dto: CreateEmployeeDto,
+    employeeType: EmployeeType | string | null | undefined,
+    existing: Record<string, any> | null | undefined,
+  ): void {
+    const incoming = dto.contractDetails;
+    if (incoming === undefined) return;
+
+    if (employeeType !== EmployeeType.CONTRACTOR) {
+      AppResponse.error({
+        message: 'Contract details can only be set for a contractor.',
+        status: HttpStatus.BAD_REQUEST,
+      });
+    }
+    if (incoming === null || typeof incoming !== 'object') {
+      AppResponse.error({
+        message: 'Contract details must be an object.',
+        status: HttpStatus.BAD_REQUEST,
+      });
+    }
+
+    const stored = existing
+      ? ((existing as any).toObject?.() ?? { ...existing })
+      : null;
+    const merged: Record<string, any> = { ...(stored ?? {}), ...incoming };
+
+    if (merged.contractOption === ContractOption.FOUNDATION_HR) {
+      const signed =
+        stored?.contractOption === ContractOption.FOUNDATION_HR
+          ? (stored.finalContract ?? null)
+          : null;
+      // Only the signature sets it, never the request.
+      if (!stored && incoming.finalContract) {
+        AppResponse.error({
+          message:
+            'The final contract is set when the contractor signs, so it must be empty.',
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+      merged.finalContract = signed;
+      if (signed) merged.contractBody = stored.contractBody;
+    } else if (merged.contractOption === ContractOption.NONE) {
+      merged.contractBody = null;
+      merged.finalContract = merged.finalContract ?? null;
+    }
+    if (merged.contractBody === undefined) merged.contractBody = null;
+    if (merged.finalContract === undefined) merged.finalContract = null;
+
+    const { error, value } = contractDetailsSchema.validate(merged, {
+      abortEarly: false,
+      stripUnknown: true,
+    });
+    if (error) {
+      AppResponse.error({
+        message: error.details.map((d) => d.message).join(' '),
+        status: HttpStatus.BAD_REQUEST,
+      });
+    }
+
+    payload.contractDetails = value;
+  }
+
+  /**
+   * @Responsibility: Save the contract the contractor signed during onboarding
+   * as the contract of record.
+   *
+   * @throws {400} Not a contractor, not a Foundation HR contract, or already signed
+   */
+  async saveOnboardingContract(
+    email: string,
+    dto: OnboardingContractDto,
+  ): Promise<unknown> {
+    try {
+      const employee = await this.resolveOnboardingEmployee(email);
+      const details = employee.contractDetails;
+
+      if (
+        employee.employeeType !== EmployeeType.CONTRACTOR ||
+        !details ||
+        details.contractOption !== ContractOption.FOUNDATION_HR
+      ) {
+        AppResponse.error({
+          message: 'There is no Foundation HR contract to sign.',
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+      if (details!.finalContract) {
+        AppResponse.error({
+          message: 'This contract has already been signed.',
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+
+      const { error, value } = contractFileSchema
+        .required()
+        .validate(dto?.finalContract, { abortEarly: false, stripUnknown: true });
+      if (error) {
+        AppResponse.error({
+          message: error.details.map((d) => d.message).join(' '),
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+
+      await this.employeeRepository.updateById(employee._id.toString(), {
+        'contractDetails.finalContract': value,
+      });
+
+      return { ...(details as any).toObject?.() ?? details, finalContract: value };
+    } catch (error: any) {
+      error.location = `EmployeeServices.${this.saveOnboardingContract.name} method`;
+      AppResponse.error(error);
+      throw error;
+    }
   }
 
   /**
@@ -1974,6 +2150,7 @@ export class EmployeeService {
         items.map(async (employee) => {
           const item = await this.enrichEmployee(employee);
           for (const field of LIST_HIDDEN_FIELDS) delete item[field];
+          this.stripContractDetails(item);
 
           return {
             ...item,
