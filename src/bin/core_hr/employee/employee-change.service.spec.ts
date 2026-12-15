@@ -201,6 +201,25 @@ describe('EmployeeChangeService', () => {
       );
     });
 
+    it('saves a new currency with the salary and logs it', async () => {
+      await service.changeSalary(
+        ORG,
+        EMP,
+        { salary: 2000, salaryCurrency: 'USD', effectiveDate: '2027-01-01' },
+        ADMIN,
+      );
+      expect(employees.updateById).toHaveBeenCalledWith(EMP, {
+        salary: 2000,
+        salaryCurrency: 'USD',
+      });
+      expect(changes.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          salaryCurrency: 'USD',
+          from: { salary: 1510000, salaryCurrency: 'NGN' },
+        }),
+      );
+    });
+
     it('rejects an unchanged salary', async () => {
       await expect(
         service.changeSalary(
@@ -210,84 +229,6 @@ describe('EmployeeChangeService', () => {
           ADMIN,
         ),
       ).rejects.toThrow('already earns');
-    });
-  });
-
-  describe('recordFromUpdate', () => {
-    it('logs a real change from PATCH /employees/update', async () => {
-      await service.recordFromUpdate(
-        employee,
-        { jobTitleCode: 'JT2', salary: 2000000 },
-        ADMIN,
-      );
-      expect(changes.create).toHaveBeenCalledTimes(2);
-    });
-
-    it('does not log a first-time value or an unchanged one', async () => {
-      await service.recordFromUpdate(
-        { ...employee, jobTitleCode: null, departmentCode: null, salary: null },
-        { jobTitleCode: 'JT2', departmentCode: 'D1', salary: 1 },
-        ADMIN,
-      );
-      await service.recordFromUpdate(
-        employee,
-        { jobTitleCode: 'JT1', salary: 1510000 },
-        ADMIN,
-      );
-      expect(changes.create).not.toHaveBeenCalled();
-    });
-
-    it('never fails the edit when logging fails', async () => {
-      changes.create.mockRejectedValue(new Error('db down'));
-      await expect(
-        service.recordFromUpdate(employee, { salary: 5 }, ADMIN),
-      ).resolves.toBeUndefined();
-    });
-  });
-
-  describe('listActivities', () => {
-    it('returns the logged changes in the activity shape, filtered by type', async () => {
-      changes.findByEmployee.mockResolvedValue([
-        {
-          _id: 'c1',
-          type: 'promotion',
-          action: 'promoted',
-          from: { jobTitle: 'Senior Lawyer', department: 'Legal' },
-          to: { jobTitle: 'Head of Legal', department: 'Legal' },
-          effectiveDate: '2027-01-01',
-          reason: null,
-          createdAt: new Date('2026-12-14T10:00:00.000Z'),
-          actor: { userId: 'u1', name: 'Temilade Odeniyi' },
-        },
-      ]);
-
-      const result = await service.listActivities(ORG, EMP, {
-        type: 'promotion',
-      });
-
-      expect(changes.findByEmployee).toHaveBeenCalledWith(
-        ORG,
-        EMP,
-        'promotion',
-      );
-      expect(result.data[0]).toMatchObject({
-        id: 'promotion:c1:promoted',
-        title: 'Promotion',
-        description: 'Uchenna Babangida was promoted to Head of Legal in Legal',
-        occurredAt: '2026-12-14T10:00:00.000Z',
-        change: {
-          effectiveDate: '2027-01-01',
-          to: { jobTitle: 'Head of Legal' },
-        },
-      });
-    });
-
-    it('returns nothing for an activity type this feed does not hold', async () => {
-      const result = await service.listActivities(ORG, EMP, {
-        type: 'leave_requested',
-      });
-      expect(result.data).toEqual([]);
-      expect(changes.findByEmployee).not.toHaveBeenCalled();
     });
   });
 });

@@ -344,11 +344,6 @@ export class RequestsService {
     await this.moveOn(record, { now, raiserActor: null, issuedFile });
     await this.persist(record);
     await this.fileIssuedLetter(record);
-    await this.notifyProgress(
-      record,
-      user,
-      `${this.label(record)} request was approved by ${step!.roleName}`,
-    );
     return this.detail(record, actor, 'admin');
   }
 
@@ -450,11 +445,6 @@ export class RequestsService {
       message,
     });
     await this.persist(record);
-    await this.tell(record, user.userId, {
-      type: NotificationType.REQUEST_REJECTED,
-      message: `${this.label(record)} request was declined: ${reason}`,
-      ...(await this.raiserRecipients(record)),
-    });
     return this.detail(record, actor, 'admin');
   }
 
@@ -490,12 +480,6 @@ export class RequestsService {
     this.log(record, RequestActivityKind.WITHDRAWN, person);
     await this.persist(record);
 
-    const chain = await this.chainRecipients(record);
-    await this.tell(record, user.userId, {
-      type: NotificationType.REQUEST_CANCELLED,
-      message: `${this.label(record)} request was withdrawn`,
-      ...chain,
-    });
     return this.detail(record, actor, mode);
   }
 
@@ -582,13 +566,6 @@ export class RequestsService {
     record.dueAt = await this.dueDate(organizationId, new Date());
     this.log(record, RequestActivityKind.RESENT, await this.adminPerson(user));
     await this.persist(record);
-    await this.tell(record, user.userId, {
-      type: NotificationType.REQUEST_STEP_UPDATED,
-      message: `${this.label(record)} request was updated and sent to you again`,
-      emails: this.employeeEmails(record),
-      action: NotificationActionType.VIEW,
-      resolution: NotificationResolution.PENDING,
-    });
     return this.detail(record, actor, 'admin');
   }
 
@@ -701,11 +678,6 @@ export class RequestsService {
     });
     await this.persist(record);
     await this.fileIssuedLetter(record);
-    await this.notifyProgress(
-      record,
-      user,
-      `${person.name ?? 'The employee'} accepted the ${this.label(record)} request`,
-    );
     return this.detail(record, actor, 'ess');
   }
 
@@ -728,11 +700,6 @@ export class RequestsService {
     record.dueAt = null;
     this.log(record, RequestActivityKind.QUERIED, person, { message });
     await this.persist(record);
-    await this.tell(record, user.userId, {
-      type: NotificationType.REQUEST_STEP_UPDATED,
-      message: `${person.name ?? 'The employee'} queried the ${this.label(record)} request`,
-      ...(await this.raiserRecipients(record)),
-    });
     return this.detail(record, actor, 'ess');
   }
 
@@ -828,13 +795,6 @@ export class RequestsService {
     if (!dto.dryRun) {
       for (const record of overdue) {
         await this.remind(record, null);
-        if (settings.reminderPolicy?.notifyRequester === 'every') {
-          await this.tell(record, null, {
-            type: NotificationType.REQUEST_STEP_UPDATED,
-            message: `${this.label(record)} request is overdue`,
-            ...(await this.raiserRecipients(record)),
-          });
-        }
         record.lastReminderAt = now;
         record.reminderCount = (record.reminderCount ?? 0) + 1;
         await this.persist(record);
@@ -1239,16 +1199,6 @@ export class RequestsService {
       launching: true,
     });
     await this.persist(record);
-
-    if (record.status === RequestStatus.AWAITING_EMPLOYEE) {
-      await this.tell(record, person.userId, {
-        type: NotificationType.REQUEST_SUBMITTED,
-        message: `${person.name ?? 'HR'} sent you a ${this.label(record)} request`,
-        emails: this.employeeEmails(record),
-        action: NotificationActionType.VIEW,
-        resolution: NotificationResolution.PENDING,
-      });
-    }
   }
 
   /**
@@ -1471,11 +1421,6 @@ export class RequestsService {
     record.markModified('signatures');
     await this.persist(record);
     await this.fileIssuedLetter(record);
-    await this.notifyProgress(
-      record,
-      user,
-      `${person.name ?? 'Someone'} signed the ${this.label(record)} request as ${signature.roleName}`,
-    );
   }
 
   private async buildSignatures(
@@ -2175,14 +2120,6 @@ export class RequestsService {
     return record.employee?.email ? [record.employee.email] : [];
   }
 
-  /** Who the raiser is, as a notification recipient. */
-  private async raiserRecipients(record: RequestRecordDocument) {
-    if (!record.raisedByEmployee) {
-      return { userIds: record.raisedBy ? [record.raisedBy.userId] : [] };
-    }
-    return { emails: this.employeeEmails(record) };
-  }
-
   /** The admin users who can act on a role's step for this employee. */
   private async holders(
     record: RequestRecordDocument,
@@ -2198,76 +2135,6 @@ export class RequestsService {
           await this.approval.subject(record.employeeId!),
         )
       : [];
-  }
-
-  /** Everyone who has a part in the request, for a withdrawal. */
-  private async chainRecipients(record: RequestRecordDocument) {
-    const userIds = new Set<string>();
-    for (const step of record.route?.approvers ?? []) {
-      if (step.autoReason === 'restricted') continue;
-      for (const id of await this.holders(record, step.roleId)) userIds.add(id);
-    }
-    const emails: string[] = [];
-    const employeeSees =
-      record.direction === RequestTypeDirection.TO_EMPLOYEE &&
-      record.employeeStep?.status !== EmployeeStepStatus.AUTO;
-    if (employeeSees || record.raisedByEmployee) {
-      emails.push(...this.employeeEmails(record));
-    }
-    if (!record.raisedByEmployee && record.raisedBy) {
-      userIds.add(record.raisedBy.userId);
-    }
-    return { userIds: [...userIds], emails };
-  }
-
-  /** After a step, tells whoever it is waiting on now, or the raiser if done. */
-  private async notifyProgress(
-    record: RequestRecordDocument,
-    user: ICurrentUser,
-    message: string,
-  ) {
-    const current = this.currentApprover(record);
-    if (record.status === RequestStatus.IN_REVIEW && current) {
-      await this.tell(record, user.userId, {
-        type: NotificationType.REQUEST_STEP_UPDATED,
-        message: `${this.label(record)} request needs your approval`,
-        userIds: await this.holders(record, current.roleId),
-        action: NotificationActionType.VIEW,
-        resolution: NotificationResolution.PENDING,
-      });
-      return;
-    }
-    if (record.status === RequestStatus.AWAITING_SIGNATURES) {
-      const pending = this.pendingSignatures(record);
-      const userIds = new Set<string>();
-      for (const item of pending.filter((entry) => !entry.isEmployee)) {
-        for (const id of await this.holders(record, item.roleId)) {
-          userIds.add(id);
-        }
-      }
-      await this.tell(record, user.userId, {
-        type: NotificationType.REQUEST_STEP_UPDATED,
-        message: `${this.label(record)} request needs your signature`,
-        userIds: [...userIds],
-        emails: pending.some((entry) => entry.isEmployee)
-          ? this.employeeEmails(record)
-          : [],
-        action: NotificationActionType.VIEW,
-        resolution: NotificationResolution.PENDING,
-      });
-      return;
-    }
-    await this.tell(record, user.userId, {
-      type:
-        record.status === RequestStatus.COMPLETED
-          ? NotificationType.REQUEST_APPROVED
-          : NotificationType.REQUEST_STEP_UPDATED,
-      message:
-        record.status === RequestStatus.COMPLETED
-          ? `${this.label(record)} request is complete`
-          : message,
-      ...(await this.raiserRecipients(record)),
-    });
   }
 
   private async tell(

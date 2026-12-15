@@ -1,4 +1,5 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import { ActivityLogService } from '../../generic/activity-log/activity-log.service';
 import { MssContext } from '../../../common/mss/mss-context';
 import { QueryFilter, Types } from 'mongoose';
 import type { CurrentUser as ICurrentUser } from '../../../common';
@@ -193,6 +194,8 @@ export class OffboardingService {
     private readonly emailService: EmailService,
     @Inject(OrganizationDepartmentRepository)
     private readonly organizationDepartmentRepository: OrganizationDepartmentRepository,
+    @Inject(ActivityLogService)
+    private readonly activityLogService: ActivityLogService,
   ) {}
 
   async getFormOptions(organizationId: string) {
@@ -1145,6 +1148,16 @@ export class OffboardingService {
         excludeUserIds: user?.userId ? [user.userId] : [],
       });
 
+      await this.activityLogService.record({
+        organizationId,
+        type: 'exit_nudged',
+        action: 'nudged',
+        title: 'Exit reminder sent',
+        description: `${employee!.employeeName ?? 'The employee'} was reminded to complete their exit process`,
+        employee: this.exitEmployee(request),
+        actor: await this.activityLogService.actorOf(user),
+      });
+
       await this.exitTrackingRepository.upsertByRequestId(
         organizationId,
         dto.requestId,
@@ -1252,7 +1265,9 @@ export class OffboardingService {
         completed: dto.completed,
         completedAt: dto.completed ? now : null,
         completedByUserId: dto.completed ? user.userId : null,
-        completedByName: dto.completed ? user.email : null,
+        completedByName: dto.completed
+          ? ((await this.activityLogService.nameOf(user.userId)) ?? user.email)
+          : null,
       };
 
       const updated = await this.exitTrackingRepository.upsertByRequestId(
@@ -1261,33 +1276,16 @@ export class OffboardingService {
         { [key]: checklist },
       );
 
-      await this.notificationService.dispatch({
+      await this.activityLogService.record({
         organizationId,
-        type: NotificationType.OFFBOARDING_CHECKLIST_UPDATED,
-        subjectEmployeeId: request.employeeId,
-        category: NotificationCategory.OFFBOARDING,
-        message: `${request.employee?.employeeName ?? request.employeeId}'s exit checklist item "${itemLabel}" was ${dto.completed ? 'completed' : 'reopened'}`,
-        createdByUserId: user.userId,
-        createdByEmail: user.email,
-        actor: {
-          id: request.employeeId,
-          name: request.employee?.employeeName ?? null,
-          avatarUrl: request.employee?.avatarUrl ?? null,
-        },
-        entity: {
-          type: NotificationEntityType.OFFBOARDING,
-          id: dto.requestId,
-        },
-        action: {
-          type: NotificationActionType.VIEW,
-          resolution: NotificationResolution.RESOLVED,
-        },
-        metadata: {
-          checklistKind: dto.kind,
-          itemId: dto.itemId,
-          completed: dto.completed,
-        },
-        excludeUserIds: [user.userId],
+        type: 'exit_updated',
+        action: 'checklist_updated',
+        title: dto.completed
+          ? 'Exit checklist item completed'
+          : 'Exit checklist item reopened',
+        description: `${request.employee?.employeeName ?? request.employeeId}'s exit checklist item "${itemLabel}" was ${dto.completed ? 'completed' : 'reopened'}`,
+        employee: this.exitEmployee(request),
+        actor: await this.activityLogService.actorOf(user),
       });
 
       return this.toExitDetailView(
@@ -1345,7 +1343,11 @@ export class OffboardingService {
     }
   }
 
-  async updateDocument(organizationId: string, dto: UpdateExitDocumentDto) {
+  async updateDocument(
+    organizationId: string,
+    dto: UpdateExitDocumentDto,
+    user?: ICurrentUser,
+  ) {
     try {
       const request = await this.findRequestOrFail(
         organizationId,
@@ -1401,33 +1403,16 @@ export class OffboardingService {
       );
 
       if (completed !== document.completed) {
-        await this.notificationService.dispatch({
+        await this.activityLogService.record({
           organizationId,
-          type: NotificationType.OFFBOARDING_DOCUMENT_UPDATED,
-        subjectEmployeeId: request.employeeId,
-          category: NotificationCategory.OFFBOARDING,
-          message: `${request.employee?.employeeName ?? request.employeeId}'s exit document "${document.name}" was ${completed ? 'completed' : 'reopened'}`,
-          createdByUserId: request.createdBy?.userId ?? request.employeeId,
-          createdByEmail:
-            request.createdBy?.email ?? request.employee?.email ?? '',
-          actor: {
-            id: document.id,
-            name: document.name,
-            isDocument: true,
-          },
-          entity: {
-            type: NotificationEntityType.OFFBOARDING,
-            id: dto.requestId,
-          },
-          action: {
-            type: NotificationActionType.VIEW,
-            resolution: NotificationResolution.RESOLVED,
-          },
-          metadata: {
-            documentId: dto.documentId,
-            completed,
-            signed: updatedDocument.signed,
-          },
+          type: 'exit_updated',
+          action: 'document_updated',
+          title: completed
+            ? 'Exit document completed'
+            : 'Exit document reopened',
+          description: `${request.employee?.employeeName ?? request.employeeId}'s exit document "${document.name}" was ${completed ? 'completed' : 'reopened'}`,
+          employee: this.exitEmployee(request),
+          actor: await this.activityLogService.actorOf(user),
         });
       }
 
@@ -1465,7 +1450,8 @@ export class OffboardingService {
         const completedAt = new Date();
         tracking.completedAt = completedAt;
         tracking.completedByUserId = user.userId;
-        tracking.completedByName = user.email;
+        tracking.completedByName =
+          (await this.activityLogService.nameOf(user.userId)) ?? user.email;
 
         await this.exitTrackingRepository.upsertByRequestId(
           organizationId,
@@ -2940,6 +2926,26 @@ export class OffboardingService {
 
   private escapeRegex(value: string): string {
     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  /** The exiting employee, as an activity shows them. */
+  private exitEmployee(request: {
+    employeeId: string;
+    employee?: {
+      employeeName?: string | null;
+      employeeUniqueId?: string | null;
+      avatarUrl?: string | null;
+      departmentCode?: string | null;
+    } | null;
+  }) {
+    return {
+      employeeId: request.employeeId,
+      employeeName: request.employee?.employeeName ?? request.employeeId,
+      employeeUniqueId: request.employee?.employeeUniqueId ?? null,
+      avatarUrl: request.employee?.avatarUrl ?? null,
+      departmentCode: request.employee?.departmentCode ?? null,
+      jobTitleCode: null,
+    };
   }
 
   private handleError(error: unknown, method: string): never {

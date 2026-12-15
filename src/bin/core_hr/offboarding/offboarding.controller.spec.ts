@@ -326,6 +326,7 @@ describe('OffboardingController (integration)', () => {
       expect(offboardingService.updateDocument).toHaveBeenCalledWith(
         ORG_ID,
         body,
+        expect.anything(),
       );
     });
   });

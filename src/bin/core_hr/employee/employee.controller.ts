@@ -23,7 +23,6 @@ import type { CurrentUser as ICurrentUser, IRequest } from '../../../common';
 import { EmployeeService } from './employee.service';
 import { EmployeeChangeService } from './employee-change.service';
 import {
-  EmployeeActivitiesQueryDto,
   RoleChangeDto,
   SalaryChangeDto,
 } from './dto/employee-change.dto';
@@ -147,28 +146,6 @@ export class EmployeeController {
     const data = await this.employeeService.getEmployee(employeeId);
 
     return AppResponse.success('Employee retrieved successfully', 200, data);
-  }
-
-  @Get('/:employeeId/activities/retrieve')
-  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
-  async getEmployeeActivities(
-    @CurrentUser() user: ICurrentUser,
-    @Param('employeeId', new JoiValidationPipe(inviteIdParamSchema))
-    employeeId: string,
-    @Query() query: EmployeeActivitiesQueryDto,
-  ) {
-    await MssContext.assertEmployee(employeeId);
-    const data = await this.employeeChangeService.listActivities(
-      user.organizationId!,
-      employeeId,
-      query,
-    );
-
-    return AppResponse.success(
-      'Employee activities retrieved successfully',
-      200,
-      data,
-    );
   }
 
   @Post('/role-change/:employeeId')

@@ -16,9 +16,9 @@ export const inviteIdParamSchema = Joi.string()
   .pattern(/^[a-f\d]{24}$/i)
   .required()
   .messages({
-    'string.pattern.base': 'Invalid employee invite ID.',
-    'string.empty': 'Employee invite ID is required.',
-    'any.required': 'Employee invite ID is required.',
+    'string.pattern.base': 'Invalid employee ID.',
+    'string.empty': 'Employee ID is required.',
+    'any.required': 'Employee ID is required.',
   });
 
 export const inviteEmployeesSchema = Joi.object({

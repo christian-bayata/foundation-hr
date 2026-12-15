@@ -54,8 +54,106 @@
       "response": []
     },
     {
-      "name": "Employee role change, promotion and salary change",
+      "name": "Activities, notifications and employee changes",
       "item": [
+        {
+          "name": "Retrieve every activity of one employee with search, type, triggered-by and date filters",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/:employeeId/activities/retrieve?batch=1&limit=10&search=promoted&type=promotion&actorUserId=&date=2026-12-14",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "employees",
+                ":employeeId",
+                "activities",
+                "retrieve"
+              ],
+              "query": [
+                {
+                  "key": "batch",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "search",
+                  "value": "promoted"
+                },
+                {
+                  "key": "type",
+                  "value": "promotion"
+                },
+                {
+                  "key": "actorUserId",
+                  "value": ""
+                },
+                {
+                  "key": "date",
+                  "value": "2026-12-14"
+                }
+              ]
+            },
+            "description": "Returns every DashboardActivityType the employee has, same items as the dashboard. Filters combine: search (title and description), type, actorUserId, date (YYYY-MM-DD, UTC). The response also has actors: everyone who triggered any of the employee's activities (deduplicated, sorted by name, ignores filters and page). hasData is false when the filtered list is empty."
+          },
+          "response": []
+        },
+        {
+          "name": "Retrieve the dashboard recent activities including request, exit, onboarding and role change events",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/dashboard/recent-activities/retrieve?type=request_step_updated",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "dashboard",
+                "recent-activities",
+                "retrieve"
+              ],
+              "query": [
+                {
+                  "key": "type",
+                  "value": "request_step_updated"
+                }
+              ]
+            },
+            "description": "New types: onboarding_nudged, onboarding_cancelled, exit_updated, exit_nudged, request_submitted, request_step_updated, request_approved, request_rejected, request_cancelled, request_nudged. Request items carry requestType {id, name} and requestId; request_step_updated action is approved or queried (or declined). hasData is false when the filtered list is empty."
+          },
+          "response": []
+        },
+        {
+          "name": "Retrieve my notifications filtered by the trimmed notification types",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/notifications/all?type=request_nudged",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "notifications",
+                "all"
+              ],
+              "query": [
+                {
+                  "key": "type",
+                  "value": "request_nudged"
+                }
+              ]
+            },
+            "description": "NotificationType no longer has request_submitted, request_step_updated, request_approved, request_rejected, request_cancelled, onboarding_created, onboarding_step_updated, employee_invited, offboarding_checklist_updated or offboarding_document_updated. Those events are activities now. Leave decisions notify only the employee who asked."
+          },
+          "response": []
+        },
         {
           "name": "Change an employee's job title and department and log it as a promotion",
           "request": {
@@ -77,7 +175,7 @@
                 ":employeeId"
               ]
             },
-            "description": "Saves the change and logs a promotion (isPromotion true) or a role_change (false or omitted). jobTitleCode, departmentCode and effectiveDate (YYYY-MM-DD) are required; send the current department if it is not changing. Returns the updated employee, same as retrieve.",
+            "description": "isPromotion true logs a promotion, otherwise a role_change. Validation errors are no longer duplicated.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"jobTitleCode\": \"ozVCXgfjmy\",\n  \"departmentCode\": \"LhRbYH1vdB\",\n  \"effectiveDate\": \"2027-01-01\",\n  \"reason\": \"Took over the legal team after restructuring\",\n  \"isPromotion\": true\n}",
@@ -91,7 +189,7 @@
           "response": []
         },
         {
-          "name": "Change an employee's salary and log it as an increase or decrease",
+          "name": "Change an employee's salary and currency and log it as an increase or decrease",
           "request": {
             "method": "POST",
             "header": [
@@ -111,10 +209,10 @@
                 ":employeeId"
               ]
             },
-            "description": "Saves the new salary (in the employee's salaryCurrency) and logs a salary_change activity with action increased or decreased. Returns the updated employee.",
+            "description": "salaryCurrency is optional (3-letter code, saved with the salary; the current currency when omitted).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"salary\": 1800000,\n  \"effectiveDate\": \"2027-01-01\",\n  \"reason\": \"Annual review\"\n}",
+              "raw": "{\n  \"salary\": 1800000,\n  \"salaryCurrency\": \"NGN\",\n  \"effectiveDate\": \"2027-01-01\",\n  \"reason\": \"Annual review\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -125,83 +223,41 @@
           "response": []
         },
         {
-          "name": "Retrieve an employee profile with the last promotion date and no session secrets",
+          "name": "Edit employee details without job title, department or salary",
           "request": {
-            "method": "GET",
-            "header": [],
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/retrieve/:employeeId",
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/update?employeeId=",
               "host": [
                 "{{FOUNDATION_HR_STAGING_URL}}"
               ],
               "path": [
                 "employees",
-                "retrieve",
-                ":employeeId"
-              ]
-            },
-            "description": "Now includes lastPromotionDate (effectiveDate of the latest promotion, null if never promoted). refreshTokens and resetToken are no longer returned."
-          },
-          "response": []
-        },
-        {
-          "name": "Retrieve the role change, promotion and salary change activities of one employee",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/:employeeId/activities/retrieve?batch=1&limit=10&type=promotion",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "employees",
-                ":employeeId",
-                "activities",
-                "retrieve"
+                "update"
               ],
               "query": [
                 {
-                  "key": "batch",
-                  "value": "1"
-                },
-                {
-                  "key": "limit",
-                  "value": "10"
-                },
-                {
-                  "key": "type",
-                  "value": "promotion"
+                  "key": "employeeId",
+                  "value": ""
                 }
               ]
             },
-            "description": "New. Same shape as the dashboard activities, plus a change object. type accepts role_change, promotion or salary_change (other activity types return an empty list here)."
-          },
-          "response": []
-        },
-        {
-          "name": "Retrieve the dashboard recent activities including role changes, promotions and salary changes",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/dashboard/recent-activities/retrieve?type=salary_change",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "dashboard",
-                "recent-activities",
-                "retrieve"
-              ],
-              "query": [
-                {
-                  "key": "type",
-                  "value": "salary_change"
+            "description": "jobTitleCode, departmentCode, salary and salaryCurrency are rejected with 400; use the role-change and salary-change endpoints so every change is logged.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"lineManagerId\": \"6af43ef32ad35a1a4922d750\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
                 }
-              ]
-            },
-            "description": "role_change, promotion and salary_change now appear in the feed and work as the type filter. Each carries a change object with from/to names (salary amounts for salary_change), effectiveDate and reason."
+              }
+            }
           },
           "response": []
         }

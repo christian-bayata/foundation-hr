@@ -1,4 +1,5 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import { ActivityLogService } from '../../generic/activity-log/activity-log.service';
 import { MssContext } from '../../../common/mss/mss-context';
 import { AppResponse } from '../../../common/response/app-response';
 import {
@@ -44,6 +45,8 @@ export class OnboardingService {
     private readonly emailService: EmailService,
     @Inject(NotificationService)
     private readonly notificationService: NotificationService,
+    @Inject(ActivityLogService)
+    private readonly activityLogService: ActivityLogService,
   ) {}
 
   /**
@@ -116,32 +119,6 @@ export class OnboardingService {
       this.logger.log(
         `Initialized onboarding for employee ${dto.employeeId} in org ${organizationId}`,
       );
-
-      await this.notificationService.dispatch({
-        organizationId,
-        type: NotificationType.ONBOARDING_CREATED,
-        subjectEmployeeId: dto.employeeId,
-        category: NotificationCategory.ONBOARDING,
-        message: `${this.getEmployeeName(employee!)}'s onboarding was initialized`,
-        createdByUserId: user?.userId ?? String(employee!._id),
-        createdByEmail: user?.email ?? employee!.email ?? '',
-        actor: {
-          id: dto.employeeId,
-          name: this.getEmployeeName(employee!),
-          avatarUrl: employee!.avatarUrl ?? null,
-        },
-        entity: {
-          type: NotificationEntityType.ONBOARDING,
-          id: dto.employeeId,
-        },
-        action: {
-          type: NotificationActionType.VIEW,
-          resolution: NotificationResolution.RESOLVED,
-        },
-        metadata: { stepCount: onboardingSteps.length },
-        recipientEmails: employee!.email ? [employee!.email] : [],
-        excludeUserIds: user?.userId ? [user.userId] : [],
-      });
 
       return {
         employeeId: dto.employeeId,
@@ -235,6 +212,16 @@ export class OnboardingService {
         },
         metadata: { cancellationReason: dto.reason ?? null },
         excludeUserIds: user?.userId ? [user.userId] : [],
+      });
+
+      await this.activityLogService.record({
+        organizationId,
+        type: 'onboarding_cancelled',
+        action: 'cancelled',
+        title: 'Onboarding cancelled',
+        description: `${this.getEmployeeName(employee!)}'s onboarding was cancelled`,
+        employee: this.activityLogService.employeeSnapshot(employee!),
+        actor: await this.activityLogService.actorOf(user),
       });
 
       return {
@@ -371,6 +358,16 @@ export class OnboardingService {
         // Only the person it is waiting on.
         includeAdmins: false,
         excludeUserIds: user?.userId ? [user.userId] : [],
+      });
+
+      await this.activityLogService.record({
+        organizationId,
+        type: 'onboarding_nudged',
+        action: 'nudged',
+        title: 'Onboarding reminder sent',
+        description: `${this.getEmployeeName(employee!)} was reminded to complete their onboarding`,
+        employee: this.activityLogService.employeeSnapshot(employee!),
+        actor: await this.activityLogService.actorOf(user),
       });
 
       return {
@@ -604,40 +601,6 @@ export class OnboardingService {
       this.logger.log(
         `Updated onboarding step ${stepId} for employee ${employeeId}`,
       );
-
-      await this.notificationService.dispatch({
-        organizationId,
-        type: NotificationType.ONBOARDING_STEP_UPDATED,
-        subjectEmployeeId: employeeId,
-        category: NotificationCategory.ONBOARDING,
-        message: `${this.getEmployeeName(employee!)}'s onboarding step "${steps[stepIndex].stepName}" was ${isCompleted ? 'completed' : 'updated'}`,
-        createdByUserId: user?.userId ?? String(employee!._id),
-        createdByEmail: user?.email ?? employee!.email ?? '',
-        actor: {
-          id: employeeId,
-          name: this.getEmployeeName(employee!),
-          avatarUrl: employee!.avatarUrl ?? null,
-        },
-        entity: {
-          type: NotificationEntityType.ONBOARDING,
-          id: employeeId,
-        },
-        action: {
-          type: isCompleted
-            ? NotificationActionType.VIEW
-            : NotificationActionType.APPROVE,
-          resolution: isCompleted
-            ? NotificationResolution.RESOLVED
-            : NotificationResolution.PENDING,
-        },
-        metadata: {
-          stepId,
-          stepName: steps[stepIndex].stepName,
-          isCompleted,
-        },
-        recipientEmails: employee!.email ? [employee!.email] : [],
-        excludeUserIds: user?.userId ? [user.userId] : [],
-      });
 
       return this.toEmployeeOnboardingStepView(
         steps[stepIndex],

@@ -12,6 +12,8 @@ export interface EmployeeChangeValues {
   jobTitle?: string | null;
   department?: string | null;
   salary?: number | null;
+  /** Only set when the currency itself changed. */
+  salaryCurrency?: string | null;
 }
 
 @Schema({ timestamps: true, collection: 'employee_changes' })

@@ -17,6 +17,13 @@ import {
   EmployeeRequestSchema,
 } from '../request/entity/request.schema';
 import { RequestRepository } from '../request/repository/request.repository';
+import { ActivityLogModule } from '../../generic/activity-log/activity-log.module';
+import {
+  RequestRecord,
+  RequestRecordSchema,
+} from '../request/entity/request-record.schema';
+import { RequestRecordRepository } from '../request/repository/request-record.repository';
+import { EmployeeActivitiesController } from './employee-activities.controller';
 import { DashboardController } from './dashboard.controller';
 import { DashboardService } from './dashboard.service';
 import { UserRepository } from '../../generic/auth/repository/user.repository';
@@ -35,11 +42,13 @@ import {
       { name: ExitTracking.name, schema: ExitTrackingSchema },
       { name: User.name, schema: UserSchema },
       { name: UserRole.name, schema: UserRoleSchema },
+      { name: RequestRecord.name, schema: RequestRecordSchema },
     ]),
     EmployeeModule,
     OrganizationModule,
+    ActivityLogModule,
   ],
-  controllers: [DashboardController],
+  controllers: [DashboardController, EmployeeActivitiesController],
   providers: [
     DashboardService,
     LeaveRequestRepository,
@@ -47,6 +56,7 @@ import {
     ExitTrackingRepository,
     UserRoleRepository,
     UserRepository,
+    RequestRecordRepository,
   ],
   exports: [DashboardService],
 })

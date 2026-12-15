@@ -1564,7 +1564,7 @@ export class LeaveService {
   }
 
   /**
-   * @Responsibility: Notify the concerned employee and admins about a leave
+   * @Responsibility: Notify the employee who requested leave about a leave
    * decision.
    *
    * @param organizationId - The organization id
@@ -1612,6 +1612,8 @@ export class LeaveService {
         rejectionReason: request.rejectionReason ?? null,
       },
       recipientEmails: request.employee?.email ? [request.employee.email] : [],
+      // Only the employee who asked; the decision shows on the dashboard feed.
+      includeAdmins: false,
       excludeUserIds: [user.userId],
     });
   }

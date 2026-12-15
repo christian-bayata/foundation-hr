@@ -80,12 +80,18 @@ describe('OnboardingService', () => {
         })),
     };
 
+    const activityLogService = {
+      record: jest.fn().mockResolvedValue(undefined),
+      actorOf: jest.fn().mockResolvedValue(null),
+      employeeSnapshot: jest.fn((e: any) => ({ employeeId: String(e._id) })),
+    };
     service = new OnboardingService(
       employeeRepository as any,
       jobTitleRepository as any,
       settingsDomainOrganisationService as any,
       emailService as any,
       notificationService as any,
+      activityLogService as any,
     );
   });
 

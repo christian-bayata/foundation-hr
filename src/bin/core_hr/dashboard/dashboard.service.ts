@@ -13,8 +13,11 @@ import { OrganizationDepartmentRepository } from '../organization/repository/org
 import { JobTitleRepository } from '../organization/repository/job-title.repository';
 import { EmployeeChangeRepository } from '../employee/repository/employee-change.repository';
 import { toChangeActivity } from '../employee/employee-change.utility';
+import { ActivityLogRepository } from '../../generic/activity-log/activity-log.repository';
+import { RequestRecordRepository } from '../request/repository/request-record.repository';
+import { toRequestActivities } from './request-activity.utility';
 import { UserRepository } from '../../generic/auth/repository/user.repository';
-import { avatarsByUserId } from '../../generic/auth/avatar.utility';
+import { avatarsByUserId, namesByUserId } from '../../generic/auth/avatar.utility';
 import { RequestType } from '../../generic/setting/request-management/enum/request-management.enum';
 import {
   DashboardEmployeeDistributionQueryDto,
@@ -101,6 +104,10 @@ export class DashboardService {
     private readonly userRepository: UserRepository,
     @Inject(EmployeeChangeRepository)
     private readonly employeeChangeRepository: EmployeeChangeRepository,
+    @Inject(ActivityLogRepository)
+    private readonly activityLogRepository: ActivityLogRepository,
+    @Inject(RequestRecordRepository)
+    private readonly requestRecordRepository: RequestRecordRepository,
   ) {}
 
   async getSummary(
@@ -517,6 +524,108 @@ export class DashboardService {
       const now = new Date();
       const windowStart = addDays(startOfDay(now), -(days - 1));
 
+      const events = await this.collectActivities(organizationId, windowStart);
+      const filtered = events
+        .filter((event) => !query.type || event.type === query.type)
+        .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
+      const start = (batch - 1) * limit;
+
+      return {
+        generatedAt: new Date().toISOString(),
+        hasData: filtered.length > 0,
+        data: filtered.slice(start, start + limit),
+        count: filtered.length,
+        page: batch,
+        limit,
+        hasMore: start + limit < filtered.length,
+      };
+    } catch (error: unknown) {
+      this.handleError(error, this.getRecentActivities.name);
+    }
+  }
+
+  /**
+   * Every activity of one employee, from the beginning. Filters combine:
+   * `search` matches the title and description, `type` is an activity type,
+   * `actorUserId` is who triggered it and `date` is a YYYY-MM-DD day (UTC).
+   * `actors` lists everyone who triggered any of the employee's activities, so
+   * the "Triggered by" options do not shrink as filters are picked.
+   */
+  async getEmployeeActivities(
+    organizationId: string,
+    employeeId: string,
+    query: {
+      batch?: number;
+      limit?: number;
+      search?: string;
+      type?: string;
+      actorUserId?: string;
+      date?: string;
+    } = {},
+  ): Promise<DashboardRecentActivities> {
+    try {
+      const batch = query.batch ?? 1;
+      const limit = query.limit ?? DEFAULT_ACTIVITY_LIMIT;
+      const events = await this.collectActivities(
+        organizationId,
+        new Date(0),
+        employeeId,
+      );
+
+      const actors = new Map<string, string | null>();
+      for (const event of events) {
+        if (event.actor?.userId && !actors.has(event.actor.userId)) {
+          actors.set(event.actor.userId, event.actor.name ?? null);
+        }
+      }
+
+      const term = query.search?.trim().toLowerCase();
+      const filtered = events
+        .filter((event) => !query.type || event.type === query.type)
+        .filter(
+          (event) =>
+            !query.actorUserId || event.actor?.userId === query.actorUserId,
+        )
+        .filter(
+          (event) => !query.date || event.occurredAt.startsWith(query.date),
+        )
+        .filter(
+          (event) =>
+            !term ||
+            event.title.toLowerCase().includes(term) ||
+            event.description.toLowerCase().includes(term),
+        )
+        .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
+      const start = (batch - 1) * limit;
+
+      return {
+        generatedAt: new Date().toISOString(),
+        hasData: filtered.length > 0,
+        data: filtered.slice(start, start + limit),
+        actors: [...actors.entries()]
+          .map(([userId, name]) => ({ userId, name }))
+          .sort((a, b) =>
+            (a.name ?? '').localeCompare(b.name ?? '', undefined, {
+              sensitivity: 'base',
+            }),
+          ),
+        count: filtered.length,
+        page: batch,
+        limit,
+        hasMore: start + limit < filtered.length,
+      };
+    } catch (error: unknown) {
+      this.handleError(error, this.getEmployeeActivities.name);
+    }
+  }
+
+  /** Every activity since a moment, unfiltered and unsorted; for one employee when given. */
+  private async collectActivities(
+    organizationId: string,
+    windowStart: Date,
+    employeeId?: string,
+  ): Promise<DashboardActivity[]> {
+    const now = new Date();
       const mssFilter = await MssContext.employeeFilter();
       const [
         employees,
@@ -525,17 +634,25 @@ export class DashboardService {
         departments,
         jobTitles,
         changes,
+        logs,
+        requestRecords,
       ] = await Promise.all([
           this.employeeRepository
             .findByOrganization(
               organizationId,
               'firstName lastName email employeeId avatarUrl employmentDate status departmentCode jobTitleCode employeeOnboardingSteps createdAt updatedAt',
             )
-            .then((list) => MssContext.filterEmployees(list)),
+            .then((list) => MssContext.filterEmployees(list))
+            .then((list) =>
+              employeeId
+                ? list.filter((item) => String(item._id) === employeeId)
+                : list,
+            ),
           this.leaveRequestRepository.findAll(
             {
               organizationId,
               ...mssFilter,
+              ...(employeeId ? { employeeId } : {}),
               updatedAt: { $gte: windowStart },
             } as QueryFilter<LeaveRequestDocument>,
             { updatedAt: -1 },
@@ -545,6 +662,7 @@ export class DashboardService {
               organizationId,
               ...mssFilter,
               requestType: RequestType.EMPLOYEE_TERMINATION,
+              ...(employeeId ? { employeeId } : {}),
               updatedAt: { $gte: windowStart },
             } as QueryFilter<EmployeeRequestDocument>,
             { updatedAt: -1 },
@@ -557,7 +675,21 @@ export class DashboardService {
             organizationId,
             'code name',
           ),
-          this.employeeChangeRepository.findSince(organizationId, windowStart),
+          this.employeeChangeRepository.findSince(
+            organizationId,
+            windowStart,
+            employeeId,
+          ),
+          this.activityLogRepository.findSince(
+            organizationId,
+            windowStart,
+            employeeId,
+          ),
+          this.requestRecordRepository.findWithActivitySince(
+            organizationId,
+            windowStart,
+            employeeId,
+          ),
         ]);
 
       const requestIds = exitRequests.map((request) => String(request._id));
@@ -583,7 +715,16 @@ export class DashboardService {
           ...exitRequests.map((request) => request.createdBy?.userId),
           ...trackings.map((tracking) => tracking.completedByUserId),
           ...changes.map((change) => change.actor?.userId),
+          ...logs.map((log) => log.actor?.userId),
+          ...requestRecords.flatMap((record) =>
+            (record.activity ?? []).map((entry) => entry.actor?.userId),
+          ),
         ],
+      );
+      // An exit completed by "someone@company.com" shows the person's name.
+      const actorNames = await namesByUserId(
+        this.userRepository,
+        trackings.map((tracking) => tracking.completedByUserId),
       );
 
       // Role, promotion and salary changes are logged as they happen, with the
@@ -742,7 +883,11 @@ export class DashboardService {
           actor: tracking?.completedByName
             ? {
                 userId: tracking.completedByUserId ?? '',
-                name: tracking.completedByName,
+                name:
+                  actorNames.get(tracking.completedByUserId ?? '') ??
+                  (tracking.completedByName.includes('@')
+                    ? null
+                    : tracking.completedByName),
                 avatarUrl:
                   actorAvatars.get(tracking.completedByUserId ?? '') ?? null,
               }
@@ -751,23 +896,54 @@ export class DashboardService {
         });
       }
 
-      const filtered = events
-        .filter((event) => !query.type || event.type === query.type)
-        .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
-      const start = (batch - 1) * limit;
+      for (const log of logs) {
+        const live = employeeViews.get(log.employeeId);
+        // A cancelled onboarding deletes the employee, so the log keeps a copy.
+        const view =
+          live ??
+          ((await MssContext.scope()) || !log.employee
+            ? null
+            : this.toActivityEmployeeFromLog(
+                log.employee,
+                departmentMap,
+                jobTitleByCode,
+              ));
+        if (!view) continue;
+        events.push({
+          id: `${log.type}:${String(log._id)}:${log.action}`,
+          type: log.type,
+          action: log.action,
+          title: log.title,
+          description: log.description,
+          occurredAt: new Date(log.createdAt as Date).toISOString(),
+          actor: log.actor
+            ? {
+                userId: log.actor.userId,
+                name: log.actor.name ?? null,
+                avatarUrl: actorAvatars.get(log.actor.userId) ?? null,
+              }
+            : null,
+          employee: view,
+        });
+      }
 
-      return {
-        generatedAt: new Date().toISOString(),
-        hasData: events.length > 0,
-        data: filtered.slice(start, start + limit),
-        count: filtered.length,
-        page: batch,
-        limit,
-        hasMore: start + limit < filtered.length,
-      };
-    } catch (error: unknown) {
-      this.handleError(error, this.getRecentActivities.name);
-    }
+      for (const record of requestRecords) {
+        const view = record.employee
+          ? employeeViews.get(record.employee.employeeId)
+          : undefined;
+        if (!view) continue;
+        events.push(
+          ...toRequestActivities(
+            record,
+            view,
+            windowStart,
+            now,
+            (userId) => actorAvatars.get(userId) ?? null,
+          ),
+        );
+      }
+
+      return events;
   }
 
   private getIntervalBounds(
@@ -1126,6 +1302,33 @@ export class DashboardService {
       employeeId: String(employee._id),
       employeeUniqueId: employee.employeeId ?? null,
       employeeName: getEmployeeName(employee),
+      avatarUrl: employee.avatarUrl ?? null,
+      department: employee.departmentCode
+        ? (departmentMap.get(employee.departmentCode) ??
+          employee.departmentCode)
+        : null,
+      jobTitle: employee.jobTitleCode
+        ? (jobTitleByCode.get(employee.jobTitleCode) ?? employee.jobTitleCode)
+        : null,
+    };
+  }
+
+  private toActivityEmployeeFromLog(
+    employee: {
+      employeeId: string;
+      employeeName: string;
+      employeeUniqueId: string | null;
+      avatarUrl: string | null;
+      departmentCode: string | null;
+      jobTitleCode: string | null;
+    },
+    departmentMap: Map<string, string>,
+    jobTitleByCode: Map<string, string>,
+  ): DashboardActivityEmployee {
+    return {
+      employeeId: employee.employeeId,
+      employeeUniqueId: employee.employeeUniqueId ?? null,
+      employeeName: employee.employeeName,
       avatarUrl: employee.avatarUrl ?? null,
       department: employee.departmentCode
         ? (departmentMap.get(employee.departmentCode) ??

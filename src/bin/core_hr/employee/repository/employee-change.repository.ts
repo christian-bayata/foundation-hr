@@ -19,9 +19,17 @@ export class EmployeeChangeRepository {
   }
 
   /** Changes logged for an organization since a moment, newest first. */
-  findSince(organizationId: string, since: Date): Promise<EmployeeChange[]> {
+  findSince(
+    organizationId: string,
+    since: Date,
+    employeeId?: string,
+  ): Promise<EmployeeChange[]> {
     return this.model
-      .find({ organizationId, createdAt: { $gte: since } })
+      .find({
+        organizationId,
+        createdAt: { $gte: since },
+        ...(employeeId ? { employeeId } : {}),
+      })
       .sort({ createdAt: -1 })
       .lean<EmployeeChange[]>()
       .exec();

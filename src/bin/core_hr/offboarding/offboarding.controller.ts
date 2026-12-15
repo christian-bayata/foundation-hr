@@ -198,6 +198,7 @@ export class OffboardingController {
     const data = await this.offboardingService.updateDocument(
       user.organizationId!,
       dto,
+      user,
     );
     return AppResponse.success(
       'Exit document updated successfully',

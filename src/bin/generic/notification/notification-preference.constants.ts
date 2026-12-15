@@ -65,31 +65,13 @@ export const NOTIFICATION_TYPE_PREFERENCE: Record<
     NotificationPreferenceCategory.LEAVE_MANAGEMENT,
   [NotificationType.LEAVE_REQUEST_REJECTED]:
     NotificationPreferenceCategory.LEAVE_MANAGEMENT,
-  [NotificationType.REQUEST_SUBMITTED]:
-    NotificationPreferenceCategory.TASKS_AND_REQUESTS,
-  [NotificationType.REQUEST_STEP_UPDATED]:
-    NotificationPreferenceCategory.TASKS_AND_REQUESTS,
-  [NotificationType.REQUEST_APPROVED]:
-    NotificationPreferenceCategory.TASKS_AND_REQUESTS,
-  [NotificationType.REQUEST_REJECTED]:
-    NotificationPreferenceCategory.TASKS_AND_REQUESTS,
-  [NotificationType.REQUEST_CANCELLED]:
-    NotificationPreferenceCategory.TASKS_AND_REQUESTS,
   [NotificationType.REQUEST_NUDGED]:
     NotificationPreferenceCategory.TASKS_AND_REQUESTS,
   [NotificationType.OFFBOARDING_INITIATED]:
     NotificationPreferenceCategory.TASKS_AND_REQUESTS,
-  [NotificationType.OFFBOARDING_CHECKLIST_UPDATED]:
-    NotificationPreferenceCategory.TASKS_AND_REQUESTS,
-  [NotificationType.OFFBOARDING_DOCUMENT_UPDATED]:
-    NotificationPreferenceCategory.TASKS_AND_REQUESTS,
   [NotificationType.OFFBOARDING_COMPLETED]:
     NotificationPreferenceCategory.TASKS_AND_REQUESTS,
   [NotificationType.EXIT_REQUEST_NUDGED]:
-    NotificationPreferenceCategory.TASKS_AND_REQUESTS,
-  [NotificationType.ONBOARDING_CREATED]:
-    NotificationPreferenceCategory.TASKS_AND_REQUESTS,
-  [NotificationType.ONBOARDING_STEP_UPDATED]:
     NotificationPreferenceCategory.TASKS_AND_REQUESTS,
   [NotificationType.ONBOARDING_CANCELLED]:
     NotificationPreferenceCategory.TASKS_AND_REQUESTS,
@@ -97,7 +79,6 @@ export const NOTIFICATION_TYPE_PREFERENCE: Record<
     NotificationPreferenceCategory.TASKS_AND_REQUESTS,
   [NotificationType.ONBOARDING_PROFILE_UPDATED]:
     NotificationPreferenceCategory.SYSTEM_UPDATES,
-  [NotificationType.EMPLOYEE_INVITED]: null,
   [NotificationType.MEETING_REMINDER]: null,
   [NotificationType.BROADCAST]:
     NotificationPreferenceCategory.COMPANY_ANNOUNCEMENTS,

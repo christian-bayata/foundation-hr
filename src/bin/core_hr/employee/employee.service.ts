@@ -650,6 +650,17 @@ export class EmployeeService {
         });
       }
 
+      // Job title, department and salary change through the role-change and
+      // salary-change endpoints, so every change is logged as an activity.
+      const locked = ['jobTitleCode', 'departmentCode', 'salary', 'salaryCurrency'];
+      if (dto && locked.some((key) => (dto as any)[key] !== undefined)) {
+        AppResponse.error({
+          message:
+            'Job title, department and salary cannot be edited here. Use the role-change and salary-change endpoints.',
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+
       const update: Record<string, any> = dto
         ? this.buildEmployeeUpdatePayload(dto, employee.toObject())
         : {};
@@ -691,11 +702,6 @@ export class EmployeeService {
       }
 
       await this.employeeRepository.updateById(employeeId, update);
-      await this.employeeChangeService.recordFromUpdate(
-        employee.toObject(),
-        update,
-        user,
-      );
 
       return 'Employee details updated';
     } catch (error: any) {
@@ -830,35 +836,6 @@ export class EmployeeService {
       this.logger.log(
         `Invited ${result.invited.length}, skipped ${result.skipped.length}, failed ${result.failed.length}`,
       );
-
-      if (result.invited.length > 0) {
-        await this.notificationService.dispatch({
-          organizationId: organizationId!,
-          type: NotificationType.EMPLOYEE_INVITED,
-          category: NotificationCategory.EMPLOYEE,
-          message: `${result.invited.length} employee${result.invited.length === 1 ? '' : 's'} invited`,
-          createdByUserId: user?.userId ?? '',
-          createdByEmail: user?.email ?? '',
-          actor: {
-            id: null,
-            name: user?.email ?? 'FoundationHR',
-          },
-          entity: {
-            type: NotificationEntityType.EMPLOYEE,
-            id: null,
-          },
-          action: {
-            type: NotificationActionType.VIEW,
-            resolution: NotificationResolution.RESOLVED,
-          },
-          metadata: {
-            emails: result.invited.map((invitee) => invitee.email),
-            skipped: result.skipped.map((invitee) => invitee.email),
-            failed: result.failed.map((invitee) => invitee.email),
-          },
-          excludeUserIds: user?.userId ? [user.userId] : [],
-        });
-      }
 
       return result;
     } catch (error: any) {

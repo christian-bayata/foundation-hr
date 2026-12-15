@@ -304,10 +304,8 @@ describe('RequestsService', () => {
       expect(result.route.approvers[0].roleName).toBe('manager');
       expect(result.sentAt).not.toBeNull();
       expect(result.activity.map((entry: any) => entry.type)).toEqual(['sent']);
-      expect(dispatch.mock.calls[0][0]).toMatchObject({
-        recipientEmails: ['sub@x.com'],
-        includeAdmins: false,
-      });
+      // The request shows on the activity feed instead of notifying anyone.
+      expect(dispatch).not.toHaveBeenCalled();
     });
 
     it('creates a new request from the body, leaving the draft alone', async () => {

@@ -174,6 +174,7 @@ describe('OffboardingService', () => {
     emailAllowed: jest.Mock<AnyPromiseFn>;
   };
   let emailService: { emailDispatcher: jest.Mock<AnyPromiseFn> };
+  let activityLogService: Record<string, jest.Mock<any>>;
   let departmentRepository: { findByOrganization: jest.Mock<AnyPromiseFn> };
 
   const mockRepository = () => ({
@@ -228,6 +229,12 @@ describe('OffboardingService', () => {
       ),
     };
     emailService = { emailDispatcher: jest.fn() };
+    activityLogService = {
+      record: jest.fn<AnyPromiseFn>().mockResolvedValue(undefined),
+      actorOf: jest.fn<AnyPromiseFn>().mockResolvedValue({ userId: 'u1', name: 'Admin' }),
+      nameOf: jest.fn<AnyPromiseFn>().mockResolvedValue('Admin Name'),
+      employeeSnapshot: jest.fn((e: any) => ({ employeeId: String(e._id) })),
+    };
     departmentRepository = { findByOrganization: jest.fn<AnyPromiseFn>() };
     departmentRepository.findByOrganization.mockResolvedValue([]);
     employeeRepository.findByOrganization.mockResolvedValue([]);
@@ -242,6 +249,7 @@ describe('OffboardingService', () => {
       notificationService as any,
       emailService as any,
       departmentRepository as any,
+      activityLogService as any,
     );
   });
 

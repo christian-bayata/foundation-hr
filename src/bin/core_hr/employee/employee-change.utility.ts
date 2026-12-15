@@ -55,7 +55,12 @@ export function toChangeActivity(
     title = increased ? 'Salary increased' : 'Salary decreased';
     description = `${name}'s salary was ${increased ? 'increased' : 'decreased'}`;
     detail = {
-      from: { salary: change.from?.salary ?? null },
+      from: {
+        salary: change.from?.salary ?? null,
+        ...(change.from?.salaryCurrency
+          ? { salaryCurrency: change.from.salaryCurrency }
+          : {}),
+      },
       to: { salary: change.to?.salary ?? null },
       salaryCurrency: change.salaryCurrency ?? null,
     };

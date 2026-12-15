@@ -2,7 +2,6 @@ import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { isValidObjectId } from 'mongoose';
 import { AppResponse } from '../../../common/response/app-response';
 import type { CurrentUser as ICurrentUser } from '../../../common';
-import { avatarsByUserId } from '../../generic/auth/avatar.utility';
 import { UserRepository } from '../../generic/auth/repository/user.repository';
 import { JobTitleRepository } from '../organization/repository/job-title.repository';
 import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
@@ -12,11 +11,7 @@ import {
   EmployeeChangeAction,
   EmployeeChangeType,
 } from './enum/employee-change.enum';
-import {
-  ChangeActivityEmployee,
-  isRealDate,
-  toChangeActivity,
-} from './employee-change.utility';
+import { isRealDate } from './employee-change.utility';
 import { EmployeeChangeRepository } from './repository/employee-change.repository';
 import { EmployeeRepository } from './repository/employee.repository';
 
@@ -121,13 +116,18 @@ export class EmployeeChangeService {
       this.assertDate(dto.effectiveDate);
       const employee = await this.employeeOrFail(organizationId, employeeId);
 
-      if (employee.salary === dto.salary) {
+      const currency = dto.salaryCurrency ?? employee.salaryCurrency ?? null;
+      const currencyChanged =
+        dto.salaryCurrency !== undefined &&
+        dto.salaryCurrency !== employee.salaryCurrency;
+      if (employee.salary === dto.salary && !currencyChanged) {
         this.fail('The employee already earns this salary.');
       }
 
       const actor = await this.resolveActor(user);
       await this.employeeRepository.updateById(employeeId, {
         salary: dto.salary,
+        ...(currencyChanged ? { salaryCurrency: dto.salaryCurrency } : {}),
       });
 
       await this.changeRepository.create({
@@ -138,9 +138,14 @@ export class EmployeeChangeService {
           dto.salary > (employee.salary ?? 0)
             ? EmployeeChangeAction.INCREASED
             : EmployeeChangeAction.DECREASED,
-        from: { salary: employee.salary ?? null },
+        from: {
+          salary: employee.salary ?? null,
+          ...(currencyChanged
+            ? { salaryCurrency: employee.salaryCurrency ?? null }
+            : {}),
+        },
         to: { salary: dto.salary },
-        salaryCurrency: employee.salaryCurrency ?? null,
+        salaryCurrency: currency,
         effectiveDate: dto.effectiveDate,
         reason: dto.reason?.trim() || null,
         actor,
@@ -150,167 +155,6 @@ export class EmployeeChangeService {
       AppResponse.error(error);
       throw error;
     }
-  }
-
-  /**
-   * Log the job title, department or salary changes made through
-   * PATCH /employees/update. A first-time value on a draft is not a change, and a
-   * logging failure never fails the edit.
-   */
-  async recordFromUpdate(
-    before: {
-      organizationId?: string | null;
-      _id: unknown;
-      jobTitleCode?: string | null;
-      departmentCode?: string | null;
-      salary?: number | null;
-      salaryCurrency?: string | null;
-    },
-    update: Record<string, any>,
-    user: ICurrentUser,
-  ): Promise<void> {
-    try {
-      const organizationId = before.organizationId;
-      if (!organizationId) return;
-      const employeeId = String(before._id);
-      const today = new Date().toISOString().slice(0, 10);
-
-      const roleChanged =
-        (update.jobTitleCode !== undefined &&
-          before.jobTitleCode &&
-          update.jobTitleCode !== before.jobTitleCode) ||
-        (update.departmentCode !== undefined &&
-          before.departmentCode &&
-          update.departmentCode !== before.departmentCode);
-      const salaryChanged =
-        update.salary !== undefined &&
-        before.salary != null &&
-        update.salary !== before.salary;
-      if (!roleChanged && !salaryChanged) return;
-
-      const actor = await this.resolveActor(user);
-
-      if (roleChanged) {
-        const [from, to] = await Promise.all([
-          this.roleNames(
-            organizationId,
-            before.jobTitleCode,
-            before.departmentCode,
-          ),
-          this.roleNames(
-            organizationId,
-            update.jobTitleCode ?? before.jobTitleCode,
-            update.departmentCode ?? before.departmentCode,
-          ),
-        ]);
-        await this.changeRepository.create({
-          organizationId,
-          employeeId,
-          type: EmployeeChangeType.ROLE_CHANGE,
-          action: EmployeeChangeAction.CHANGED,
-          from,
-          to,
-          effectiveDate: today,
-          reason: null,
-          actor,
-        });
-      }
-
-      if (salaryChanged) {
-        await this.changeRepository.create({
-          organizationId,
-          employeeId,
-          type: EmployeeChangeType.SALARY_CHANGE,
-          action:
-            update.salary > (before.salary ?? 0)
-              ? EmployeeChangeAction.INCREASED
-              : EmployeeChangeAction.DECREASED,
-          from: { salary: before.salary ?? null },
-          to: { salary: update.salary },
-          salaryCurrency:
-            update.salaryCurrency ?? before.salaryCurrency ?? null,
-          effectiveDate: today,
-          reason: null,
-          actor,
-        });
-      }
-    } catch (error: any) {
-      this.logger.warn(`Could not log the employee change: ${error?.message}`);
-    }
-  }
-
-  /** The change activities of one employee, newest first, in the dashboard feed's shape. */
-  async listActivities(
-    organizationId: string,
-    employeeId: string,
-    query: { batch?: number; limit?: number; type?: string },
-  ) {
-    try {
-      const employee = await this.employeeOrFail(organizationId, employeeId);
-      const batch = query.batch ?? 1;
-      const limit = query.limit ?? 10;
-      const trackable = Object.values(EmployeeChangeType) as string[];
-      const wanted = query.type as EmployeeChangeType | undefined;
-
-      const changes =
-        wanted && !trackable.includes(wanted)
-          ? []
-          : await this.changeRepository.findByEmployee(
-              organizationId,
-              employeeId,
-              wanted,
-            );
-
-      const view = await this.employeeView(employee);
-      const avatars = await avatarsByUserId(
-        this.userRepository,
-        this.employeeRepository,
-        changes.map((change) => change.actor?.userId),
-      );
-      const start = (batch - 1) * limit;
-      const data = changes
-        .slice(start, start + limit)
-        .map((change) =>
-          toChangeActivity(
-            change,
-            view,
-            (userId) => avatars.get(userId) ?? null,
-          ),
-        );
-
-      return {
-        generatedAt: new Date().toISOString(),
-        hasData: changes.length > 0,
-        data,
-        count: changes.length,
-        page: batch,
-        limit,
-        hasMore: start + limit < changes.length,
-      };
-    } catch (error: any) {
-      error.location = `EmployeeChangeService.${this.listActivities.name} method`;
-      AppResponse.error(error);
-      throw error;
-    }
-  }
-
-  private async employeeView(employee: any): Promise<ChangeActivityEmployee> {
-    const names = await this.roleNames(
-      employee.organizationId,
-      employee.jobTitleCode,
-      employee.departmentCode,
-    );
-    return {
-      employeeId: String(employee._id),
-      employeeUniqueId: employee.employeeId ?? null,
-      employeeName:
-        [employee.firstName, employee.lastName].filter(Boolean).join(' ') ||
-        employee.email ||
-        'Unknown employee',
-      avatarUrl: employee.avatarUrl ?? null,
-      department: names.department ?? null,
-      jobTitle: names.jobTitle ?? null,
-    };
   }
 
   /** Names for a job title and department code, falling back to the code itself. */

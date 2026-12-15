@@ -505,6 +505,30 @@ describe('EmployeeService', () => {
       expect(employeeRepository.updateById).not.toHaveBeenCalled();
     });
 
+    it('rejects job title, department and salary, which have their own endpoints', async () => {
+      employeeRepository.findOne.mockResolvedValue({
+        _id: INVITE_ID,
+        organizationId: 'org123',
+        toObject: () => ({ _id: INVITE_ID }),
+      });
+
+      for (const change of [
+        { jobTitleCode: 'JT1' },
+        { departmentCode: 'D1' },
+        { salary: 100 },
+        { salaryCurrency: 'USD' },
+      ]) {
+        await expect(
+          service.updateEmployeeDetails(INVITE_ID, change as any, {
+            userId: ADMIN_ID,
+            adminUserId: ADMIN_ID,
+            email: 'a@b.com',
+          } as any),
+        ).rejects.toMatchObject({ status: 400 });
+      }
+      expect(employeeRepository.updateById).not.toHaveBeenCalled();
+    });
+
     it('merges nested profile sections and replaces contacts', async () => {
       employeeRepository.findById.mockResolvedValue({
         _id: INVITE_ID,

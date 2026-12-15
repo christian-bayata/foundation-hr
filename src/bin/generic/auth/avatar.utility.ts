@@ -26,10 +26,7 @@ export async function avatarsByUserId(
   const result = new Map<string, string | null>();
   if (ids.length === 0) return result;
 
-  const found = await users.findMany(
-    { _id: { $in: ids } },
-    'email avatarUrl',
-  );
+  const found = await users.findMany({ _id: { $in: ids } }, 'email avatarUrl');
   const missing = found.filter((user) => !user.avatarUrl && user.email);
   const fallback = new Map<string, string | null>();
   if (missing.length > 0) {
@@ -48,6 +45,29 @@ export async function avatarsByUserId(
       String(user._id),
       user.avatarUrl ?? fallback.get(user.email) ?? null,
     );
+  }
+  return result;
+}
+
+/** The full name of each admin user id, for activities that stored an email instead. */
+export async function namesByUserId(
+  users: AvatarUserSource,
+  userIds: Array<string | null | undefined>,
+): Promise<Map<string, string>> {
+  const ids = [
+    ...new Set(
+      userIds.filter((id): id is string => !!id && Types.ObjectId.isValid(id)),
+    ),
+  ];
+  const result = new Map<string, string>();
+  if (ids.length === 0) return result;
+  const found = await users.findMany(
+    { _id: { $in: ids } },
+    'firstName lastName',
+  );
+  for (const user of found) {
+    const name = [user.firstName, user.lastName].filter(Boolean).join(' ');
+    if (name) result.set(String(user._id), name);
   }
   return result;
 }

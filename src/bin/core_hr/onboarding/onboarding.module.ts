@@ -6,6 +6,7 @@ import { Employee, EmployeeSchema } from '../employee/entity/employee.schema';
 import { EmployeeModule } from '../employee/employee.module';
 import { SettingModule } from '../../generic/setting/setting.module';
 import { EmailModule } from '../../../email/email.module';
+import { ActivityLogModule } from '../../generic/activity-log/activity-log.module';
 import { NotificationModule } from '../../generic/notification/notification.module';
 import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
 import {
@@ -35,6 +36,7 @@ import {
     SettingModule,
     EmailModule,
     NotificationModule,
+    ActivityLogModule,
   ],
   controllers: [OnboardingController],
   providers: [

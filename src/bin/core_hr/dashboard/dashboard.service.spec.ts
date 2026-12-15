@@ -93,6 +93,10 @@ describe('DashboardService', () => {
   let leaveRepository: Record<string, jest.Mock<AnyPromiseFn>>;
   let requestRepository: Record<string, jest.Mock<AnyPromiseFn>>;
   let exitTrackingRepository: Record<string, jest.Mock<AnyPromiseFn>>;
+  let userRepository: Record<string, jest.Mock<AnyPromiseFn>>;
+  let changeRepository: Record<string, jest.Mock<AnyPromiseFn>>;
+  let logRepository: Record<string, jest.Mock<AnyPromiseFn>>;
+  let recordRepository: Record<string, jest.Mock<AnyPromiseFn>>;
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -103,6 +107,12 @@ describe('DashboardService', () => {
     leaveRepository = { findAll: jest.fn() };
     requestRepository = { findAll: jest.fn() };
     exitTrackingRepository = { findByRequestIds: jest.fn() };
+    userRepository = { findMany: jest.fn().mockResolvedValue([]) };
+    changeRepository = { findSince: jest.fn().mockResolvedValue([]) };
+    logRepository = { findSince: jest.fn().mockResolvedValue([]) };
+    recordRepository = {
+      findWithActivitySince: jest.fn().mockResolvedValue([]),
+    };
 
     departmentRepository.findByOrganization.mockResolvedValue([
       { code: 'eng', name: 'Engineering' },
@@ -120,8 +130,10 @@ describe('DashboardService', () => {
       leaveRepository as any,
       requestRepository as any,
       exitTrackingRepository as any,
-      { findMany: jest.fn().mockResolvedValue([]) } as any,
-      { findSince: jest.fn().mockResolvedValue([]) } as any,
+      userRepository as any,
+      changeRepository as any,
+      logRepository as any,
+      recordRepository as any,
     );
   });
 
@@ -365,5 +377,160 @@ describe('DashboardService', () => {
 
     expect(result.count).toBe(1);
     expect(result.data[0].type).toBe(DashboardActivityType.EMPLOYEE_ADDED);
+  });
+
+  it('reports no data when the filtered list is empty', async () => {
+    employeeRepository.findByOrganization.mockResolvedValue([
+      buildEmployee({ createdAt: new Date() }),
+    ]);
+    leaveRepository.findAll.mockResolvedValue([]);
+    requestRepository.findAll.mockResolvedValue([]);
+
+    const result = await service.getRecentActivities(ORG_ID, {
+      type: DashboardActivityType.EXIT_COMPLETED,
+    });
+
+    expect(result.count).toBe(0);
+    expect(result.hasData).toBe(false);
+  });
+
+  it('shows the person\'s name, not their email, on a completed exit', async () => {
+    employeeRepository.findByOrganization.mockResolvedValue([]);
+    leaveRepository.findAll.mockResolvedValue([]);
+    requestRepository.findAll.mockResolvedValue([buildExitRequest()]);
+    exitTrackingRepository.findByRequestIds.mockResolvedValue([
+      {
+        requestId: '64f1b2c3d4e5f678901234d1',
+        completedAt: new Date(),
+        completedByUserId: '64f1b2c3d4e5f678901234e1',
+        completedByName: 'admin@example.com',
+      },
+    ]);
+    userRepository.findMany.mockResolvedValue([
+      { _id: '64f1b2c3d4e5f678901234e1', firstName: 'Temilade', lastName: 'Odeniyi' },
+    ]);
+
+    const result = await service.getRecentActivities(ORG_ID, { days: 90 });
+    const completed = result.data.find(
+      (event) => event.type === DashboardActivityType.EXIT_COMPLETED,
+    );
+
+    expect(completed?.actor?.name).toBe('Temilade Odeniyi');
+  });
+
+  describe('getEmployeeActivities', () => {
+    const EMP = '64f1b2c3d4e5f678901234b1';
+    const day = (d: string) => new Date(`${d}T10:00:00.000Z`);
+
+    beforeEach(() => {
+      employeeRepository.findByOrganization.mockResolvedValue([
+        buildEmployee({ _id: EMP, createdAt: day('2026-11-01') }),
+      ]);
+      leaveRepository.findAll.mockResolvedValue([
+        buildLeaveRequest({
+          employeeId: EMP,
+          requestedAt: day('2026-12-01'),
+          reviewedAt: day('2026-12-02'),
+          reviewedBy: { userId: 'u-leave', email: 'a@x.com', name: 'Funke Falana' },
+        }),
+      ]);
+      requestRepository.findAll.mockResolvedValue([]);
+      changeRepository.findSince.mockResolvedValue([
+        {
+          _id: 'c1',
+          employeeId: EMP,
+          type: 'promotion',
+          action: 'promoted',
+          from: { jobTitle: 'A', department: 'D' },
+          to: { jobTitle: 'B', department: 'D' },
+          effectiveDate: '2027-01-01',
+          reason: null,
+          createdAt: day('2026-12-14'),
+          actor: { userId: 'u-promo', name: 'Temilade Odeniyi' },
+        },
+      ]);
+      logRepository.findSince.mockResolvedValue([
+        {
+          _id: 'l1',
+          employeeId: EMP,
+          type: 'exit_updated',
+          action: 'document_updated',
+          title: 'Exit document completed',
+          description: 'Exit document "NDA" was completed',
+          createdAt: day('2026-12-10'),
+          actor: { userId: 'u-promo', name: 'Temilade Odeniyi' },
+          employee: null,
+        },
+      ]);
+      recordRepository.findWithActivitySince.mockResolvedValue([
+        {
+          _id: 'r1',
+          requestType: 'probation-extension',
+          requestTypeLabel: 'Probation extension',
+          status: 'in_review',
+          employee: { employeeId: EMP },
+          activity: [
+            { type: 'sent', actor: { userId: 'u-leave', name: 'Funke Falana' }, at: day('2026-12-05') },
+          ],
+        },
+      ]);
+    });
+
+    it('returns every kind of activity the employee has, scoped to the employee', async () => {
+      const result = await service.getEmployeeActivities(ORG_ID, EMP, {});
+
+      expect(result.data.map((event) => event.type).sort()).toEqual(
+        [
+          'employee_added',
+          'exit_updated',
+          'leave_requested',
+          'leave_reviewed',
+          'promotion',
+          'request_submitted',
+        ].sort(),
+      );
+      expect(changeRepository.findSince).toHaveBeenCalledWith(ORG_ID, expect.any(Date), EMP);
+      expect(logRepository.findSince).toHaveBeenCalledWith(ORG_ID, expect.any(Date), EMP);
+      expect(leaveRepository.findAll).toHaveBeenCalledWith(
+        expect.objectContaining({ employeeId: EMP }),
+        expect.anything(),
+      );
+    });
+
+    it('combines search, type, actor and date filters', async () => {
+      const search = await service.getEmployeeActivities(ORG_ID, EMP, { search: 'PROMOTED' });
+      expect(search.data.map((e) => e.type)).toEqual(['promotion']);
+
+      const actor = await service.getEmployeeActivities(ORG_ID, EMP, { actorUserId: 'u-promo' });
+      expect(actor.data.map((e) => e.type).sort()).toEqual(['exit_updated', 'promotion']);
+
+      const day14 = await service.getEmployeeActivities(ORG_ID, EMP, {
+        date: '2026-12-14',
+        actorUserId: 'u-promo',
+        type: DashboardActivityType.PROMOTION,
+      });
+      expect(day14.count).toBe(1);
+
+      const none = await service.getEmployeeActivities(ORG_ID, EMP, {
+        search: 'zzzz',
+        date: '2026-01-01',
+        actorUserId: 'bogus',
+      });
+      expect(none.count).toBe(0);
+      expect(none.hasData).toBe(false);
+    });
+
+    it('lists who triggered activities, ignoring filters, page and system events', async () => {
+      const result = await service.getEmployeeActivities(ORG_ID, EMP, {
+        type: DashboardActivityType.PROMOTION,
+        limit: 1,
+      });
+
+      expect(result.data).toHaveLength(1);
+      expect(result.actors).toEqual([
+        { userId: 'u-leave', name: 'Funke Falana' },
+        { userId: 'u-promo', name: 'Temilade Odeniyi' },
+      ]);
+    });
   });
 });

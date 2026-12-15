@@ -112,9 +112,16 @@ export interface DashboardActivity {
   occurredAt: string;
   actor: DashboardActivityActor | null;
   employee: DashboardActivityEmployee | null;
+  /** Present on request events. */
+  requestType?: { id: string; name: string };
+  requestId?: string;
+  /** Present on role change, promotion and salary change events. */
+  change?: Record<string, unknown>;
 }
 
 export interface DashboardRecentActivities {
+  /** Who triggered the employee's activities, for the "Triggered by" filter. */
+  actors?: Array<{ userId: string; name: string | null }>;
   generatedAt: string;
   hasData: boolean;
   data: DashboardActivity[];

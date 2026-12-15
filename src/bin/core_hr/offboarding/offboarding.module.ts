@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ActivityLogModule } from '../../generic/activity-log/activity-log.module';
 import { MongooseModule } from '@nestjs/mongoose';
 import { EmailModule } from '../../../email/email.module';
 import { EmployeeModule } from '../employee/employee.module';
@@ -41,6 +42,7 @@ import {
       },
     ]),
     RequestModule,
+    ActivityLogModule,
     EmployeeModule,
     SettingModule,
     NotificationModule,
