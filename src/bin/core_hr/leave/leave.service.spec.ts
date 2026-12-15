@@ -304,7 +304,7 @@ describe('LeaveService', () => {
           reviewedBy: {
             userId: user.userId,
             email: user.email,
-            name: null,
+            name: 'admin@example.com',
           },
         }),
       );

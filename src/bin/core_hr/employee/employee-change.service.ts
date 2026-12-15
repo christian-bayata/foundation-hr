@@ -191,7 +191,8 @@ export class EmployeeChangeService {
           userId: id,
           name:
             [admin?.firstName, admin?.lastName].filter(Boolean).join(' ') ||
-            null,
+            user.email ||
+            'Unknown user',
         };
       }
       const employee = await this.employeeRepository.findById(user.employeeId);
@@ -199,10 +200,14 @@ export class EmployeeChangeService {
         userId: user.employeeId,
         name:
           [employee?.firstName, employee?.lastName].filter(Boolean).join(' ') ||
-          null,
+          user.email ||
+          'Unknown user',
       };
     } catch {
-      return { userId: user.adminUserId ?? user.userId, name: null };
+      return {
+        userId: user.adminUserId ?? user.userId,
+        name: user.email || 'Unknown user',
+      };
     }
   }
 

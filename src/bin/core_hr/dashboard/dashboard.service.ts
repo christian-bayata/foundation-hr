@@ -85,6 +85,9 @@ interface OnboardingRecord extends DashboardOnboardingItem {
   sortPriority: number;
 }
 
+/** The Triggered by entry for activities nobody triggered. */
+const SYSTEM_ACTOR_ID = 'system';
+
 @Injectable()
 export class DashboardService {
   constructor(
@@ -572,19 +575,23 @@ export class DashboardService {
         employeeId,
       );
 
-      const actors = new Map<string, string | null>();
+      const actors = new Map<string, string>();
       for (const event of events) {
         if (event.actor?.userId && !actors.has(event.actor.userId)) {
-          actors.set(event.actor.userId, event.actor.name ?? null);
+          actors.set(event.actor.userId, event.actor.name ?? 'Unknown user');
         }
       }
+      const hasSystemEvents = events.some((event) => !event.actor);
 
       const term = query.search?.trim().toLowerCase();
       const filtered = events
         .filter((event) => !query.type || event.type === query.type)
-        .filter(
-          (event) =>
-            !query.actorUserId || event.actor?.userId === query.actorUserId,
+        .filter((event) =>
+          !query.actorUserId
+            ? true
+            : query.actorUserId === SYSTEM_ACTOR_ID
+              ? !event.actor
+              : event.actor?.userId === query.actorUserId,
         )
         .filter(
           (event) => !query.date || event.occurredAt.startsWith(query.date),
@@ -602,13 +609,19 @@ export class DashboardService {
         generatedAt: new Date().toISOString(),
         hasData: filtered.length > 0,
         data: filtered.slice(start, start + limit),
-        actors: [...actors.entries()]
-          .map(([userId, name]) => ({ userId, name }))
-          .sort((a, b) =>
-            (a.name ?? '').localeCompare(b.name ?? '', undefined, {
-              sensitivity: 'base',
-            }),
-          ),
+        // System first, when something happened without a person, then the people.
+        actors: [
+          ...(hasSystemEvents
+            ? [{ userId: SYSTEM_ACTOR_ID, name: 'System' }]
+            : []),
+          ...[...actors.entries()]
+            .map(([userId, name]) => ({ userId, name }))
+            .sort((a, b) =>
+              a.name.localeCompare(b.name, undefined, {
+                sensitivity: 'base',
+              }),
+            ),
+        ],
         count: filtered.length,
         page: batch,
         limit,
@@ -941,6 +954,21 @@ export class DashboardService {
             (userId) => actorAvatars.get(userId) ?? null,
           ),
         );
+      }
+
+      // An actor is never shown without a name.
+      const unnamed = events.filter(
+        (event) => event.actor && !event.actor.name,
+      );
+      if (unnamed.length > 0) {
+        const found = await namesByUserId(
+          this.userRepository,
+          unnamed.map((event) => event.actor?.userId),
+        );
+        for (const event of unnamed) {
+          event.actor!.name =
+            found.get(event.actor!.userId) ?? 'Unknown user';
+        }
       }
 
       return events;

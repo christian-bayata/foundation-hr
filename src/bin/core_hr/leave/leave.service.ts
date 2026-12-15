@@ -1284,6 +1284,18 @@ export class LeaveService {
       }
     }
 
+    // An admin with no employee record is named from their user account.
+    if (!name) {
+      // A failed name lookup must never block the decision.
+      const admin = await this.userRepository
+        ?.findUser({ _id: user.adminUserId ?? user.userId }, 'firstName lastName')
+        .catch(() => null);
+      name =
+        [admin?.firstName, admin?.lastName].filter(Boolean).join(' ') ||
+        user.email ||
+        null;
+    }
+
     return {
       userId: user.userId,
       email: user.email,

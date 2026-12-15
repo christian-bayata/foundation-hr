@@ -45,11 +45,14 @@ export class ActivityLogService {
 
   /** The signed-in person as an activity actor, with their real name rather than their email. */
   async actorOf(
-    user?: Pick<ICurrentUser, 'userId' | 'adminUserId'> | null,
+    user?: Pick<ICurrentUser, 'userId' | 'adminUserId' | 'email'> | null,
   ): Promise<{ userId: string; name: string | null } | null> {
     if (!user) return null;
     const userId = user.adminUserId ?? user.userId;
-    return { userId, name: await this.nameOf(userId) };
+    return {
+      userId,
+      name: (await this.nameOf(userId)) ?? user.email ?? 'Unknown user',
+    };
   }
 
   /** The employee as the activity shows them, kept in case the record is deleted later. */

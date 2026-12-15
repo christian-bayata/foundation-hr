@@ -457,6 +457,20 @@ export class NotificationService implements OnModuleInit {
       where.isRead = true;
     }
 
+    // type and category live on the notification, so narrow the deliveries
+    // before paging; otherwise count is the total of everything.
+    if (query.type || query.category) {
+      const matching = await this.notificationRepository.findAll(
+        {
+          organizationId,
+          ...(query.type ? { type: query.type } : {}),
+          ...(query.category ? { category: query.category } : {}),
+        },
+        { createdAt: -1 },
+      );
+      where.notificationId = { $in: matching.map((n) => String(n._id)) };
+    }
+
     const { items: deliveries, total } =
       await this.deliveryRepository.paginatedQuery(
         where,

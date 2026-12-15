@@ -520,7 +520,17 @@ describe('DashboardService', () => {
       expect(none.hasData).toBe(false);
     });
 
-    it('lists who triggered activities, ignoring filters, page and system events', async () => {
+    it('puts System first in the actors list and filters on it', async () => {
+      const result = await service.getEmployeeActivities(ORG_ID, EMP, {
+        actorUserId: 'system',
+      });
+
+      expect(result.data.length).toBeGreaterThan(0);
+      expect(result.data.every((event) => event.actor === null)).toBe(true);
+      expect(result.actors[0]).toEqual({ userId: 'system', name: 'System' });
+    });
+
+    it('lists who triggered activities, ignoring filters and page', async () => {
       const result = await service.getEmployeeActivities(ORG_ID, EMP, {
         type: DashboardActivityType.PROMOTION,
         limit: 1,
@@ -528,6 +538,7 @@ describe('DashboardService', () => {
 
       expect(result.data).toHaveLength(1);
       expect(result.actors).toEqual([
+        { userId: 'system', name: 'System' },
         { userId: 'u-leave', name: 'Funke Falana' },
         { userId: 'u-promo', name: 'Temilade Odeniyi' },
       ]);
