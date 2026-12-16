@@ -110,6 +110,14 @@ export class CalendarService {
       await this.assertValidInvitees(organizationId, invitees);
 
       const createdBy = await this.resolveCreator(organizationId, user);
+      // Holidays change how leave days are counted, so only admins add them.
+      const isHoliday = dto.category === CalendarEventCategory.HOLIDAY;
+      if (isHoliday) {
+        await this.assertCanManageHolidays(organizationId, user);
+      }
+      const category = isHoliday
+        ? CalendarEventCategory.HOLIDAY
+        : CalendarEventCategory.MEETING;
 
       const event = await this.calendarEventRepository.create({
         organizationId,
@@ -127,9 +135,8 @@ export class CalendarService {
         location: dto.location ?? null,
         meetingLink: dto.meetingLink ?? null,
         recurrence: dto.recurrence ?? CalendarRecurrence.NONE,
-        category: CalendarEventCategory.MEETING,
-        color:
-          dto.color ?? defaultColorForCategory(CalendarEventCategory.MEETING),
+        category,
+        color: dto.color ?? defaultColorForCategory(category),
         invitees: invitees.map((invitee) => ({
           isHost: invitee.isHost,
           inviteeId: invitee.inviteeId,
@@ -614,6 +621,23 @@ export class CalendarService {
           endDateTime: dayBoundaryAt(endDateTime, offset, 'end'),
         }
       : { startDateTime, endDateTime };
+  }
+
+  private async assertCanManageHolidays(
+    organizationId: string,
+    user: ICurrentUser,
+  ): Promise<void> {
+    if (
+      !(await this.directory.isCalendarAdmin(
+        organizationId,
+        user.adminUserId ?? user.userId,
+      ))
+    ) {
+      AppResponse.error({
+        message: 'Only an owner or HR admin can add a public holiday.',
+        status: HttpStatus.FORBIDDEN,
+      });
+    }
   }
 
   private async assertValidInvitees(

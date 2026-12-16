@@ -10,6 +10,12 @@ import {
   LeaveRequestSchema,
 } from '../leave/entity/leave-request.schema';
 import { LeaveBalanceRepository } from '../leave/repository/leave-balance.repository';
+import {
+  LeaveCarryoverRecord,
+  LeaveCarryoverRecordSchema,
+} from '../leave/entity/leave-carryover.schema';
+import { LeaveCarryoverRepository } from '../leave/repository/leave-carryover.repository';
+import { LeaveCarryoverService } from '../leave/leave-carryover.service';
 import { LeaveRequestRepository } from '../leave/repository/leave-request.repository';
 import {
   ExitTracking,
@@ -36,6 +42,7 @@ import { AnalyticsService } from './analytics.service';
     MongooseModule.forFeature([
       { name: LeaveRequest.name, schema: LeaveRequestSchema },
       { name: LeaveBalance.name, schema: LeaveBalanceSchema },
+      { name: LeaveCarryoverRecord.name, schema: LeaveCarryoverRecordSchema },
       { name: EmployeeRequest.name, schema: EmployeeRequestSchema },
       { name: ExitTracking.name, schema: ExitTrackingSchema },
       { name: UserRole.name, schema: UserRoleSchema },
@@ -49,6 +56,8 @@ import { AnalyticsService } from './analytics.service';
     AnalyticsService,
     LeaveRequestRepository,
     LeaveBalanceRepository,
+    LeaveCarryoverRepository,
+    LeaveCarryoverService,
     RequestRepository,
     ExitTrackingRepository,
     UserRoleRepository,

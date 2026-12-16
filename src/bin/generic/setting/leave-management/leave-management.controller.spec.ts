@@ -28,7 +28,7 @@ describe('LeaveManagementController (integration)', () => {
 
   const settings = {
     leaveCategories: [
-      { id: 'annual_leave', label: 'Annual leave', entitlementDays: 20 },
+      { id: 'annual_leave', label: 'Annual leave' },
     ],
     allowCarryover: false,
     autoApprovalEnabled: false,
@@ -188,23 +188,14 @@ describe('LeaveManagementController (integration)', () => {
 
       const response = await request(app.getHttpServer())
         .patch('/setting/leave-management/general-policy/leave-category/update')
-        .send({ id: 'annual_leave', entitlementDays: 25 });
+        .send({ id: 'annual_leave' });
 
       expect(response.status).toBe(200);
       expect(response.body.data).toEqual(settings);
       expect(organisationService.updateLeaveCategory).toHaveBeenCalledWith(
         ORG_ID,
-        { id: 'annual_leave', entitlementDays: 25 },
+        { id: 'annual_leave' },
       );
-    });
-
-    it('rejects a negative entitlement', async () => {
-      const response = await request(app.getHttpServer())
-        .patch('/setting/leave-management/general-policy/leave-category/update')
-        .send({ id: 'annual_leave', entitlementDays: -1 });
-
-      expect(response.status).toBe(400);
-      expect(organisationService.updateLeaveCategory).not.toHaveBeenCalled();
     });
 
     it('rejects a missing category id', async () => {

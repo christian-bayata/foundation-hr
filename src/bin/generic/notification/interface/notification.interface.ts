@@ -32,6 +32,8 @@ export interface DispatchNotificationInput {
   organizationId: string;
   type: NotificationType;
   category: NotificationCategory;
+  /** Only for notifications that have a heading of their own. */
+  title?: string | null;
   message: string;
   createdByUserId: string;
   createdByEmail: string;

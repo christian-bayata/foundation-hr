@@ -13,6 +13,14 @@ import {
 import { OffboardingController } from './offboarding.controller';
 import { OffboardingSelfServiceController } from './offboarding-self-service.controller';
 import { OffboardingService } from './offboarding.service';
+import { DataRetentionService } from './data-retention.service';
+import { FileUploadModule } from '../../../file-upload/file-upload.module';
+import { Employee, EmployeeSchema } from '../employee/entity/employee.schema';
+import {
+  EmployeeRequest,
+  EmployeeRequestSchema,
+} from '../request/entity/request.schema';
+import { User, UserSchema } from '../../generic/auth/entity/user.schema';
 import { ExitTrackingRepository } from './repository/exit-tracking.repository';
 import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
 import {
@@ -32,9 +40,13 @@ import {
 
 @Module({
   imports: [
+    FileUploadModule,
     MongooseModule.forFeature([
       { name: ExitTracking.name, schema: ExitTrackingSchema },
       { name: UserRole.name, schema: UserRoleSchema },
+      { name: Employee.name, schema: EmployeeSchema },
+      { name: EmployeeRequest.name, schema: EmployeeRequestSchema },
+      { name: User.name, schema: UserSchema },
       { name: Organization.name, schema: OrganizationSchema },
       {
         name: OrganizationDepartment.name,
@@ -51,6 +63,7 @@ import {
   controllers: [OffboardingController, OffboardingSelfServiceController],
   providers: [
     OffboardingService,
+    DataRetentionService,
     ExitTrackingRepository,
     UserRoleRepository,
     OrganizationRepository,

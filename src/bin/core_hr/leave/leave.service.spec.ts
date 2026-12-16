@@ -15,8 +15,8 @@ type AnyPromiseFn = (...args: any[]) => Promise<any>;
 const user = { userId: 'usr123', email: 'admin@example.com' };
 
 const categories = [
-  { id: 'annual_leave', label: 'Annual leave', entitlementDays: 20 },
-  { id: 'sick_leave', label: 'Sick leave', entitlementDays: 5 },
+  { id: 'annual_leave', label: 'Annual leave' },
+  { id: 'sick_leave', label: 'Sick leave' },
 ];
 
 const buildEmployee = (overrides: Record<string, any> = {}) => ({
@@ -132,6 +132,9 @@ describe('LeaveService', () => {
       organizationDepartmentRepository as any,
       jobTitleRepository as any,
       notificationService as any,
+      undefined as any,
+      { forEmployees: async () => new Map() } as any,
+      { findAll: async () => [] } as any,
     );
   });
 
@@ -181,10 +184,10 @@ describe('LeaveService', () => {
         { leaveType: 'Sick leave', durationDays: 2, status: 'approved' },
       ]);
       expect(result.data[0].leaveBalance).toEqual({
-        entitledDays: 25,
+        entitledDays: 15,
         usedDays: 3,
         pendingDays: 0,
-        remainingDays: 22,
+        remainingDays: 12,
       });
       expect(
         leaveRequestRepository.findHistoryForEmployees,
@@ -440,12 +443,12 @@ describe('LeaveService', () => {
           {
             employeeId: EMPLOYEE_ID,
             leaveCategoryId: 'annual_leave',
-            entitledDays: 20,
+            entitledDays: 15,
           },
           {
             employeeId: EMPLOYEE_TWO_ID,
             leaveCategoryId: 'sick_leave',
-            entitledDays: 5,
+            entitledDays: 15,
           },
         ]),
       );
@@ -454,18 +457,18 @@ describe('LeaveService', () => {
         {
           leaveCategoryId: 'annual_leave',
           label: 'Annual leave',
-          entitledDays: 40,
+          entitledDays: 30,
           usedDays: 3,
           pendingDays: 2,
-          remainingDays: 35,
+          remainingDays: 25,
         },
         {
           leaveCategoryId: 'sick_leave',
           label: 'Sick leave',
-          entitledDays: 10,
+          entitledDays: 30,
           usedDays: 0,
           pendingDays: 0,
-          remainingDays: 10,
+          remainingDays: 25,
         },
       ]);
 
@@ -484,19 +487,19 @@ describe('LeaveService', () => {
         department: 'Engineering',
         jobTitle: 'Engineer',
         totals: {
-          entitledDays: 25,
+          entitledDays: 15,
           usedDays: 3,
           pendingDays: 2,
-          remainingDays: 20,
+          remainingDays: 10,
         },
       });
       expect(jane).toMatchObject({
         employeeName: 'Jane Doe',
         totals: {
-          entitledDays: 25,
+          entitledDays: 15,
           usedDays: 0,
           pendingDays: 0,
-          remainingDays: 25,
+          remainingDays: 15,
         },
       });
     });
@@ -569,15 +572,15 @@ describe('LeaveService', () => {
         1, 1, 0, 0, 0, 0, 0,
       ]);
       expect(result.pendingRequests).toBe(1);
-      expect(result.leaveUtilisationRate).toBe(8);
+      expect(result.leaveUtilisationRate).toBe(13.33);
       expect(result.departmentUsage).toEqual([
         {
           departmentCode: 'eng',
           department: 'Engineering',
           totalEmployees: 1,
           usedDays: 1,
-          entitledDays: 25,
-          utilisationRate: 8,
+          entitledDays: 15,
+          utilisationRate: 13.33,
         },
       ]);
     });
@@ -623,10 +626,10 @@ describe('LeaveService', () => {
       expect(result.categoryTotals).toHaveLength(1);
       expect(result.data[0].leaveBalances).toHaveLength(1);
       expect(result.data[0].totals).toEqual({
-        entitledDays: 5,
+        entitledDays: 15,
         usedDays: 0.5,
         pendingDays: 0,
-        remainingDays: 4.5,
+        remainingDays: 14,
       });
       expect(result.chart[11].total).toBe(1);
       expect(result.chart[11].leaveCategories).toEqual({ sick_leave: 1 });

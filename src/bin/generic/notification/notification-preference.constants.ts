@@ -77,6 +77,8 @@ export const NOTIFICATION_TYPE_PREFERENCE: Record<
     NotificationPreferenceCategory.TASKS_AND_REQUESTS,
   [NotificationType.ONBOARDING_NUDGED]:
     NotificationPreferenceCategory.TASKS_AND_REQUESTS,
+  [NotificationType.ONBOARDING_WELCOME]:
+    NotificationPreferenceCategory.TASKS_AND_REQUESTS,
   [NotificationType.ONBOARDING_PROFILE_UPDATED]:
     NotificationPreferenceCategory.SYSTEM_UPDATES,
   [NotificationType.MEETING_REMINDER]: null,

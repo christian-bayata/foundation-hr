@@ -38,6 +38,19 @@ import {
   LeaveBalanceRepository,
 } from './repository/leave-balance.repository';
 import { LeaveRequestRepository } from './repository/leave-request.repository';
+import { LeaveCarryoverService } from './leave-carryover.service';
+import {
+  LeaveCarryover,
+  NO_CARRYOVER,
+  usableCarryover,
+} from './util/leave-carryover.util';
+import {
+  allowedLeaveEmploymentTypes,
+  isEligibleForLeave,
+} from './util/leave-eligibility.util';
+import { countLeaveDays, holidayDateKeys } from './util/leave-days.util';
+import { CalendarEventRepository } from '../../generic/calendar/repository/calendar-event.repository';
+import { CalendarEventCategory } from '../../generic/calendar/enum/calendar.enum';
 import {
   buildEmployeeLeaveBalances,
   DEFAULT_LEAVE_BALANCE,
@@ -76,6 +89,8 @@ interface LeaveCategoryTotals {
 interface LeaveSettings {
   categories: LeaveCategory[];
   holidaysCountAsLeave: boolean;
+  autoApprovalEnabled: boolean;
+  autoApprovedLeaveTypes: string[];
   employmentTypes: EmploymentType[];
   restrictedPeriods: LeaveRestrictedPeriod[];
   leaveBalance: number;
@@ -121,7 +136,43 @@ export class LeaveService {
     private readonly notificationService: NotificationService,
     @Inject(UserRepository)
     private readonly userRepository: UserRepository,
+    @Inject(LeaveCarryoverService)
+    private readonly leaveCarryoverService: LeaveCarryoverService,
+    @Inject(CalendarEventRepository)
+    private readonly calendarEventRepository: CalendarEventRepository,
   ) {}
+
+  /** Days each employee has carried into a year, as they count today. */
+  private async carriedOverDays(
+    organizationId: string,
+    employeeIds: string[],
+    year: number,
+    requests: LeaveRequestDocument[],
+  ): Promise<Map<string, number>> {
+    const carryovers = await this.leaveCarryoverService.forEmployees(
+      organizationId,
+      employeeIds,
+      year,
+    );
+    const yearEnd = new Date(year, 11, 31, 23, 59, 59, 999);
+    const now = new Date();
+    const asOf = now < yearEnd ? now : yearEnd;
+
+    return new Map(
+      employeeIds.map((id) => [
+        id,
+        usableCarryover(
+          carryovers.get(id) ?? NO_CARRYOVER,
+          requests.filter(
+            (request) =>
+              request.employeeId === id &&
+              new Date(request.startDate).getFullYear() === year,
+          ),
+          asOf,
+        ),
+      ]),
+    );
+  }
 
   /** The current avatar of each reviewer, keyed by their admin user id. */
   private reviewerAvatars(
@@ -377,6 +428,12 @@ export class LeaveService {
       const jobTitleMap = new Map(
         jobTitles.map((jobTitle) => [jobTitle.code, jobTitle.name]),
       );
+      const carried = await this.carriedOverDays(
+        organizationId,
+        employeeIds,
+        year,
+        requests,
+      );
 
       const { leaveCategoryId } = query;
       const isSelectedCategory = (id: string) =>
@@ -389,6 +446,8 @@ export class LeaveService {
         balanceMap,
         requests,
         leaveBalance,
+        year,
+        carried,
       ).filter((total) => isSelectedCategory(total.leaveCategoryId));
 
       const employeeRows = employees.map((employee) =>
@@ -400,6 +459,8 @@ export class LeaveService {
           departmentMap,
           jobTitleMap,
           leaveBalance,
+          year,
+          carried,
         ),
       );
       const data = leaveCategoryId
@@ -577,17 +638,28 @@ export class LeaveService {
       const employeeId = this.requireEmployeeId(user);
       const employee = await this.findEmployeeForUser(organizationId, user);
       const settings = await this.getLeaveSettings(organizationId);
+      this.assertEligible(employee, settings);
       const category = this.findCategoryOrFail(settings, dto.leaveCategoryId);
       const { start, end } = this.assertDateRange(dto.startDate, dto.endDate);
+      const durationDays = await this.resolveDurationDays(
+        organizationId,
+        start,
+        end,
+        dto.durationDays,
+        settings,
+      );
 
       await this.assertSufficientBalance(
         organizationId,
         employeeId,
         category,
-        start.getFullYear(),
-        dto.durationDays,
+        start,
+        durationDays,
         settings,
       );
+      const autoApproved =
+        settings.autoApprovalEnabled &&
+        settings.autoApprovedLeaveTypes.includes(category.id);
 
       const employeeSnapshot = await this.buildEmployeeSnapshot(
         organizationId,
@@ -601,17 +673,27 @@ export class LeaveService {
         leaveCategory: { id: category.id, label: category.label },
         startDate: start,
         endDate: end,
-        durationDays: dto.durationDays,
+        durationDays,
         reliefStaff: this.normaliseOptionalString(dto.reliefStaff),
         note: this.normaliseOptionalString(dto.note),
         attachmentUrls: dto.attachmentUrls ?? [],
-        status: LeaveRequestStatus.PENDING,
+        status: autoApproved
+          ? LeaveRequestStatus.APPROVED
+          : LeaveRequestStatus.PENDING,
         requestedAt: new Date(),
         reviewedBy: null,
-        reviewedAt: null,
+        reviewedAt: autoApproved ? new Date() : null,
         reviewComment: null,
         rejectionReason: null,
       });
+
+      if (autoApproved) {
+        await this.notifyLeaveOutcome(
+          organizationId,
+          created,
+          LeaveRequestStatus.APPROVED,
+        );
+      }
 
       return this.toMyLeaveRequestView(created);
     } catch (error: unknown) {
@@ -634,15 +716,26 @@ export class LeaveService {
       this.assertEditable(request);
 
       const settings = await this.getLeaveSettings(organizationId);
+      this.assertEligible(
+        await this.findEmployeeForUser(organizationId, user),
+        settings,
+      );
       const category = this.findCategoryOrFail(settings, dto.leaveCategoryId);
       const { start, end } = this.assertDateRange(dto.startDate, dto.endDate);
+      const durationDays = await this.resolveDurationDays(
+        organizationId,
+        start,
+        end,
+        dto.durationDays,
+        settings,
+      );
 
       await this.assertSufficientBalance(
         organizationId,
         employeeId,
         category,
-        start.getFullYear(),
-        dto.durationDays,
+        start,
+        durationDays,
         settings,
         String(request._id),
       );
@@ -654,7 +747,7 @@ export class LeaveService {
           leaveCategory: { id: category.id, label: category.label },
           startDate: start,
           endDate: end,
-          durationDays: dto.durationDays,
+          durationDays,
           reliefStaff: this.normaliseOptionalString(dto.reliefStaff),
           note: this.normaliseOptionalString(dto.note),
           attachmentUrls: dto.attachmentUrls ?? [],
@@ -700,16 +793,11 @@ export class LeaveService {
 
   async listLeaveCategories(organizationId: string) {
     try {
-      const { categories, leaveBalance } = await this.getLeaveSettings(
-        organizationId,
-      );
+      const { categories } = await this.getLeaveSettings(organizationId);
 
       return categories.map((category) => ({
         id: category.id,
         label: category.label,
-        entitlementDays: this.resolveEntitlement(category, leaveBalance),
-        configuredEntitlementDays: category.entitlementDays ?? 0,
-        defaultLeaveBalance: leaveBalance,
       }));
     } catch (error: unknown) {
       this.handleError(error, this.listLeaveCategories.name);
@@ -724,7 +812,6 @@ export class LeaveService {
         leaveCategories: settings.categories.map((category) => ({
           id: category.id,
           label: category.label,
-          entitlementDays: category.entitlementDays ?? 0,
         })),
         holidaysCountAsLeave: settings.holidaysCountAsLeave,
         employmentTypes: settings.employmentTypes,
@@ -793,6 +880,8 @@ export class LeaveService {
         new Map(),
         new Map(),
         leaveBalance,
+        year,
+        await this.carriedOverDays(organizationId, [employeeId], year, requests),
       );
 
       const completedRequests = requests.filter(
@@ -1001,7 +1090,13 @@ export class LeaveService {
       categories: organization?.leaveManagement?.leaveCategories ?? [],
       holidaysCountAsLeave:
         organization?.leaveManagement?.holidaysCountAsLeave ?? false,
-      employmentTypes: organization?.leaveEntitlement?.employmentTypes ?? [],
+      autoApprovalEnabled:
+        organization?.leaveManagement?.autoApprovalEnabled ?? false,
+      autoApprovedLeaveTypes:
+        organization?.leaveManagement?.autoApprovedLeaveTypes ?? [],
+      employmentTypes: allowedLeaveEmploymentTypes(
+        organization?.leaveEntitlement,
+      ),
       restrictedPeriods:
         organization?.leaveEntitlement?.restrictedPeriods ?? [],
       leaveBalance: organization?.leaveEntitlement?.leaveBalance ?? DEFAULT_LEAVE_BALANCE,
@@ -1087,6 +1182,13 @@ export class LeaveService {
       ]),
     );
 
+    const carried = await this.carriedOverDays(
+      organizationId,
+      employeeIds,
+      year,
+      requests,
+    );
+
     return new Map(
       employeeIds.map((employeeId) => [
         employeeId,
@@ -1096,20 +1198,76 @@ export class LeaveService {
           balanceMap,
           requests,
           leaveBalance,
+          { year, carriedOverDays: carried.get(employeeId) },
         ).totals,
       ]),
     );
+  }
+
+  private assertEligible(
+    employee: EmployeeDocument,
+    settings: LeaveSettings,
+  ): void {
+    if (!isEligibleForLeave(employee, settings.employmentTypes)) {
+      AppResponse.error({
+        message: 'Your employment type is not eligible for leave',
+        status: HttpStatus.FORBIDDEN,
+      });
+    }
+  }
+
+  /**
+   * The days a request deducts, counted here from its dates and the
+   * organization's weekend/holiday setting. The client's figure is only used
+   * to ask for a half day less.
+   */
+  private async resolveDurationDays(
+    organizationId: string,
+    start: Date,
+    end: Date,
+    requestedDays: number,
+    settings: LeaveSettings,
+  ): Promise<number> {
+    let holidays = new Set<string>();
+    if (!settings.holidaysCountAsLeave) {
+      // A day either side: events are stored as instants in their own offset.
+      const events = await this.calendarEventRepository.findAll(
+        {
+          organizationId,
+          category: CalendarEventCategory.HOLIDAY,
+          startDateTime: { $lte: new Date(end.getTime() + 86_400_000) },
+        },
+        { startDateTime: 1 },
+      );
+      holidays = holidayDateKeys(events, start, end);
+    }
+
+    const days = countLeaveDays(
+      start,
+      end,
+      settings.holidaysCountAsLeave,
+      holidays,
+    );
+    if (days === 0) {
+      AppResponse.error({
+        message: 'The selected dates contain only weekends or public holidays',
+        status: HttpStatus.BAD_REQUEST,
+      });
+    }
+
+    return requestedDays === days - 0.5 ? requestedDays : days;
   }
 
   private async assertSufficientBalance(
     organizationId: string,
     employeeId: string,
     category: LeaveCategory,
-    year: number,
+    start: Date,
     requestedDays: number,
     settings: LeaveSettings,
     excludedRequestId?: string,
   ): Promise<void> {
+    const year = start.getFullYear();
     const yearStart = new Date(year, 0, 1);
     const yearEnd = new Date(year, 11, 31, 23, 59, 59, 999);
     const { categories, leaveBalance } = settings;
@@ -1120,7 +1278,7 @@ export class LeaveService {
       this.buildBalanceDefaults([employeeId], [category], leaveBalance),
     );
 
-    const [balances, requests] = await Promise.all([
+    const [balances, found, carryovers] = await Promise.all([
       this.leaveBalanceRepository.findForEmployeesYear(
         organizationId,
         [employeeId],
@@ -1132,9 +1290,36 @@ export class LeaveService {
         yearStart,
         yearEnd,
       ),
+      this.leaveCarryoverService.forEmployees(
+        organizationId,
+        [employeeId],
+        year,
+      ),
     ]);
+    const requests = found.filter(
+      (request) =>
+        String(request._id) !== excludedRequestId &&
+        new Date(request.startDate).getFullYear() === year,
+    );
+    // Carried days can only pay for leave taken before they expire, so they
+    // are measured with this request included.
+    const carryover = carryovers.get(employeeId) ?? NO_CARRYOVER;
+    const carriedOverDays = carryover.expiresAt
+      ? usableCarryover(
+          carryover,
+          [
+            ...requests,
+            {
+              startDate: start,
+              durationDays: requestedDays,
+              status: LeaveRequestStatus.PENDING,
+            },
+          ] as LeaveRequestDocument[],
+          new Date(carryover.expiresAt.getTime() + 1),
+        )
+      : carryover.days;
 
-    const { leaveBalances } = buildEmployeeLeaveBalances(
+    const { totals } = buildEmployeeLeaveBalances(
       employeeId,
       categories,
       new Map(
@@ -1143,14 +1328,12 @@ export class LeaveService {
           balance,
         ]),
       ),
-      requests.filter((request) => String(request._id) !== excludedRequestId),
+      requests,
       leaveBalance,
+      { carriedOverDays },
     );
-    const remainingDays =
-      leaveBalances.find((item) => item.leaveCategoryId === category.id)
-        ?.remainingDays ?? 0;
 
-    if (requestedDays > remainingDays) {
+    if (requestedDays > totals.remainingDays) {
       AppResponse.error({
         message: `Insufficient ${category.label} balance`,
         status: HttpStatus.BAD_REQUEST,
@@ -1255,13 +1438,6 @@ export class LeaveService {
     return `${days} ${days === 1 ? 'day' : 'days'}`;
   }
 
-  private resolveEntitlement(
-    category: LeaveCategory,
-    leaveBalance: number,
-  ): number {
-    return category.entitlementDays > 0 ? category.entitlementDays : leaveBalance;
-  }
-
   private assertPending(request: LeaveRequestDocument): void {
     if (request.status !== LeaveRequestStatus.PENDING) {
       AppResponse.error({
@@ -1342,7 +1518,7 @@ export class LeaveService {
         defaults.push({
           employeeId,
           leaveCategoryId: category.id,
-          entitledDays: this.resolveEntitlement(category, leaveBalance),
+          entitledDays: leaveBalance,
         });
       }
     }
@@ -1355,6 +1531,8 @@ export class LeaveService {
     balanceMap: Map<string, LeaveBalanceDocument>,
     requests: LeaveRequestDocument[],
     leaveBalance: number,
+    year: number,
+    carried: Map<string, number>,
   ): LeaveCategoryTotals[] {
     const employeeRows = employees.map(
       (employee) =>
@@ -1364,6 +1542,7 @@ export class LeaveService {
           balanceMap,
           requests,
           leaveBalance,
+          { year, carriedOverDays: carried.get(String(employee._id)) },
         ).leaveBalances,
     );
 
@@ -1414,7 +1593,7 @@ export class LeaveService {
         ),
         usedDays: total((row) => row.usedDays),
         pendingDays: total((row) => row.pendingDays),
-        remainingDays: total((row) => row.remainingDays),
+        remainingDays: employee.totals.remainingDays,
       },
     };
   }
@@ -1499,6 +1678,8 @@ export class LeaveService {
     departmentMap: Map<string, string>,
     jobTitleMap: Map<string, string>,
     leaveBalance: number,
+    year: number,
+    carried: Map<string, number>,
   ): LeaveSummaryEmployee {
     const employeeId = String(employee._id);
 
@@ -1508,6 +1689,7 @@ export class LeaveService {
       balanceMap,
       requests,
       leaveBalance,
+      { year, carriedOverDays: carried.get(employeeId) },
     );
 
     return {
@@ -1589,7 +1771,7 @@ export class LeaveService {
     organizationId: string,
     request: LeaveRequestDocument,
     status: LeaveRequestStatus,
-    user: ICurrentUser,
+    user?: ICurrentUser,
   ): Promise<void> {
     const employeeName = request.employee?.employeeName ?? request.employeeId;
     const label = request.leaveCategory?.label ?? 'leave';
@@ -1603,8 +1785,8 @@ export class LeaveService {
       subjectEmployeeId: request.employeeId,
       category: NotificationCategory.LEAVE,
       message: `${employeeName}'s ${label} leave request was ${isApproved ? 'approved' : 'rejected'}`,
-      createdByUserId: user.userId,
-      createdByEmail: user.email,
+      createdByUserId: user?.userId ?? request.employeeId,
+      createdByEmail: user?.email ?? request.employee?.email ?? '',
       actor: {
         id: request.employeeId,
         name: request.employee?.employeeName ?? null,
@@ -1626,7 +1808,7 @@ export class LeaveService {
       recipientEmails: request.employee?.email ? [request.employee.email] : [],
       // Only the employee who asked; the decision shows on the dashboard feed.
       includeAdmins: false,
-      excludeUserIds: [user.userId],
+      excludeUserIds: user ? [user.userId] : [],
     });
   }
 

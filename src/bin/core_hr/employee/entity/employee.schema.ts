@@ -433,6 +433,10 @@ export class Employee {
   @Prop({ type: Boolean, default: false })
   hasJoinedOrg: boolean;
 
+  /** Set when the organization's welcome message went out, so it goes once. */
+  @Prop({ type: Date, default: null })
+  welcomeMessageSentAt?: Date | null;
+
   @Prop({ type: String, default: null, select: false })
   password: string | null;
 

@@ -10,6 +10,11 @@ import { EmployeeStatus } from '../employee/enum/employee.enum';
 import { EmployeeRepository } from '../employee/repository/employee.repository';
 import { LeaveRequestStatus } from '../leave/enum/leave.enum';
 import { LeaveBalanceRepository } from '../leave/repository/leave-balance.repository';
+import { LeaveCarryoverService } from '../leave/leave-carryover.service';
+import {
+  NO_CARRYOVER,
+  usableCarryover,
+} from '../leave/util/leave-carryover.util';
 import { LeaveRequestRepository } from '../leave/repository/leave-request.repository';
 import {
   buildEmployeeLeaveBalances,
@@ -80,6 +85,8 @@ export class AnalyticsService {
     private readonly exitTrackingRepository: ExitTrackingRepository,
     @Inject(SettingsDomainOrganisationService)
     private readonly settingsDomainOrganisationService: SettingsDomainOrganisationService,
+    @Inject(LeaveCarryoverService)
+    private readonly leaveCarryoverService: LeaveCarryoverService,
   ) {}
 
   /**
@@ -435,16 +442,34 @@ export class AnalyticsService {
           balance,
         ]),
       );
-      const utilisation = employees.map((employee) => ({
-        employee,
-        ...buildEmployeeLeaveBalances(
-          String(employee._id),
-          categories,
-          balanceMap,
-          yearRequests,
-          leaveBalance,
-        ).totals,
-      }));
+      const carryovers = await this.leaveCarryoverService.forEmployees(
+        organizationId,
+        employeeIds,
+        year,
+      );
+      const utilisation = employees.map((employee) => {
+        const id = String(employee._id);
+        const carriedOverDays = usableCarryover(
+          carryovers.get(id) ?? NO_CARRYOVER,
+          yearRequests.filter(
+            (request) =>
+              request.employeeId === id &&
+              new Date(request.startDate).getFullYear() === year,
+          ),
+          new Date(),
+        );
+        return {
+          employee,
+          ...buildEmployeeLeaveBalances(
+            id,
+            categories,
+            balanceMap,
+            yearRequests,
+            leaveBalance,
+            { year, carriedOverDays },
+          ).totals,
+        };
+      });
       const totalDays = (pick: (row: (typeof utilisation)[number]) => number) =>
         utilisation.reduce((sum, row) => sum + pick(row), 0);
 

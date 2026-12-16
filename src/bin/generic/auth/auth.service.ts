@@ -1,3 +1,4 @@
+import { buildDefaultOrganizationSettings } from '../setting/util/organization-defaults';
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AuthUtility } from './auth.utility';
@@ -1065,11 +1066,13 @@ export class AuthService {
           marketingOptIn,
           termsAcceptedAt: new Date(),
           employeeWorkflow: this.settingService.buildDefaultEmployeeWorkflow(),
+          ...buildDefaultOrganizationSettings(organisationName),
         },
       );
 
       const organizationId = organization._id?.toString();
       await this.settingService.initializeSystemRoles(organizationId);
+      await this.settingService.seedDepartmentsAndJobTitles(organizationId);
       await this.settingService.assignCompanyOwner(
         owner._id.toString(),
         organizationId,

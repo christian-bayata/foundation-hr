@@ -154,6 +154,7 @@ export class NotificationService implements OnModuleInit {
       organizationId: input.organizationId,
       type: input.type,
       category: input.category,
+      title: input.title ?? null,
       message: input.message,
       actor: {
         id: input.actor?.id ?? null,
@@ -740,6 +741,7 @@ export class NotificationService implements OnModuleInit {
       notificationId: String(notification._id),
       type: notification.type,
       category: notification.category,
+      title: notification.title ?? null,
       message: notification.message,
       actor: {
         name: notification.actor?.name ?? null,

@@ -4,11 +4,7 @@ import { buildEmployeeLeaveBalances } from './leave-balance.util';
 
 const EMPLOYEE_ID = 'employee-1';
 
-const category = (id: string, entitlementDays = 0) => ({
-  id,
-  label: id,
-  entitlementDays,
-});
+const category = (id: string) => ({ id, label: id });
 
 const approved = (leaveCategoryId: string, durationDays: number) =>
   ({
@@ -46,22 +42,4 @@ describe('buildEmployeeLeaveBalances', () => {
     });
   });
 
-  it('keeps a category with its own entitlement outside the shared balance', () => {
-    const result = buildEmployeeLeaveBalances(
-      EMPLOYEE_ID,
-      [category('annual'), category('study', 5)],
-      new Map(),
-      [approved('study', 2)],
-      21,
-    );
-
-    expect(result.leaveBalances).toMatchObject([
-      { entitledDays: 21, remainingDays: 21 },
-      { entitledDays: 5, remainingDays: 3 },
-    ]);
-    expect(result.totals).toMatchObject({
-      entitledDays: 26,
-      remainingDays: 24,
-    });
-  });
 });

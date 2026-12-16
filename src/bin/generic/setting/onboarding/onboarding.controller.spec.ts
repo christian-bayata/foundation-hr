@@ -103,7 +103,7 @@ describe('OnboardingController (integration)', () => {
         welcomeMessageEnabled: true,
         welcomeMessage: 'Welcome aboard!',
         defaultDurationEnabled: true,
-        defaultDuration: '2 weeks',
+        defaultDuration: '2_days_after_joining',
       };
       organisationService.updateOnboardingSettings.mockResolvedValue(payload);
 

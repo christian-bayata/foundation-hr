@@ -86,6 +86,9 @@ export class Notification {
   @Prop({ type: NotificationAction, default: {} })
   action: NotificationAction;
 
+  @Prop({ type: String, default: null })
+  title?: string | null;
+
   @Prop({ type: String, required: true })
   message: string;
 

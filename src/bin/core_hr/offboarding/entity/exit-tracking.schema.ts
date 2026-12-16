@@ -187,6 +187,10 @@ export class ExitTracking {
   @Prop({ type: Date, default: null })
   nudgedAt: Date | null;
 
+  /** Set by the data retention job once this exit's records are anonymised. */
+  @Prop({ type: Date, default: null })
+  anonymisedAt?: Date | null;
+
   createdAt?: Date;
   updatedAt?: Date;
 }

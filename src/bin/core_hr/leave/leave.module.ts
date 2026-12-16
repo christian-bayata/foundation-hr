@@ -11,6 +11,17 @@ import {
   LeaveRequest,
   LeaveRequestSchema,
 } from './entity/leave-request.schema';
+import {
+  LeaveCarryoverRecord,
+  LeaveCarryoverRecordSchema,
+} from './entity/leave-carryover.schema';
+import { LeaveCarryoverService } from './leave-carryover.service';
+import { LeaveCarryoverRepository } from './repository/leave-carryover.repository';
+import {
+  CalendarEvent,
+  CalendarEventSchema,
+} from '../../generic/calendar/entity/calendar-event.schema';
+import { CalendarEventRepository } from '../../generic/calendar/repository/calendar-event.repository';
 import { LeaveController } from './leave.controller';
 import { LeaveSelfServiceController } from './leave-self-service.controller';
 import { LeaveService } from './leave.service';
@@ -29,6 +40,8 @@ import {
     MongooseModule.forFeature([
       { name: LeaveRequest.name, schema: LeaveRequestSchema },
       { name: LeaveBalance.name, schema: LeaveBalanceSchema },
+      { name: LeaveCarryoverRecord.name, schema: LeaveCarryoverRecordSchema },
+      { name: CalendarEvent.name, schema: CalendarEventSchema },
       { name: UserRole.name, schema: UserRoleSchema },
       { name: User.name, schema: UserSchema },
     ]),
@@ -41,6 +54,9 @@ import {
     LeaveService,
     LeaveRequestRepository,
     LeaveBalanceRepository,
+    LeaveCarryoverRepository,
+    LeaveCarryoverService,
+    CalendarEventRepository,
     UserRoleRepository,
     UserRepository,
   ],

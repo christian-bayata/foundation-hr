@@ -5,6 +5,7 @@ import { AppResponse } from '../../../common/response/app-response';
 import { EmailService } from '../../../email/email.service';
 import { MailDispatcherDto } from '../../../email/dto/send-mail.dto';
 import { employeeInviteTemplate } from '../../../email/template/employee-invite.template';
+import { onboardingWelcomeTemplate } from '../../../email/template/onboarding-welcome.template';
 import { passwordResetTemplate } from '../../../email/template/password-reset.template';
 import {
   CreateEmployeeDto,
@@ -1019,6 +1020,11 @@ export class EmployeeService {
         });
       }
 
+      // Read before the password is stored: only a new account is welcomed.
+      const isNewAccount = !(
+        await this.employeeRepository.findByEmailWithPassword(normalizedEmail)
+      )?.password;
+
       const hashedPassword = await hash(password, 10);
 
       await this.employeeRepository.updateEmployee(
@@ -1039,11 +1045,86 @@ export class EmployeeService {
 
       this.logger.log(`Password set for invited employee: ${normalizedEmail}`);
 
+      if (isNewAccount) {
+        await this.sendWelcomeMessage(employee, organization);
+      }
+
       return { email: normalizedEmail, isEmailVerified: true };
     } catch (error: any) {
       error.location = `EmployeeServices.${this.employeeSetPassword.name} method`;
       AppResponse.error(error);
       throw error;
+    }
+  }
+
+  /**
+   * @Responsibility: Send the organization's welcome message to an employee who
+   * has just created their account: in-app, and by email. Sent once per
+   * employee, and never allowed to fail the account creation.
+   */
+  private async sendWelcomeMessage(
+    employee: EmployeeDocument,
+    organization: {
+      _id?: unknown;
+      name: string;
+      onboarding?: {
+        welcomeMessageEnabled?: boolean;
+        welcomeMessage?: string | null;
+      } | null;
+    },
+  ): Promise<void> {
+    try {
+      const message = organization.onboarding?.welcomeMessage?.trim();
+      if (!organization.onboarding?.welcomeMessageEnabled || !message) return;
+
+      const employeeId = String(employee._id);
+      if (!(await this.employeeRepository.claimWelcomeMessage(employeeId))) {
+        return;
+      }
+
+      const organizationId = String(organization._id);
+      const title = `Welcome to ${organization.name}`;
+
+      await this.notificationService.dispatch({
+        organizationId,
+        type: NotificationType.ONBOARDING_WELCOME,
+        subjectEmployeeId: employeeId,
+        category: NotificationCategory.ONBOARDING,
+        title,
+        message,
+        createdByUserId: employeeId,
+        createdByEmail: employee.email,
+        actor: { name: organization.name },
+        entity: { type: NotificationEntityType.ONBOARDING, id: employeeId },
+        action: {
+          type: NotificationActionType.VIEW,
+          resolution: NotificationResolution.NONE,
+        },
+        recipientEmails: [employee.email],
+        includeAdmins: false,
+      });
+
+      if (
+        (await this.notificationService.emailsEnabled(organizationId)) &&
+        (
+          await this.notificationService.emailAllowed(
+            NotificationType.ONBOARDING_WELCOME,
+            { employeeEmails: [employee.email] },
+          )
+        ).employeeEmails.length > 0
+      ) {
+        await this.emailService.emailDispatcher({
+          to: employee.email,
+          from: 'Foundation HR <no-reply@foundationhr.com>',
+          subject: title,
+          html: onboardingWelcomeTemplate(title, message),
+        });
+      }
+    } catch (error: unknown) {
+      this.logger.error(
+        `Failed to send welcome message to employee ${String(employee._id)}`,
+        error as Error,
+      );
     }
   }
 

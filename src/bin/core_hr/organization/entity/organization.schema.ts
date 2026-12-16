@@ -257,9 +257,6 @@ export class LeaveCategory {
 
   @Prop({ type: String, trim: true, required: true })
   label: string;
-
-  @Prop({ type: Number, min: 0, default: 0 })
-  entitlementDays: number;
 }
 
 @Schema({ _id: false })
@@ -322,6 +319,13 @@ export class LeaveEntitlementSettings {
     default: [],
   })
   employmentTypes: EmploymentType[];
+
+  /**
+   * True once employmentTypes was seeded or saved by an admin. Organizations
+   * from before the list was enforced hold an empty list nobody chose.
+   */
+  @Prop({ type: Boolean, default: false })
+  employmentTypesConfigured?: boolean;
 
   @Prop({ type: () => [LeaveRestrictedPeriod], default: [] })
   restrictedPeriods: LeaveRestrictedPeriod[];

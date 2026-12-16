@@ -3362,8 +3362,8 @@ describe('SettingsDomainOrganisationService', () => {
         _id: ORG_ID,
         leaveManagement: {
           leaveCategories: [
-            { id: 'annual_leave', label: 'Annual leave', entitlementDays: 0 },
-            { id: 'sick_leave', label: 'Sick leave', entitlementDays: 0 },
+            { id: 'annual_leave', label: 'Annual leave' },
+            { id: 'sick_leave', label: 'Sick leave' },
           ],
           allowCarryover: true,
           autoApprovalEnabled: true,
@@ -3376,8 +3376,8 @@ describe('SettingsDomainOrganisationService', () => {
 
       expect(result).toEqual({
         leaveCategories: [
-          { id: 'annual_leave', label: 'Annual leave', entitlementDays: 0 },
-          { id: 'sick_leave', label: 'Sick leave', entitlementDays: 0 },
+          { id: 'annual_leave', label: 'Annual leave' },
+          { id: 'sick_leave', label: 'Sick leave' },
         ],
         allowCarryover: true,
         autoApprovalEnabled: true,
@@ -3404,7 +3404,7 @@ describe('SettingsDomainOrganisationService', () => {
         _id: ORG_ID,
         leaveManagement: {
           leaveCategories: [
-            { id: 'annual_leave', label: 'Annual leave', entitlementDays: 0 },
+            { id: 'annual_leave', label: 'Annual leave' },
           ],
           allowCarryover: false,
           autoApprovalEnabled: false,
@@ -3424,7 +3424,7 @@ describe('SettingsDomainOrganisationService', () => {
         ApprovalDeadline.ONE_DAY_AFTER_REQUESTED,
       );
       expect(result.leaveCategories).toEqual([
-        { id: 'annual_leave', label: 'Annual leave', entitlementDays: 0 },
+        { id: 'annual_leave', label: 'Annual leave' },
       ]);
       expect(result.autoApprovalEnabled).toBe(false);
       expect(result.holidaysCountAsLeave).toBe(false);
@@ -3435,7 +3435,7 @@ describe('SettingsDomainOrganisationService', () => {
         _id: ORG_ID,
         leaveManagement: {
           leaveCategories: [
-            { id: 'annual_leave', label: 'Annual leave', entitlementDays: 0 },
+            { id: 'annual_leave', label: 'Annual leave' },
           ],
           allowCarryover: false,
           autoApprovalEnabled: false,
@@ -3477,21 +3477,7 @@ describe('SettingsDomainOrganisationService', () => {
       } as any);
 
       expect(result.leaveCategories).toEqual([
-        { id: 'annual_leave', label: 'Annual leave', entitlementDays: 0 },
-      ]);
-    });
-
-    it('stores the category entitlement days', async () => {
-      organizationRepository.findOrg.mockResolvedValue({ _id: ORG_ID });
-      organizationRepository.updateById.mockResolvedValue({ _id: ORG_ID });
-
-      const result = await service.addLeaveCategory(ORG_ID, {
-        label: 'Annual leave',
-        entitlementDays: 20,
-      } as any);
-
-      expect(result.leaveCategories).toEqual([
-        { id: 'annual_leave', label: 'Annual leave', entitlementDays: 20 },
+        { id: 'annual_leave', label: 'Annual leave' },
       ]);
     });
 
@@ -3500,7 +3486,7 @@ describe('SettingsDomainOrganisationService', () => {
         _id: ORG_ID,
         leaveManagement: {
           leaveCategories: [
-            { id: 'annual_leave', label: 'Annual leave', entitlementDays: 0 },
+            { id: 'annual_leave', label: 'Annual leave' },
           ],
           allowCarryover: false,
           autoApprovalEnabled: false,
@@ -3515,7 +3501,7 @@ describe('SettingsDomainOrganisationService', () => {
       } as any);
 
       expect(result.leaveCategories).toEqual([
-        { id: 'annual_leave', label: 'Annual leave', entitlementDays: 0 },
+        { id: 'annual_leave', label: 'Annual leave' },
       ]);
     });
 
@@ -3528,7 +3514,7 @@ describe('SettingsDomainOrganisationService', () => {
       } as any);
 
       expect(result.leaveCategories).toEqual([
-        { id: 'sick_leave', label: 'Sick leave', entitlementDays: 0 },
+        { id: 'sick_leave', label: 'Sick leave' },
       ]);
     });
 
@@ -3537,7 +3523,7 @@ describe('SettingsDomainOrganisationService', () => {
         _id: ORG_ID,
         leaveManagement: {
           leaveCategories: [
-            { id: 'annual_leave', label: 'Annual leave', entitlementDays: 0 },
+            { id: 'annual_leave', label: 'Annual leave' },
           ],
           allowCarryover: false,
           autoApprovalEnabled: false,
@@ -3552,8 +3538,8 @@ describe('SettingsDomainOrganisationService', () => {
       } as any);
 
       expect(result.leaveCategories).toEqual([
-        { id: 'annual_leave', label: 'Annual leave', entitlementDays: 0 },
-        { id: 'annual_leave_2', label: 'Annual-Leave', entitlementDays: 0 },
+        { id: 'annual_leave', label: 'Annual leave' },
+        { id: 'annual_leave_2', label: 'Annual-Leave' },
       ]);
     });
 
@@ -3568,12 +3554,12 @@ describe('SettingsDomainOrganisationService', () => {
   });
 
   describe('updateLeaveCategory', () => {
-    it('updates the label and entitlement days', async () => {
+    it('updates the label', async () => {
       organizationRepository.findOrg.mockResolvedValue({
         _id: ORG_ID,
         leaveManagement: {
           leaveCategories: [
-            { id: 'annual_leave', label: 'Annual leave', entitlementDays: 0 },
+            { id: 'annual_leave', label: 'Annual leave' },
           ],
           allowCarryover: false,
           autoApprovalEnabled: false,
@@ -3586,14 +3572,12 @@ describe('SettingsDomainOrganisationService', () => {
       const result = await service.updateLeaveCategory(ORG_ID, {
         id: 'annual_leave',
         label: 'Paid annual leave',
-        entitlementDays: 24,
       });
 
       expect(result.leaveCategories).toEqual([
         {
           id: 'annual_leave',
           label: 'Paid annual leave',
-          entitlementDays: 24,
         },
       ]);
     });
@@ -3603,8 +3587,8 @@ describe('SettingsDomainOrganisationService', () => {
         _id: ORG_ID,
         leaveManagement: {
           leaveCategories: [
-            { id: 'annual_leave', label: 'Annual leave', entitlementDays: 0 },
-            { id: 'sick_leave', label: 'Sick leave', entitlementDays: 0 },
+            { id: 'annual_leave', label: 'Annual leave' },
+            { id: 'sick_leave', label: 'Sick leave' },
           ],
           allowCarryover: false,
           autoApprovalEnabled: false,
@@ -3628,7 +3612,6 @@ describe('SettingsDomainOrganisationService', () => {
       await expect(
         service.updateLeaveCategory(ORG_ID, {
           id: 'missing',
-          entitlementDays: 10,
         }),
       ).rejects.toThrow(AppException);
       expect(organizationRepository.updateById).not.toHaveBeenCalled();
@@ -3641,8 +3624,8 @@ describe('SettingsDomainOrganisationService', () => {
         _id: ORG_ID,
         leaveManagement: {
           leaveCategories: [
-            { id: 'annual_leave', label: 'Annual leave', entitlementDays: 0 },
-            { id: 'sick_leave', label: 'Sick leave', entitlementDays: 0 },
+            { id: 'annual_leave', label: 'Annual leave' },
+            { id: 'sick_leave', label: 'Sick leave' },
           ],
           allowCarryover: false,
           autoApprovalEnabled: false,
@@ -3655,7 +3638,7 @@ describe('SettingsDomainOrganisationService', () => {
       const result = await service.removeLeaveCategory(ORG_ID, 'sick_leave');
 
       expect(result.leaveCategories).toEqual([
-        { id: 'annual_leave', label: 'Annual leave', entitlementDays: 0 },
+        { id: 'annual_leave', label: 'Annual leave' },
       ]);
     });
 
@@ -3677,6 +3660,7 @@ describe('SettingsDomainOrganisationService', () => {
 
       expect(result).toEqual({
         ...DEFAULT_LEAVE_ENTITLEMENT_SETTINGS,
+        employmentTypes: ['full_time', 'part_time', 'intern', 'contract'],
         allocationMethodLabel: null,
       });
     });

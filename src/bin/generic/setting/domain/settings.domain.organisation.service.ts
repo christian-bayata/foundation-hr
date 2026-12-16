@@ -59,9 +59,7 @@ import { UpdateWorkflowStepDto } from '../employee-profiles/dto/update-workflow-
 import { AddResponsiblePartyDto } from '../employee-profiles/dto/add-responsible-party.dto';
 import { AddPensionFundAdministratorDto } from '../employee-profiles/dto/add-pension-fund-administrator.dto';
 import {
-  DocumentFormat,
   DueDate,
-  EmploymentType,
   OFFBOARDING_DUE_DATES,
   ONBOARDING_DUE_DATES,
   WorkflowType,
@@ -110,6 +108,13 @@ import { AppResponse } from '../../../../common/response/app-response';
 import { InviteeUserRepository } from '../access-control/repository/invitee-user.repository';
 import { UserRoleRepository } from '../access-control/repository/user-role.repository';
 import { AuthUtility } from '../../auth/auth.utility';
+import {
+  ALL_DOCUMENT_FORMATS,
+  ALL_EMPLOYMENT_TYPES,
+  DEFAULT_DEPARTMENT_NAMES,
+  DEFAULT_JOB_TITLE_NAMES,
+} from '../util/organization-defaults';
+import { allowedLeaveEmploymentTypes } from '../../../core_hr/leave/util/leave-eligibility.util';
 
 export type DepartmentView = OrganizationDepartment & {
   headOfDepartmentName: string | null;
@@ -139,28 +144,8 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
 
 export const DEFAULT_EMPLOYEE_PROFILE_SETTINGS: EmployeeProfileSettings = {
   useEmployeeIdGenerator: true,
-  documentFormats: [
-    DocumentFormat.PDF,
-    DocumentFormat.DOCX,
-    DocumentFormat.XLSX,
-    DocumentFormat.CSV,
-    DocumentFormat.ODS,
-    DocumentFormat.PPTX,
-    DocumentFormat.ODP,
-    DocumentFormat.JPG,
-    DocumentFormat.PNG,
-    DocumentFormat.TIFF,
-    DocumentFormat.GIF,
-    DocumentFormat.MP3,
-    DocumentFormat.WAV,
-    DocumentFormat.MP4,
-  ],
-  employmentTypes: [
-    EmploymentType.FULL_TIME,
-    EmploymentType.PART_TIME,
-    EmploymentType.INTERN,
-    EmploymentType.CONTRACT,
-  ],
+  documentFormats: [...ALL_DOCUMENT_FORMATS],
+  employmentTypes: [...ALL_EMPLOYMENT_TYPES],
 };
 
 export const DEFAULT_EMPLOYEE_WORKFLOW_SETTINGS: EmployeeWorkflowSettings = {
@@ -296,6 +281,43 @@ export class SettingsDomainOrganisationService {
     @Inject(UserRoleRepository)
     private readonly userRoleRepository: UserRoleRepository,
   ) {}
+
+  /**
+   * @Responsibility: Give a newly created organization its starting departments
+   * and job titles. Called once, on creation. A failure is logged rather than
+   * thrown: the organization already exists and signup must not be lost to it.
+   */
+  async seedDepartmentsAndJobTitles(organizationId: string): Promise<void> {
+    try {
+      await this.addDepartments(organizationId, {
+        departments: DEFAULT_DEPARTMENT_NAMES.map((name) => ({
+          name,
+          headOfDepartmentId: null,
+          parentCode: null,
+        })) as AddDepartmentsDto['departments'],
+      });
+    } catch (error: unknown) {
+      this.logger.error(
+        `Failed to seed departments for org ${organizationId}`,
+        error as Error,
+      );
+    }
+
+    for (const name of DEFAULT_JOB_TITLE_NAMES) {
+      try {
+        await this.jobTitleRepository.create({
+          organizationId,
+          code: this.authUtility.generateRandomString(),
+          name,
+        } as JobTitle);
+      } catch (error: unknown) {
+        this.logger.error(
+          `Failed to seed job title "${name}" for org ${organizationId}`,
+          error as Error,
+        );
+      }
+    }
+  }
 
   /**
    * @Responsibility: Retrieve an organization's general information settings
@@ -1135,10 +1157,21 @@ export class SettingsDomainOrganisationService {
         });
       }
 
-      await this.organizationRepository.updateOrg(
-        { _id: organizationId },
-        { employeeProfiles: dto },
-      );
+      const current =
+        found!.employeeProfiles ?? DEFAULT_EMPLOYEE_PROFILE_SETTINGS;
+
+      await this.organizationRepository.updateById(organizationId, {
+        employeeProfiles: {
+          useEmployeeIdGenerator:
+            dto.useEmployeeIdGenerator ?? current.useEmployeeIdGenerator,
+          documentFormats: [
+            ...(dto.documentFormats ?? current.documentFormats ?? []),
+          ],
+          employmentTypes: [
+            ...(dto.employmentTypes ?? current.employmentTypes ?? []),
+          ],
+        },
+      });
 
       return 'Updated employee profile settings';
     } catch (error: any) {
@@ -2343,30 +2376,22 @@ export class SettingsDomainOrganisationService {
         });
       }
 
-      // const current = this.cloneOnboardingSettings(
-      //   found!.onboarding ?? DEFAULT_ONBOARDING_SETTINGS,
-      // );
-
-      // if (dto.welcomeMessageEnabled !== undefined)
-      //   current.welcomeMessageEnabled = dto.welcomeMessageEnabled;
-      // if (dto.welcomeMessage !== undefined)
-      //   current.welcomeMessage = dto.welcomeMessage;
-      // if (dto.defaultDurationEnabled !== undefined)
-      //   current.defaultDurationEnabled = dto.defaultDurationEnabled;
-      // if (dto.defaultDuration !== undefined)
-      // current.defaultDuration = dto.defaultDuration;
-
-      await this.organizationRepository.updateOrg(
-        { organizationId },
-        { onboarding: dto },
+      const current = this.cloneOnboardingSettings(
+        found!.onboarding ?? DEFAULT_ONBOARDING_SETTINGS,
       );
 
-      // if (!updated) {
-      //   AppResponse.error({
-      //     message: 'Failed to update organization onboarding settings',
-      //     status: HttpStatus.INTERNAL_SERVER_ERROR,
-      //   });
-      // }
+      if (dto.welcomeMessageEnabled !== undefined)
+        current.welcomeMessageEnabled = dto.welcomeMessageEnabled;
+      if (dto.welcomeMessage !== undefined)
+        current.welcomeMessage = dto.welcomeMessage;
+      if (dto.defaultDurationEnabled !== undefined)
+        current.defaultDurationEnabled = dto.defaultDurationEnabled;
+      if (dto.defaultDuration !== undefined)
+        current.defaultDuration = dto.defaultDuration;
+
+      await this.organizationRepository.updateById(organizationId, {
+        onboarding: current,
+      });
 
       this.logger.log(`Updated onboarding settings for org ${organizationId}`);
       return 'Updated onboarding settings';
@@ -2474,10 +2499,13 @@ export class SettingsDomainOrganisationService {
         });
       }
 
-      await this.organizationRepository.updateOrg(
-        { organizationId },
-        { onboarding: dto },
-      );
+      if (dto.label !== undefined) target!.label = dto.label.trim();
+      if (dto.selected !== undefined) target!.selected = dto.selected;
+      if (dto.optional !== undefined) target!.optional = dto.optional;
+
+      await this.organizationRepository.updateById(organizationId, {
+        onboarding: current,
+      });
 
       return this.toOnboardingDocumentView(target!);
     } catch (error: any) {
@@ -3929,7 +3957,6 @@ export class SettingsDomainOrganisationService {
     return {
       id: category.id,
       label: category.label,
-      entitlementDays: category.entitlementDays ?? 0,
     };
   }
 
@@ -3941,7 +3968,6 @@ export class SettingsDomainOrganisationService {
     return {
       id: category.id,
       label: category.label,
-      entitlementDays: category.entitlementDays ?? 0,
     };
   }
 
@@ -4053,6 +4079,12 @@ export class SettingsDomainOrganisationService {
       if (dto.autoApprovedLeaveTypes !== undefined)
         current.autoApprovedLeaveTypes = dto.autoApprovedLeaveTypes;
 
+      // A limit and an expiry only mean something while carryover is on.
+      if (!current.allowCarryover) {
+        current.maxCarryOverLimit = null;
+        current.leaveExpiry = null;
+      }
+
       const updated = await this.organizationRepository.updateById(
         organizationId,
         { leaveManagement: current },
@@ -4110,7 +4142,6 @@ export class SettingsDomainOrganisationService {
         current.leaveCategories.push({
           id: this.uniqueLeaveCategoryId(current, label),
           label,
-          entitlementDays: dto.entitlementDays ?? 0,
         });
       }
 
@@ -4138,8 +4169,7 @@ export class SettingsDomainOrganisationService {
   }
 
   /**
-   * @Responsibility: Update an existing leave category's label and entitlement
-   * days.
+   * @Responsibility: Rename an existing leave category.
    *
    * @param organizationId - The organization to update
    * @param dto - The category id and fields to change
@@ -4189,10 +4219,6 @@ export class SettingsDomainOrganisationService {
           });
         }
         category!.label = label;
-      }
-
-      if (dto.entitlementDays !== undefined) {
-        category!.entitlementDays = dto.entitlementDays;
       }
 
       const updated = await this.organizationRepository.updateById(
@@ -4288,6 +4314,7 @@ export class SettingsDomainOrganisationService {
     return {
       allocationMethod: settings.allocationMethod ?? null,
       employmentTypes: [...(settings.employmentTypes ?? [])],
+      employmentTypesConfigured: settings.employmentTypesConfigured ?? false,
       restrictedPeriods: (settings.restrictedPeriods ?? []).map((period) =>
         this.toLeaveRestrictedPeriodPlain(period),
       ),
@@ -4356,7 +4383,7 @@ export class SettingsDomainOrganisationService {
       allocationMethodLabel: allocationMethod
         ? LEAVE_ALLOCATION_METHOD_LABELS[allocationMethod]
         : null,
-      employmentTypes: settings.employmentTypes ?? [],
+      employmentTypes: allowedLeaveEmploymentTypes(settings),
       restrictedPeriods: (settings.restrictedPeriods ?? []).map((period) =>
         this.toLeaveRestrictedPeriodView(period),
       ),
@@ -4426,8 +4453,10 @@ export class SettingsDomainOrganisationService {
 
       if (dto.allocationMethod !== undefined)
         current.allocationMethod = dto.allocationMethod;
-      if (dto.employmentTypes !== undefined)
+      if (dto.employmentTypes !== undefined) {
         current.employmentTypes = [...new Set(dto.employmentTypes)];
+        current.employmentTypesConfigured = true;
+      }
       if (dto.leaveBalance !== undefined)
         current.leaveBalance = dto.leaveBalance;
 

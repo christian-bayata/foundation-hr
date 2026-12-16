@@ -125,6 +125,18 @@ export class EmployeeRepository {
   }
 
   /**
+   * @Responsibility: Mark the employee's welcome message as sent. Returns false
+   * when it was already marked, so two requests can't both send it.
+   */
+  async claimWelcomeMessage(id: string): Promise<boolean> {
+    const result = await this.employeeModel.updateOne(
+      { _id: id, welcomeMessageSentAt: null },
+      { $set: { welcomeMessageSentAt: new Date() } },
+    );
+    return result.modifiedCount === 1;
+  }
+
+  /**
    * @Responsibility: Repo to update an existing employee by employee ID
    *
    * @param employeeId - Employee identity string

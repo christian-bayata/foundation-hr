@@ -421,6 +421,7 @@ describe('AnalyticsService.getLeaveAnalysis', () => {
     {} as never,
     {} as never,
     {} as never,
+    { forEmployees: async () => new Map() } as never,
   );
 
   beforeEach(() =>

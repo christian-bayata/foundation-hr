@@ -38,10 +38,13 @@ export function roundDays(value: number): number {
 }
 
 /**
- * @Responsibility: Work out one employee's balances for a year. Categories
- * without their own entitlement share the organization's leave balance, so
- * each shows the same pool and what is left of it; a category with its own
- * entitlement keeps a separate allowance.
+ * @Responsibility: Work out one employee's balances for a year. Categories are
+ * only types of leave: they all draw from the organization's one leave balance
+ * (plus anything carried over), so each shows the same pool and what is left
+ * of it.
+ *
+ * @param options.year - Count only requests that start in this year
+ * @param options.carriedOverDays - Days brought in from the year before
  */
 export function buildEmployeeLeaveBalances(
   employeeId: string,
@@ -49,18 +52,22 @@ export function buildEmployeeLeaveBalances(
   balanceMap: Map<string, LeaveBalanceDocument>,
   requests: LeaveRequestDocument[],
   leaveBalance: number,
+  options: { year?: number; carriedOverDays?: number } = {},
 ): EmployeeLeaveBalances {
   const sum = <T>(items: T[], pick: (item: T) => number) =>
     items.reduce((total, item) => total + pick(item), 0);
+  const own = requests.filter(
+    (request) =>
+      request.employeeId === employeeId &&
+      (options.year === undefined ||
+        new Date(request.startDate).getFullYear() === options.year),
+  );
 
   const rows = categories.map((category) => {
-    const balance = balanceMap.get(leaveBalanceKey(employeeId, category.id));
-    const isShared = !(category.entitlementDays > 0);
     const daysWithStatus = (status: LeaveRequestStatus) =>
       sum(
-        requests.filter(
+        own.filter(
           (request) =>
-            request.employeeId === employeeId &&
             request.leaveCategoryId === category.id &&
             request.status === status,
         ),
@@ -69,64 +76,42 @@ export function buildEmployeeLeaveBalances(
 
     return {
       category,
-      isShared,
-      // Stored entitlements are ignored for shared categories, so the pool
-      // always follows the organization's current leave balance
-      entitledDays: isShared
-        ? leaveBalance
-        : (balance?.entitledDays ?? category.entitlementDays),
-      carriedOverDays: balance?.carriedOverDays ?? 0,
-      adjustmentDays: balance?.adjustmentDays ?? 0,
+      adjustmentDays:
+        balanceMap.get(leaveBalanceKey(employeeId, category.id))
+          ?.adjustmentDays ?? 0,
       usedDays: daysWithStatus(LeaveRequestStatus.APPROVED),
       pendingDays: daysWithStatus(LeaveRequestStatus.PENDING),
     };
   });
 
-  const shared = rows.filter((row) => row.isShared);
-  const separate = rows.filter((row) => !row.isShared);
   const pool = {
-    entitledDays: shared.length ? leaveBalance : 0,
-    carriedOverDays: sum(shared, (row) => row.carriedOverDays),
-    adjustmentDays: sum(shared, (row) => row.adjustmentDays),
+    entitledDays: rows.length ? leaveBalance : 0,
+    carriedOverDays: rows.length ? (options.carriedOverDays ?? 0) : 0,
+    adjustmentDays: sum(rows, (row) => row.adjustmentDays),
   };
-  const allowanceDays = (allowance: typeof pool) =>
-    allowance.entitledDays +
-    allowance.carriedOverDays +
-    allowance.adjustmentDays;
-  const poolRemainingDays =
-    allowanceDays(pool) - sum(shared, (row) => row.usedDays + row.pendingDays);
-
-  const leaveBalances = rows.map((row) => {
-    const allowance = row.isShared ? pool : row;
-
-    return {
-      leaveCategoryId: row.category.id,
-      label: row.category.label,
-      entitledDays: roundDays(allowance.entitledDays),
-      carriedOverDays: roundDays(allowance.carriedOverDays),
-      adjustmentDays: roundDays(allowance.adjustmentDays),
-      usedDays: roundDays(row.usedDays),
-      pendingDays: roundDays(row.pendingDays),
-      remainingDays: roundDays(
-        row.isShared
-          ? poolRemainingDays
-          : allowanceDays(row) - row.usedDays - row.pendingDays,
-      ),
-    };
-  });
-
   // The pool is counted once, however many categories draw from it
-  const entitledDays = allowanceDays(pool) + sum(separate, allowanceDays);
+  const entitledDays =
+    pool.entitledDays + pool.carriedOverDays + pool.adjustmentDays;
   const usedDays = sum(rows, (row) => row.usedDays);
   const pendingDays = sum(rows, (row) => row.pendingDays);
+  const remainingDays = roundDays(entitledDays - usedDays - pendingDays);
 
   return {
-    leaveBalances,
+    leaveBalances: rows.map((row) => ({
+      leaveCategoryId: row.category.id,
+      label: row.category.label,
+      entitledDays: roundDays(pool.entitledDays),
+      carriedOverDays: roundDays(pool.carriedOverDays),
+      adjustmentDays: roundDays(pool.adjustmentDays),
+      usedDays: roundDays(row.usedDays),
+      pendingDays: roundDays(row.pendingDays),
+      remainingDays,
+    })),
     totals: {
       entitledDays: roundDays(entitledDays),
       usedDays: roundDays(usedDays),
       pendingDays: roundDays(pendingDays),
-      remainingDays: roundDays(entitledDays - usedDays - pendingDays),
+      remainingDays,
     },
   };
 }

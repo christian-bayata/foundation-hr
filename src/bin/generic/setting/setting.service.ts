@@ -85,6 +85,16 @@ export class SettingService {
     return this.organisationDomainService.buildDefaultEmployeeWorkflow();
   }
 
+  /**
+   * @Responsibility: Module-level facade to seed a newly created organization's
+   * departments and job titles
+   */
+  seedDepartmentsAndJobTitles(organizationId: string): Promise<void> {
+    return this.organisationDomainService.seedDepartmentsAndJobTitles(
+      organizationId,
+    );
+  }
+
   getUserRoleDetails(userId: string, organizationId: string) {
     return this.accessControlDomainService.getUserRoleDetails(
       userId,

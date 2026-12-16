@@ -18,8 +18,8 @@ const user = {
 };
 
 const categories = [
-  { id: 'annual_leave', label: 'Annual leave', entitlementDays: 0 },
-  { id: 'sick_leave', label: 'Sick leave', entitlementDays: 0 },
+  { id: 'annual_leave', label: 'Annual leave' },
+  { id: 'sick_leave', label: 'Sick leave' },
 ];
 
 const employee = {
@@ -37,7 +37,7 @@ const employee = {
 const createDto = {
   leaveCategoryId: 'annual_leave',
   startDate: '2026-03-02',
-  endDate: '2026-03-04',
+  endDate: '2026-03-03',
   durationDays: 2,
   reliefStaff: 'Sophia Martin',
   note: 'Vacation',
@@ -131,6 +131,9 @@ describe('LeaveService (employee self-service)', () => {
       organizationDepartmentRepository as any,
       jobTitleRepository as any,
       notificationService as any,
+      undefined as any,
+      { forEmployees: async () => new Map() } as any,
+      { findAll: async () => [] } as any,
     );
 
     organizationRepository.findOrg.mockResolvedValue({
@@ -340,16 +343,10 @@ describe('LeaveService (employee self-service)', () => {
         {
           id: 'annual_leave',
           label: 'Annual leave',
-          entitlementDays: 15,
-          configuredEntitlementDays: 0,
-          defaultLeaveBalance: 15,
         },
         {
           id: 'sick_leave',
           label: 'Sick leave',
-          entitlementDays: 15,
-          configuredEntitlementDays: 0,
-          defaultLeaveBalance: 15,
         },
       ]);
     });
@@ -381,8 +378,8 @@ describe('LeaveService (employee self-service)', () => {
 
       expect(result).toEqual({
         leaveCategories: [
-          { id: 'annual_leave', label: 'Annual leave', entitlementDays: 0 },
-          { id: 'sick_leave', label: 'Sick leave', entitlementDays: 0 },
+          { id: 'annual_leave', label: 'Annual leave' },
+          { id: 'sick_leave', label: 'Sick leave' },
         ],
         holidaysCountAsLeave: true,
         employmentTypes: ['full_time', 'part_time'],
@@ -409,7 +406,7 @@ describe('LeaveService (employee self-service)', () => {
       await expect(service.getMyLeaveSettings(ORG_ID)).resolves.toEqual({
         leaveCategories: [],
         holidaysCountAsLeave: false,
-        employmentTypes: [],
+        employmentTypes: ['full_time', 'part_time', 'intern', 'contract'],
         restrictedPeriods: [],
         leaveBalance: 15,
       });

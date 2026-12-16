@@ -66,6 +66,7 @@ describe('AuthService (unified principal flow)', () => {
     getUserSystemRoles: jest.Mock<AnyPromiseFn>;
     getUserRoleDetails: jest.Mock<AnyPromiseFn>;
     findOrganizationForUser: jest.Mock<AnyPromiseFn>;
+    seedDepartmentsAndJobTitles: jest.Mock<AnyPromiseFn>;
     initializeSystemRoles: jest.Mock<AnyPromiseFn>;
     assignCompanyOwner: jest.Mock<AnyPromiseFn>;
     buildDefaultEmployeeWorkflow: jest.Mock<() => any>;
@@ -213,6 +214,7 @@ describe('AuthService (unified principal flow)', () => {
       findOrganizationForUser: jest
         .fn<AnyPromiseFn>()
         .mockResolvedValue(ORG_ID),
+      seedDepartmentsAndJobTitles: jest.fn<AnyPromiseFn>(),
       initializeSystemRoles: jest
         .fn<AnyPromiseFn>()
         .mockResolvedValue(undefined),

@@ -1,10 +1,8 @@
 import {
   IsNotEmpty,
-  IsNumber,
   IsOptional,
   IsString,
   MaxLength,
-  Min,
 } from 'class-validator';
 
 export class UpdateLeaveCategoryDto {
@@ -18,9 +16,4 @@ export class UpdateLeaveCategoryDto {
   })
   @IsOptional()
   label?: string;
-
-  @IsNumber({}, { message: 'Entitlement days must be a number.' })
-  @Min(0, { message: 'Entitlement days cannot be negative.' })
-  @IsOptional()
-  entitlementDays?: number;
 }

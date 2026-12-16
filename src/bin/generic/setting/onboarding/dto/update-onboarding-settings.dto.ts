@@ -1,4 +1,11 @@
-import { IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
+import {
+  IsBoolean,
+  IsIn,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
+import { ONBOARDING_DUE_DATES } from '../../employee-profiles/enum/employee-profile.enum';
 
 export class UpdateOnboardingSettingsDto {
   @IsBoolean({ message: 'Welcome message enabled must be a boolean.' })
@@ -16,9 +23,8 @@ export class UpdateOnboardingSettingsDto {
   @IsOptional()
   defaultDurationEnabled?: boolean;
 
-  @IsString({ message: 'Default duration must be a string.' })
-  @MaxLength(120, {
-    message: 'Default duration must be at most 120 characters.',
+  @IsIn(ONBOARDING_DUE_DATES, {
+    message: `Default duration must be one of ${ONBOARDING_DUE_DATES.join(', ')}.`,
   })
   @IsOptional()
   defaultDuration?: string;

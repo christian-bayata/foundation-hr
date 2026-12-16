@@ -8,6 +8,7 @@ export enum NotificationType {
   ONBOARDING_CANCELLED = 'onboarding_cancelled',
   ONBOARDING_NUDGED = 'onboarding_nudged',
   ONBOARDING_PROFILE_UPDATED = 'onboarding_profile_updated',
+  ONBOARDING_WELCOME = 'onboarding_welcome',
   MEETING_REMINDER = 'meeting_reminder',
   BROADCAST = 'broadcast',
   ACCOUNT_PASSWORD_CHANGED = 'account_password_changed',
