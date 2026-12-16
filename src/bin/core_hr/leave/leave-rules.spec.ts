@@ -53,6 +53,29 @@ describe('countLeaveDays', () => {
   });
 });
 
+describe('holidayDateKeys', () => {
+  it.each(['daily', 'weekdays'])(
+    'does not follow a %s recurrence past the holiday itself',
+    (recurrence) => {
+      const events = [
+        {
+          startDateTime: new Date('2026-01-01T00:00:00Z'),
+          endDateTime: new Date('2026-01-01T23:59:59Z'),
+          utcOffsetMinutes: 0,
+          recurrence,
+        },
+      ] as unknown as Parameters<typeof holidayDateKeys>[0];
+
+      expect(
+        holidayDateKeys(events, new Date(2026, 2, 2), new Date(2026, 2, 4)).size,
+      ).toBe(0);
+      expect([
+        ...holidayDateKeys(events, new Date(2026, 0, 1), new Date(2026, 0, 3)),
+      ]).toEqual(['2026-01-01']);
+    },
+  );
+});
+
 describe('carryover expiry', () => {
   it.each([
     [LeaveExpiry.END_OF_YEAR, new Date(2027, 11, 31, 23, 59, 59, 999)],

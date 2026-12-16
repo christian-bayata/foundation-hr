@@ -97,6 +97,7 @@ describe('SettingsDomainAccessControlService company admin', () => {
       remove: jest.fn(),
       findByUser: jest.fn(),
       findByUserAndOrganization: jest.fn(),
+      findByUserAndOrgAndRole: jest.fn(),
       findByOrganization: jest.fn(),
       findByIdAndOrganization: jest.fn(),
       findByFilters: jest.fn(),

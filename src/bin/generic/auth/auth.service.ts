@@ -1021,6 +1021,51 @@ export class AuthService {
    * @throws {400} Terms must be accepted
    * @throws {404} User not found
    */
+  private async findOrCreateOrganization(
+    ownerId: string,
+    details: Pick<
+      OrganizationDetailsDto,
+      'organisationName' | 'organisationSize' | 'country' | 'marketingOptIn'
+    >,
+  ) {
+    const existing =
+      await this.organizationRepository.findOrganizationByOwner(ownerId);
+    if (existing) {
+      // Its settings are left exactly as they are; only the unfinished steps
+      // are run again.
+      return (
+        (await this.organizationRepository.claimInitialization(ownerId)) ??
+        AppResponse.error({
+          message:
+            existing.initializationLockedAt === undefined
+              ? 'You already have an organization'
+              : 'Your organization is still being set up. Try again in a minute.',
+          status: HttpStatus.CONFLICT,
+        })
+      );
+    }
+
+    const { organisationName, organisationSize, country, marketingOptIn } =
+      details;
+    return await this.organizationRepository.createOrganization({
+      name: organisationName,
+      size: organisationSize,
+      country,
+      slug: `oRg-${uuidv4()}`,
+      domainPrefix:
+        await this.organizationService.generateAvailableDomainPrefix(
+          organisationName,
+        ),
+      ownerId,
+      products: [],
+      marketingOptIn,
+      termsAcceptedAt: new Date(),
+      employeeWorkflow: this.settingService.buildDefaultEmployeeWorkflow(),
+      ...buildDefaultOrganizationSettings(organisationName),
+      initializationLockedAt: new Date(),
+    });
+  }
+
   async organizationDetails(
     userId: string,
     organizationDetailsDto: OrganizationDetailsDto,
@@ -1049,34 +1094,27 @@ export class AuthService {
           status: HttpStatus.NOT_FOUND,
         });
 
-      const domainPrefix =
-        await this.organizationService.generateAvailableDomainPrefix(
-          organisationName,
-        );
+      const ownerId = owner._id.toString();
+      const organization = await this.findOrCreateOrganization(ownerId, {
+        organisationName,
+        organisationSize,
+        country,
+        marketingOptIn,
+      });
 
-      const organization = await this.organizationRepository.createOrganization(
-        {
-          name: organisationName,
-          size: organisationSize,
-          country,
-          slug: `oRg-${uuidv4()}`,
-          domainPrefix,
-          ownerId: owner?._id.toString(),
-          products: [],
-          marketingOptIn,
-          termsAcceptedAt: new Date(),
-          employeeWorkflow: this.settingService.buildDefaultEmployeeWorkflow(),
-          ...buildDefaultOrganizationSettings(organisationName),
-        },
-      );
-
-      const organizationId = organization._id?.toString();
-      await this.settingService.initializeSystemRoles(organizationId);
-      await this.settingService.seedDepartmentsAndJobTitles(organizationId);
-      await this.settingService.assignCompanyOwner(
-        owner._id.toString(),
-        organizationId,
-      );
+      // Every step is safe to repeat, so a retry finishes what a failed
+      // attempt started.
+      const organizationId = organization._id!.toString();
+      try {
+        await this.settingService.initializeSystemRoles(organizationId);
+        await this.settingService.seedDepartmentsAndJobTitles(organizationId);
+        await this.settingService.assignCompanyOwner(ownerId, organizationId);
+      } catch (error) {
+        await this.organizationRepository.releaseInitialization(organizationId);
+        throw error;
+      }
+      await this.organizationRepository.completeInitialization(organizationId);
+      organization.set?.('initializationLockedAt', undefined);
 
       return organization;
     } catch (error: any) {

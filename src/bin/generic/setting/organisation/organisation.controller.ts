@@ -166,14 +166,20 @@ export class OrganisationController {
   @Get('organization-hierarchy/retrieve')
   @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
   async retrieveOrganisationHierarchy(@CurrentUser() user: ICurrentUser) {
-    const data = await this.organisationService.getOrganisationHierarchy(
-      user.organizationId!,
-    );
-    return AppResponse.success(
-      'Organisation hierarchy retrieved successfully',
-      200,
-      data,
-    );
+    const [data, departments] = await Promise.all([
+      this.organisationService.getOrganisationHierarchy(user.organizationId!),
+      this.organisationService.getDepartments(user.organizationId!),
+    ]);
+    // `data` stays the employee tree; departments ride alongside it so an
+    // organization with no employees yet still has its structure.
+    return {
+      ...AppResponse.success(
+        'Organisation hierarchy retrieved successfully',
+        200,
+        data,
+      ),
+      departments,
+    };
   }
 
   @Patch('organization-hierarchy/update')

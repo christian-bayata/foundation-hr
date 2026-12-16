@@ -288,34 +288,38 @@ export class SettingsDomainOrganisationService {
    * thrown: the organization already exists and signup must not be lost to it.
    */
   async seedDepartmentsAndJobTitles(organizationId: string): Promise<void> {
-    try {
+    // Only what is missing by name is added, so a retry creates no duplicates.
+    // A failure is left to the caller, which keeps initialization retryable.
+    const key = (name: string) => name.trim().toLowerCase();
+
+    const departments =
+      (await this.organizationDepartmentRepository.findByOrganization(
+        organizationId,
+      )) ?? [];
+    const departmentNames = new Set(departments.map((d) => key(d.name)));
+    const missingDepartments = DEFAULT_DEPARTMENT_NAMES.filter(
+      (name) => !departmentNames.has(key(name)),
+    );
+    if (missingDepartments.length > 0) {
       await this.addDepartments(organizationId, {
-        departments: DEFAULT_DEPARTMENT_NAMES.map((name) => ({
+        departments: missingDepartments.map((name) => ({
           name,
           headOfDepartmentId: null,
           parentCode: null,
         })) as AddDepartmentsDto['departments'],
       });
-    } catch (error: unknown) {
-      this.logger.error(
-        `Failed to seed departments for org ${organizationId}`,
-        error as Error,
-      );
     }
 
+    const jobTitles =
+      (await this.jobTitleRepository.findByOrganization(organizationId)) ?? [];
+    const jobTitleNames = new Set(jobTitles.map((j) => key(j.name)));
     for (const name of DEFAULT_JOB_TITLE_NAMES) {
-      try {
-        await this.jobTitleRepository.create({
-          organizationId,
-          code: this.authUtility.generateRandomString(),
-          name,
-        } as JobTitle);
-      } catch (error: unknown) {
-        this.logger.error(
-          `Failed to seed job title "${name}" for org ${organizationId}`,
-          error as Error,
-        );
-      }
+      if (jobTitleNames.has(key(name))) continue;
+      await this.jobTitleRepository.create({
+        organizationId,
+        code: this.authUtility.generateRandomString(),
+        name,
+      } as JobTitle);
     }
   }
 

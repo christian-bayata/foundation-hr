@@ -31,6 +31,45 @@ export class OrganizationRepository {
   }
 
   /**
+   * @Responsibility: Take over an organization whose initialization did not
+   * finish. Atomic, so only one retry runs at a time; a claim left behind by a
+   * process that died is free again after `staleAfterMs`.
+   *
+   * @returns The organization, or null if there is nothing to resume
+   */
+  async claimInitialization(
+    ownerId: string,
+    staleAfterMs = 60_000,
+  ): Promise<OrganizationDocument | null> {
+    return await this.organizationModel.findOneAndUpdate(
+      {
+        ownerId,
+        initializationLockedAt: { $exists: true },
+        $or: [
+          { initializationLockedAt: null },
+          { initializationLockedAt: { $lt: new Date(Date.now() - staleAfterMs) } },
+        ],
+      },
+      { $set: { initializationLockedAt: new Date() } },
+      { returnDocument: 'after' },
+    );
+  }
+
+  async releaseInitialization(organizationId: string): Promise<void> {
+    await this.organizationModel.updateOne(
+      { _id: organizationId, initializationLockedAt: { $exists: true } },
+      { $set: { initializationLockedAt: null } },
+    );
+  }
+
+  async completeInitialization(organizationId: string): Promise<void> {
+    await this.organizationModel.updateOne(
+      { _id: organizationId },
+      { $unset: { initializationLockedAt: '' } },
+    );
+  }
+
+  /**
    * @Responsibility: Repo to retrieve an organization by its owner
    *
    * @param owner - the owning user's ObjectId

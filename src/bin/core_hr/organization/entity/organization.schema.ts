@@ -617,6 +617,14 @@ export class Organization {
 
   @Prop({ type: () => OffboardingDocumentsSettings, default: null })
   offboardingDocuments: OffboardingDocumentsSettings | null;
+
+  /**
+   * Present only while the organization's defaults are still being created:
+   * the time the running attempt claimed it, or null if that attempt failed
+   * and a retry may take over. Removed once initialization has finished.
+   */
+  @Prop({ type: Date })
+  initializationLockedAt?: Date | null;
 }
 
 export const OrganizationSchema = SchemaFactory.createForClass(Organization);

@@ -3,7 +3,6 @@ import {
   eventOffset,
 } from '../../../generic/calendar/calendar.utility';
 import type { CalendarEventDocument } from '../../../generic/calendar/entity/calendar-event.schema';
-import { CalendarRecurrence } from '../../../generic/calendar/enum/calendar.enum';
 
 const dateKey = (date: Date): string =>
   [
@@ -22,7 +21,12 @@ function eachDay(start: Date, end: Date): Date[] {
   return days;
 }
 
-/** The calendar days (YYYY-MM-DD) within the range that a holiday event covers. */
+/**
+ * The calendar days (YYYY-MM-DD) within the range that a holiday event covers.
+ * Only the event's own dates count: the calendar's daily and weekday
+ * recurrences have no end date, so following them would make every future day
+ * a public holiday.
+ */
 export function holidayDateKeys(
   events: CalendarEventDocument[],
   start: Date,
@@ -36,8 +40,7 @@ export function holidayDateKeys(
     const first = dateKeyAt(event.startDateTime, offset);
     const last = dateKeyAt(event.endDateTime, offset);
     for (const key of range) {
-      if (key < first) continue;
-      if (event.recurrence === CalendarRecurrence.NONE && key > last) continue;
+      if (key < first || key > last) continue;
       keys.add(key);
     }
   }

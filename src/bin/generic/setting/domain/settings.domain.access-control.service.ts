@@ -220,6 +220,14 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
         return;
       }
 
+      // Initialization can be retried after a partial failure.
+      const existing = await this.userRoleRepository.findByUserAndOrgAndRole(
+        userId,
+        organizationId,
+        ownerRole._id as Types.ObjectId,
+      );
+      if (existing) return;
+
       await this.userRoleRepository.assign({
         userId,
         organizationId,

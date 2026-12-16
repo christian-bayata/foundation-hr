@@ -58,6 +58,10 @@ describe('AuthService (unified principal flow)', () => {
   let organizationRepository: {
     findOrg: jest.Mock<AnyPromiseFn>;
     createOrganization: jest.Mock<AnyPromiseFn>;
+    findOrganizationByOwner: jest.Mock<AnyPromiseFn>;
+    claimInitialization: jest.Mock<AnyPromiseFn>;
+    releaseInitialization: jest.Mock<AnyPromiseFn>;
+    completeInitialization: jest.Mock<AnyPromiseFn>;
   };
   let organizationService: {
     generateAvailableDomainPrefix: jest.Mock<AnyPromiseFn>;
@@ -167,6 +171,10 @@ describe('AuthService (unified principal flow)', () => {
     };
     organizationRepository = {
       findOrg: jest.fn<AnyPromiseFn>().mockResolvedValue(organization()),
+      findOrganizationByOwner: jest.fn<AnyPromiseFn>().mockResolvedValue(null),
+      claimInitialization: jest.fn<AnyPromiseFn>().mockResolvedValue(null),
+      releaseInitialization: jest.fn<AnyPromiseFn>(),
+      completeInitialization: jest.fn<AnyPromiseFn>(),
       createOrganization: jest
         .fn<AnyPromiseFn>()
         .mockResolvedValue(organization()),
@@ -766,6 +774,71 @@ describe('AuthService (unified principal flow)', () => {
         ADMIN_ID,
         ORG_ID,
       );
+    });
+
+    describe('retries', () => {
+      const dto = {
+        organisationName: 'Acme',
+        organisationSize: '11-50',
+        country: 'NG',
+        acceptTerms: true,
+        marketingOptIn: false,
+      };
+
+      beforeEach(() => {
+        userRepository.findUser.mockResolvedValue(adminUser());
+      });
+
+      it('releases the organization for a retry when a step fails', async () => {
+        settingService.assignCompanyOwner.mockRejectedValueOnce(
+          new Error('database blip'),
+        );
+
+        await expect(
+          service.organizationDetails(ADMIN_ID, dto),
+        ).rejects.toThrow('database blip');
+        expect(
+          organizationRepository.releaseInitialization,
+        ).toHaveBeenCalledWith(ORG_ID);
+        expect(
+          organizationRepository.completeInitialization,
+        ).not.toHaveBeenCalled();
+      });
+
+      it('resumes an unfinished organization without creating another', async () => {
+        const unfinished = { _id: ORG_ID, initializationLockedAt: null };
+        organizationRepository.findOrganizationByOwner.mockResolvedValue(
+          unfinished,
+        );
+        organizationRepository.claimInitialization.mockResolvedValue(unfinished);
+
+        await service.organizationDetails(ADMIN_ID, dto);
+
+        expect(
+          organizationRepository.createOrganization,
+        ).not.toHaveBeenCalled();
+        expect(settingService.assignCompanyOwner).toHaveBeenCalledWith(
+          ADMIN_ID,
+          ORG_ID,
+        );
+        expect(
+          organizationRepository.completeInitialization,
+        ).toHaveBeenCalledWith(ORG_ID);
+      });
+
+      it('leaves a finished organization alone', async () => {
+        organizationRepository.findOrganizationByOwner.mockResolvedValue({
+          _id: ORG_ID,
+        });
+
+        await expect(
+          service.organizationDetails(ADMIN_ID, dto),
+        ).rejects.toThrow('You already have an organization');
+        expect(
+          organizationRepository.createOrganization,
+        ).not.toHaveBeenCalled();
+        expect(settingService.initializeSystemRoles).not.toHaveBeenCalled();
+      });
     });
 
     it('throws when the terms are not accepted', async () => {
