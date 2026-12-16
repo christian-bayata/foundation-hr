@@ -138,8 +138,8 @@ export class SettingService {
    * @param roleId - The role id to look up
    * @returns {Promise<RoleDocument>}
    */
-  getRoleById(roleId: string): Promise<RoleDocument> {
-    return this.accessControlDomainService.getRoleById(roleId);
+  getRoleById(organizationId: string, roleId: string): Promise<RoleDocument> {
+    return this.accessControlDomainService.getRoleById(organizationId, roleId);
   }
 
   /**
@@ -167,10 +167,15 @@ export class SettingService {
    * @returns {Promise<RoleDocument>}
    */
   updateCustomRole(
+    organizationId: string,
     roleId: string,
     dto: Partial<CreateRoleDto>,
   ): Promise<string> {
-    return this.accessControlDomainService.updateCustomRole(roleId, dto);
+    return this.accessControlDomainService.updateCustomRole(
+      organizationId,
+      roleId,
+      dto,
+    );
   }
 
   /**
@@ -179,8 +184,11 @@ export class SettingService {
    * @param roleId - The role id to delete
    * @returns {Promise<void>}
    */
-  deleteCustomRole(roleId: string): Promise<void> {
-    return this.accessControlDomainService.deleteCustomRole(roleId);
+  deleteCustomRole(organizationId: string, roleId: string): Promise<void> {
+    return this.accessControlDomainService.deleteCustomRole(
+      organizationId,
+      roleId,
+    );
   }
 
   /**
@@ -322,10 +330,12 @@ export class SettingService {
    * @returns {Promise<CompanyAdminRow>}
    */
   updateCompanyAdminRole(
+    organizationId: string,
     roleId: string,
     updateCompanyAdminRoleDto: UpdateCompanyAdminRoleDto,
   ): Promise<string> {
     return this.accessControlDomainService.updateCompanyAdminRole(
+      organizationId,
       roleId,
       updateCompanyAdminRoleDto,
     );

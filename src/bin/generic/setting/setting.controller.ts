@@ -66,8 +66,14 @@ export class SettingController {
 
   @Get('access-control/role/retrieve/:id')
   @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
-  async retrieveRole(@Param('id') id: string) {
-    const data = await this.settingService.getRoleById(id);
+  async retrieveRole(
+    @CurrentUser() user: ICurrentUser,
+    @Param('id') id: string,
+  ) {
+    const data = await this.settingService.getRoleById(
+      user.organizationId!,
+      id,
+    );
     return AppResponse.success('Role retrieved successfully', 200, data);
   }
 
@@ -88,18 +94,26 @@ export class SettingController {
   @Patch('access-control/role/update/:id')
   @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
   async updateRole(
+    @CurrentUser() user: ICurrentUser,
     @Param('id') id: string,
     @Body() updateRoleDto: Partial<CreateRoleDto>,
   ) {
-    const data = await this.settingService.updateCustomRole(id, updateRoleDto);
+    const data = await this.settingService.updateCustomRole(
+      user.organizationId!,
+      id,
+      updateRoleDto,
+    );
     return AppResponse.success('Role updated successfully', 200, data);
   }
 
   @Delete('access-control/role/delete/:id')
   @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
   @HttpCode(HttpStatus.OK)
-  async deleteRole(@Param('id') id: string) {
-    await this.settingService.deleteCustomRole(id);
+  async deleteRole(
+    @CurrentUser() user: ICurrentUser,
+    @Param('id') id: string,
+  ) {
+    await this.settingService.deleteCustomRole(user.organizationId!, id);
     return AppResponse.success('Role deleted successfully', 200);
   }
 
@@ -190,6 +204,7 @@ export class SettingController {
     @Body() updateCompanyAdminRoleDto: UpdateCompanyAdminRoleDto,
   ) {
     const data = await this.settingService.updateCompanyAdminRole(
+      user.organizationId!,
       roleId,
       updateCompanyAdminRoleDto,
     );

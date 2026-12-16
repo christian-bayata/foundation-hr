@@ -546,10 +546,15 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
    *
    * @throws {404} Role not found
    */
-  async getRoleById(roleId: string): Promise<RoleDocument> {
+  async getRoleById(
+    organizationId: string,
+    roleId: string,
+  ): Promise<RoleDocument> {
     try {
-      const role = await this.roleRepository.findById(roleId);
-      if (!role) {
+      const role = Types.ObjectId.isValid(roleId)
+        ? await this.roleRepository.findById(roleId)
+        : null;
+      if (!role || role.organizationId !== organizationId) {
         AppResponse.error({
           message: 'Role not found',
           status: HttpStatus.NOT_FOUND,
@@ -579,6 +584,8 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
     dto: CreateRoleDto,
   ): Promise<RoleDocument> {
     try {
+      this.assertNotOwnerRole(dto.parentSystemRole);
+
       const existing = await this.roleRepository.findByOrganizationAndName({
         organizationId,
         name: dto.name,
@@ -720,12 +727,15 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
    * @throws {403} System roles cannot be modified
    */
   async updateCustomRole(
+    organizationId: string,
     roleId: string,
     dto: Partial<CreateRoleDto>,
   ): Promise<string> {
     try {
-      const role = await this.roleRepository.findById(roleId);
-      if (!role) {
+      const role = Types.ObjectId.isValid(roleId)
+        ? await this.roleRepository.findById(roleId)
+        : null;
+      if (!role || role.organizationId !== organizationId) {
         AppResponse.error({
           message: 'Role not found',
           status: HttpStatus.NOT_FOUND,
@@ -738,6 +748,8 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
           status: HttpStatus.FORBIDDEN,
         });
       }
+
+      this.assertNotOwnerRole(dto.parentSystemRole);
 
       const updateData: Partial<RoleDocument> = {};
 
@@ -777,7 +789,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
       }
 
       const updated = await this.roleRepository.updateRole(
-        { _id: roleId },
+        { _id: roleId, organizationId },
         { ...updateData },
       );
       if (!updated) {
@@ -804,10 +816,12 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
    * @throws {404} Role not found
    * @throws {403} System roles cannot be deleted
    */
-  async deleteCustomRole(roleId: string): Promise<void> {
+  async deleteCustomRole(organizationId: string, roleId: string): Promise<void> {
     try {
-      const role = await this.roleRepository.findById(roleId);
-      if (!role) {
+      const role = Types.ObjectId.isValid(roleId)
+        ? await this.roleRepository.findById(roleId)
+        : null;
+      if (!role || role.organizationId !== organizationId) {
         AppResponse.error({
           message: 'Role not found',
           status: HttpStatus.NOT_FOUND,
@@ -821,12 +835,29 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
         });
       }
 
-      await this.roleRepository.delete(roleId);
+      await this.roleRepository.delete(organizationId, roleId);
       this.logger.log(`Deleted custom role ${roleId}`);
     } catch (error: any) {
       error.location = `SettingsDomainAccessControlService.${this.deleteCustomRole.name}`;
       AppResponse.error(error);
       throw error;
+    }
+  }
+
+  /**
+   * @Responsibility: Keep owner-level access out of reach of the role
+   * endpoints. The role guard grants access from a role's `parentSystemRole`, so
+   * creating, retargeting or assigning a role at that level would make the
+   * holder an owner. The owner is assigned only when the organization is created.
+   *
+   * @throws {403} The system role is COMPANY_OWNER
+   */
+  private assertNotOwnerRole(systemRole?: SystemRole | null): void {
+    if (systemRole === SystemRole.COMPANY_OWNER) {
+      AppResponse.error({
+        message: 'The Owner role cannot be created or assigned',
+        status: HttpStatus.FORBIDDEN,
+      });
     }
   }
 
@@ -862,6 +893,8 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
           status: HttpStatus.FORBIDDEN,
         });
       }
+
+      this.assertNotOwnerRole(role!.parentSystemRole);
 
       const existing = await this.userRoleRepository.findByUserAndOrgAndRole(
         userId,
@@ -1060,6 +1093,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
       const isInternal = adminType === 'internal';
 
       const role = await this.resolveAdminTierRole(organizationId, adminRole);
+      this.assertNotOwnerRole(role.parentSystemRole);
 
       let employee: EmployeeDocument | null = null;
       let resolvedFirstName = firstName.trim();
@@ -1251,13 +1285,48 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
    * @throws {403} Target is the owner, or the new role is not an admin-tier role
    */
   async updateCompanyAdminRole(
+    organizationId: string,
     roleId: string,
     updateCompanyAdminRoleDto: UpdateCompanyAdminRoleDto,
   ): Promise<string> {
     try {
+      const assignment = Types.ObjectId.isValid(roleId)
+        ? await this.userRoleRepository.findByIdAndOrganization(
+            roleId,
+            organizationId,
+          )
+        : null;
+      if (!assignment) {
+        AppResponse.error({
+          message: 'Admin not found',
+          status: HttpStatus.NOT_FOUND,
+        });
+      }
+
+      // Picked field by field: the request body is not whitelisted, and
+      // spreading it would let a caller set organizationId, userId or roleId.
+      const {
+        firstName,
+        lastName,
+        email,
+        jobTitle,
+        status,
+        billingContact,
+        authorizedRepresentative,
+        systemSettings,
+      } = updateCompanyAdminRoleDto;
       await this.userRoleRepository.updateUserRole(
-        { _id: roleId },
-        { ...updateCompanyAdminRoleDto },
+        { _id: roleId, organizationId },
+        {
+          firstName,
+          lastName,
+          email,
+          jobTitle,
+          status,
+          billingContact,
+          authorizedRepresentative,
+          systemSettings,
+        },
       );
 
       return 'user role updated';

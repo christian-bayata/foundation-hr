@@ -184,9 +184,9 @@ export class RoleRepository {
    * @param roleId - The role id to delete
    * @returns {Promise<void>}
    */
-  async delete(roleId: string): Promise<void> {
+  async delete(organizationId: string, roleId: string): Promise<void> {
     try {
-      await this.roleModel.findByIdAndDelete(roleId);
+      await this.roleModel.findOneAndDelete({ _id: roleId, organizationId });
     } catch (error) {
       throw error;
     }
