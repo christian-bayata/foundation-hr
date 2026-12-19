@@ -187,7 +187,7 @@ describe('EmployeeService', () => {
           workMode: 'hybrid',
           departmentCode: 'engineering',
           jobTitleCode: 'ENG123',
-          status: EmployeeStatus.DRAFT,
+          status: EmployeeStatus.PENDING,
         }),
       );
       expect(result.status).toBe(EmployeeStatus.DRAFT);
@@ -1274,6 +1274,48 @@ describe('EmployeeService', () => {
     });
   });
 
+  describe('employeeSetPassword status', () => {
+    const dto = {
+      email: 'john@example.com',
+      password: 'supersecret',
+      confirmPassword: 'supersecret',
+      orgSlug: 'acme',
+    };
+    const setup = (status: EmployeeStatus) => {
+      employeeRepository.findByEmail.mockResolvedValue({
+        _id: INVITE_ID,
+        email: 'john@example.com',
+        organizationId: ORG_ID,
+        status,
+        inviteExpiresAt: new Date(Date.now() + 3600000),
+        onboarding: null,
+      });
+      organizationRepository.findBySlug.mockResolvedValue({
+        _id: ORG_ID,
+        slug: 'acme',
+      });
+    };
+
+    it('activates a pending employee once the password is set', async () => {
+      setup(EmployeeStatus.PENDING);
+      await service.employeeSetPassword(dto as any);
+      expect(employeeRepository.updateEmployee).toHaveBeenCalledWith(
+        { _id: INVITE_ID },
+        expect.objectContaining({ status: EmployeeStatus.ACTIVE }),
+      );
+    });
+
+    it('does not change the status of an employee who is not pending', async () => {
+      setup(EmployeeStatus.SUSPENDED);
+      await service.employeeSetPassword(dto as any);
+      const [, update] = employeeRepository.updateEmployee.mock.calls[0] as [
+        unknown,
+        Record<string, any>,
+      ];
+      expect(update.status).toBeUndefined();
+    });
+  });
+
   describe('employeeSetPassword', () => {
     const dto = {
       email: 'John@Example.com',
@@ -1930,6 +1972,7 @@ describe('EmployeeService', () => {
       expect(employeeRepository.findByOrganization).toHaveBeenCalledWith(
         ORG_ID,
         '_id firstName lastName employeeUniqueId avatarUrl departmentCode jobTitleCode supervisorId lineManagerId',
+        [EmployeeStatus.PENDING],
       );
       expect(result.map((e: any) => [e._id, e.supervisorId])).toEqual([
         ['emp1', null],
@@ -2003,10 +2046,60 @@ describe('EmployeeService', () => {
 
       await expect(service.getStatusSummary('org')).resolves.toEqual({
         total: 3,
+        pending: 0,
         active: 1,
         on_leave: 1,
         suspended: 0,
         terminated: 1,
+      });
+    });
+
+    it('counts pending employees and includes them in the total', async () => {
+      leaveRequestRepository.findOnLeaveEmployeeIds.mockResolvedValue([]);
+      employeeRepository.findByOrganization.mockResolvedValue([
+        doc('a', EmployeeStatus.PENDING),
+        doc('b', EmployeeStatus.PENDING),
+        doc('c', EmployeeStatus.ACTIVE),
+      ]);
+
+      await expect(service.getStatusSummary('org')).resolves.toEqual({
+        total: 3,
+        pending: 2,
+        active: 1,
+        on_leave: 0,
+        suspended: 0,
+        terminated: 0,
+      });
+    });
+
+    it('keeps pending employees out of the directory unless asked for', async () => {
+      employeeRepository.paginatedQuery.mockResolvedValue({ items: [], total: 0 });
+
+      await service.listEmployeeDirectory({ organizationId: 'org' });
+      expect(employeeRepository.paginatedQuery.mock.calls[0][0]).toMatchObject({
+        status: undefined,
+        excludeStatuses: [EmployeeStatus.PENDING],
+      });
+
+      await service.listEmployeeDirectory({
+        organizationId: 'org',
+        status: EmployeeStatus.PENDING,
+      });
+      expect(employeeRepository.paginatedQuery.mock.calls[1][0]).toMatchObject({
+        status: EmployeeStatus.PENDING,
+      });
+    });
+
+    it('lists pending employees on the company list when filtered', async () => {
+      employeeRepository.paginatedQuery.mockResolvedValue({ items: [], total: 0 });
+
+      await service.listEmployees({
+        organizationId: 'org',
+        status: EmployeeStatus.PENDING,
+      });
+      expect(employeeRepository.paginatedQuery.mock.calls[0][0]).toMatchObject({
+        status: EmployeeStatus.PENDING,
+        excludeStatuses: undefined,
       });
     });
   });

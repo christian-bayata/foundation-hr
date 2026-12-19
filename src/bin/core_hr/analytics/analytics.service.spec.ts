@@ -69,6 +69,7 @@ describe('AnalyticsService.getEmployeeAnalysis', () => {
     expect(Object.keys(result)).toEqual([
       'period',
       'totalEmployees',
+      'statusTotals',
       'genderDistribution',
       'employmentTrend',
       'workforceDiversity',

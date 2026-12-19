@@ -53,6 +53,8 @@ export enum EmployeeType {
 
 export enum EmployeeStatus {
   DRAFT = 'draft',
+  /** Created and invited, but has not accepted the invitation yet. */
+  PENDING = 'pending',
   ACTIVE = 'active',
   ON_LEAVE = 'on_leave',
   SUSPENDED = 'suspended',

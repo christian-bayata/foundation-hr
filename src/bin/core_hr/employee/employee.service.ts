@@ -214,6 +214,7 @@ export class EmployeeService {
     ]);
     const onLeave = new Set(onLeaveIds);
     const counts = {
+      [EmployeeStatus.PENDING]: 0,
       [EmployeeStatus.ACTIVE]: 0,
       [EmployeeStatus.ON_LEAVE]: 0,
       [EmployeeStatus.SUSPENDED]: 0,
@@ -324,7 +325,12 @@ export class EmployeeService {
         ...payload,
         email: email!.toLowerCase(),
         employeeUniqueId: this.employeeUtility.generateUniqueId(),
-        status: EmployeeStatus.DRAFT,
+        // Invited employees show in the company list right away; they turn
+        // active once they accept the invite and set a password.
+        status: EmployeeStatus.PENDING,
+        ...(createEmployeeDto.req?.user?.organizationId
+          ? { organizationId: createEmployeeDto.req.user.organizationId }
+          : {}),
       });
 
       this.logger.log(`Employee draft created: ${email}`);
@@ -636,7 +642,10 @@ export class EmployeeService {
         inviteId,
       );
 
-      if (employee.status !== EmployeeStatus.ACTIVE) {
+      if (
+        employee.status !== EmployeeStatus.ACTIVE &&
+        employee.status !== EmployeeStatus.PENDING
+      ) {
         update.status = EmployeeStatus.DRAFT;
       }
 
@@ -854,18 +863,19 @@ export class EmployeeService {
   async sendInvite(email: string, organizationId: string): Promise<void> {
     const inviteExpiresAt = new Date(Date.now() + INVITE_LINK_TTL_MS);
     const [_, organizationDetails] = await Promise.all([
-      this.employeeRepository.updateEmployee(
-        { email },
-        {
-          status: EmployeeStatus.ACTIVE,
-          inviteExpiresAt,
-        },
-      ),
+      this.employeeRepository.updateEmployee({ email }, { inviteExpiresAt }),
       this.organizationRepository.findOrg(
         { _id: organizationId },
         'slug name',
       ),
     ]);
+
+    // Only a draft turns pending: resending to someone who already joined
+    // must not change their status.
+    await this.employeeRepository.updateEmployee(
+      { email, status: EmployeeStatus.DRAFT },
+      { status: EmployeeStatus.PENDING },
+    );
 
     // When an admin invites an employee, step 1 ("Adding and inviting
     // new employee") is marked as completed automatically.
@@ -1269,6 +1279,9 @@ export class EmployeeService {
           password: hashedPassword,
           hasJoinedOrg: true,
           organizationId: employee.organizationId ?? organizationId,
+          ...(employee.status === EmployeeStatus.PENDING
+            ? { status: EmployeeStatus.ACTIVE }
+            : {}),
           onboarding: {
             ...(employee.onboarding ?? {}),
             startedAt: employee.onboarding?.startedAt ?? moment().toDate(),
@@ -2425,6 +2438,7 @@ export class EmployeeService {
         jobTitleCode: query.jobTitleCode?.trim() || undefined,
         jobType: query.jobType,
         status: query.status,
+        excludeStatuses: query.excludeStatuses,
         location: query.location?.trim() || undefined,
         supervisorId: query.supervisorId?.trim() || undefined,
         lineManagerId: query.lineManagerId?.trim() || undefined,
@@ -2523,7 +2537,12 @@ export class EmployeeService {
     const sortBy = DIRECTORY_SORT_FIELDS.includes(query.sortBy ?? '')
       ? query.sortBy
       : undefined;
-    const { data, count } = await this.listEmployees({ ...query, sortBy });
+    // Pending employees stay out of the directory unless asked for.
+    const { data, count } = await this.listEmployees({
+      ...query,
+      sortBy,
+      excludeStatuses: [EmployeeStatus.PENDING],
+    });
 
     return {
       count,
@@ -2563,6 +2582,7 @@ export class EmployeeService {
         await this.employeeRepository.findByOrganization(
           organizationId,
           '_id firstName lastName employeeUniqueId avatarUrl departmentCode jobTitleCode supervisorId lineManagerId',
+          [EmployeeStatus.PENDING],
         ),
       );
 

@@ -10,6 +10,8 @@ export interface ListEmployeeQuery {
   jobTitleCode?: string;
   jobType?: JobType;
   status?: EmployeeStatus;
+  /** Statuses to leave out when no single status is requested. */
+  excludeStatuses?: EmployeeStatus[];
   location?: string;
   supervisorId?: string;
   lineManagerId?: string;
@@ -26,6 +28,8 @@ export interface ListEmployeeFilters {
   jobTitleCode?: string;
   jobType?: JobType;
   status?: EmployeeStatus;
+  /** Statuses to leave out when no single status is requested. */
+  excludeStatuses?: EmployeeStatus[];
   location?: string;
   supervisorId?: string;
   lineManagerId?: string;

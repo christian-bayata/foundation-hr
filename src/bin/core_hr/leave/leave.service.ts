@@ -1487,7 +1487,11 @@ export class LeaveService {
     const departmentCode = query.departmentCode?.trim();
 
     return employees
-      .filter((employee) => employee.status !== EmployeeStatus.DRAFT)
+      .filter(
+        (employee) =>
+          employee.status !== EmployeeStatus.DRAFT &&
+          employee.status !== EmployeeStatus.PENDING,
+      )
       .filter(
         (employee) =>
           !departmentCode || employee.departmentCode === departmentCode,

@@ -1042,6 +1042,7 @@ export class AppraisalCyclesService {
     return (await this.employeeRepository.findByOrganization(
       organizationId,
       'firstName lastName email employeeId jobTitleCode departmentCode lineManagerId status',
+      [EmployeeStatus.PENDING],
     )) as unknown as ParticipantEmployeeLike[];
   }
 

@@ -309,9 +309,15 @@ describe('EmployeeController (integration)', () => {
         'id-jane@example.com',
         expect.objectContaining({ employeeOnboardingSteps: expect.any(Array) }),
       );
+      expect(employeeRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: EmployeeStatus.PENDING,
+          organizationId: 'org123',
+        }),
+      );
       expect(employeeRepository.updateEmployee).toHaveBeenCalledWith(
-        { email: 'jane@example.com' },
-        expect.objectContaining({ status: EmployeeStatus.ACTIVE }),
+        { email: 'jane@example.com', status: EmployeeStatus.DRAFT },
+        { status: EmployeeStatus.PENDING },
       );
       expect(emailService.brevoEmailDispatcher).toHaveBeenCalledTimes(1);
       expect(

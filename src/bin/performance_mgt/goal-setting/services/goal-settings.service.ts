@@ -1,3 +1,4 @@
+import { EmployeeStatus } from '../../../core_hr/employee/enum/employee.enum';
 import {
   BadRequestException,
   Injectable,
@@ -436,7 +437,11 @@ export class GoalSettingsService {
   ) {
     try {
       const employees =
-        await this.employeeRepository.findByOrganization(organizationId);
+        await this.employeeRepository.findByOrganization(
+          organizationId,
+          '',
+          [EmployeeStatus.PENDING],
+        );
 
       const summaries: EmployeeSummary[] = [];
       for (const emp of employees) {

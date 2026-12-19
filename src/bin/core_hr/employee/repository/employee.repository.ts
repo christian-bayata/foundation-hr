@@ -210,10 +210,16 @@ export class EmployeeRepository {
   async findByOrganization(
     organizationId: string,
     attributes: string = '',
+    excludeStatuses: EmployeeStatus[] = [],
   ): Promise<EmployeeDocument[]> {
     try {
       return await this.employeeModel
-        .find({ organizationId })
+        .find({
+          organizationId,
+          ...(excludeStatuses.length
+            ? { status: { $nin: excludeStatuses } }
+            : {}),
+        })
         .select(attributes)
         .exec();
     } catch (error) {
@@ -401,6 +407,9 @@ export class EmployeeRepository {
       } else {
         conditions.push({ status: filters.status });
       }
+    }
+    if (!filters.status && filters.excludeStatuses?.length) {
+      conditions.push({ status: { $nin: filters.excludeStatuses } });
     }
     if (filters.location) {
       conditions.push({

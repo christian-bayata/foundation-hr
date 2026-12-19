@@ -219,6 +219,7 @@ export class AnalyticsService {
       return {
         period: { startDate: range.startDate, endDate: range.endDate },
         totalEmployees: current.length,
+        statusTotals: this.toStatusTotals(matching),
         genderDistribution: this.toDistribution(
           current,
           GENDER_LABELS,
@@ -397,7 +398,9 @@ export class AnalyticsService {
         organization?.leaveEntitlement?.leaveBalance ?? DEFAULT_LEAVE_BALANCE;
 
       const employees = this.filterEmployeeAnalysis(allEmployees, query).filter(
-        (employee) => employee.status !== EmployeeStatus.DRAFT,
+        (employee) =>
+          employee.status !== EmployeeStatus.DRAFT &&
+          employee.status !== EmployeeStatus.PENDING,
       );
       const employeeIds = employees.map((employee) => String(employee._id));
       const year = new Date().getFullYear();
@@ -769,8 +772,11 @@ export class AnalyticsService {
         month: bucket.key,
         headcount: employed.filter(
           (employee) =>
-            employee.employmentDate != null &&
-            new Date(employee.employmentDate) <= asOf,
+            (employee.status === EmployeeStatus.PENDING
+              ? (employee as any).createdAt != null &&
+                new Date((employee as any).createdAt) <= asOf
+              : employee.employmentDate != null &&
+                new Date(employee.employmentDate) <= asOf),
         ).length,
       };
     });
@@ -987,11 +993,30 @@ export class AnalyticsService {
     return reason ? { id: null, label: reason } : null;
   }
 
+  /** Head count per status; drafts are not employees yet. */
+  private toStatusTotals(employees: EmployeeDocument[]) {
+    const totals = {
+      total: 0,
+      [EmployeeStatus.PENDING]: 0,
+      [EmployeeStatus.ACTIVE]: 0,
+      [EmployeeStatus.ON_LEAVE]: 0,
+      [EmployeeStatus.SUSPENDED]: 0,
+      [EmployeeStatus.TERMINATED]: 0,
+    };
+    for (const employee of employees) {
+      if (employee.status === EmployeeStatus.DRAFT) continue;
+      totals.total += 1;
+      totals[employee.status as keyof typeof totals] += 1;
+    }
+    return totals;
+  }
+
   private splitWorkforce(employees: EmployeeDocument[]) {
     return {
       current: employees.filter(
         (employee) =>
           employee.status === EmployeeStatus.ACTIVE ||
+          employee.status === EmployeeStatus.PENDING ||
           employee.status === EmployeeStatus.ON_LEAVE,
       ),
       former: employees.filter(

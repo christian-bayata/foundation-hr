@@ -15,6 +15,7 @@ import { EmployeeStatus, JobType } from '../enum/employee.enum';
 /** Drafts are not offered as a filter on the employee list. */
 export const LISTABLE_EMPLOYEE_STATUSES = [
   EmployeeStatus.ACTIVE,
+  EmployeeStatus.PENDING,
   EmployeeStatus.ON_LEAVE,
   EmployeeStatus.SUSPENDED,
   EmployeeStatus.TERMINATED,

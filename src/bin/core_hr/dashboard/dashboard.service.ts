@@ -1062,7 +1062,12 @@ export class DashboardService {
         return false;
       }
 
-      const start = toDate(employee.employmentDate ?? employee.createdAt);
+      // A pending employee has not started yet; they count from creation.
+      const start = toDate(
+        employee.status === EmployeeStatus.PENDING
+          ? employee.createdAt
+          : (employee.employmentDate ?? employee.createdAt),
+      );
 
       if (!start || start.getTime() > cutoff.getTime()) {
         return false;
@@ -1091,7 +1096,11 @@ export class DashboardService {
         return false;
       }
 
-      const employmentDate = toDate(employee.employmentDate);
+      const employmentDate = toDate(
+        employee.status === EmployeeStatus.PENDING
+          ? employee.createdAt
+          : employee.employmentDate,
+      );
       return (
         employmentDate != null &&
         employmentDate.getTime() >= from &&
