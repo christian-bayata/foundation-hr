@@ -3,7 +3,6 @@ import { ActivityLogService } from '../../generic/activity-log/activity-log.serv
 import { MssContext } from '../../../common/mss/mss-context';
 import { AppResponse } from '../../../common/response/app-response';
 import {
-  AddEmployeeOnboardingDto,
   CancelEmployeeOnboardingDto,
   ListEmployeeOnboardingQueryDto,
   NudgeEmployeeOnboardingDto,
@@ -48,89 +47,6 @@ export class OnboardingService {
     @Inject(ActivityLogService)
     private readonly activityLogService: ActivityLogService,
   ) {}
-
-  /**
-   * @Responsibility: Initialize onboarding tracking for a new employee.
-   * Snapshots the organization's onboarding workflow, including the two
-   * required system steps ("Adding and inviting new employee" and
-   * "Self-enrolment") plus any custom steps. All completion requirements start
-   * as incomplete, and the first step is marked as started.
-   *
-   * @param organizationId - The organization to scope the employee to
-   * @param dto - The employee ID to initialize onboarding for
-   *
-   * @throws {404} Employee not found
-   */
-  async addEmployeeOnboarding(
-    organizationId: string,
-    dto: AddEmployeeOnboardingDto,
-    user?: ICurrentUser,
-  ) {
-    try {
-      await MssContext.assertEmployee(dto.employeeId);
-      const employee =
-        (await this.employeeRepository.findById(dto.employeeId)) ??
-        AppResponse.error({
-          message: 'Employee not found',
-          status: HttpStatus.NOT_FOUND,
-        });
-
-      // if (employee!.organizationId !== organizationId) {
-      //   AppResponse.error({
-      //     message: 'Employee does not belong to this organization',
-      //     status: HttpStatus.FORBIDDEN,
-      //   });
-      // }
-
-      const workflow =
-        await this.settingsDomainOrganisationService.getEmployeeWorkflow(
-          organizationId,
-        );
-      const workflowSteps = workflow.onboarding ?? [];
-      const startedAt = new Date();
-
-      const onboardingSteps = workflowSteps.map((step, index) => ({
-        stepId: step.id,
-        stepName: step.stepName,
-        responsibleParty: step.responsibleParty ?? null,
-        taskType: step.taskType ?? null,
-        dueDate: step.dueDate ?? null,
-        instructions: step.instructions ?? null,
-        attachmentUrls: step.attachmentUrls ?? [],
-        isSystem: step.isSystem ?? false,
-        isCompleted: false,
-        startedAt: index === 0 ? startedAt : null,
-        completedAt: null,
-        completionRequirements: (step.completionRequirements ?? []).map(
-          (req) => ({
-            step: req.step,
-            isCompleted: false,
-            completedAt: null,
-          }),
-        ),
-      }));
-
-      employee!.employeeOnboardingSteps = onboardingSteps;
-
-      await this.employeeRepository.updateById(dto.employeeId, {
-        employeeOnboardingSteps: onboardingSteps,
-      });
-
-      this.logger.log(
-        `Initialized onboarding for employee ${dto.employeeId} in org ${organizationId}`,
-      );
-
-      return {
-        employeeId: dto.employeeId,
-        steps: onboardingSteps,
-        overallProgress: 0,
-      };
-    } catch (error: any) {
-      error.location = `OnboardingService.${this.addEmployeeOnboarding.name}`;
-      AppResponse.error(error);
-      throw error;
-    }
-  }
 
   /**
    * @Responsibility: Cancel an employee's onboarding. Clears all onboarding

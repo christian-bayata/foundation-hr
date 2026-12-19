@@ -1,7 +1,9 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { EmailModule } from '../../../email/email.module';
 import { NotificationModule } from '../../generic/notification/notification.module';
+import { SettingModule } from '../../generic/setting/setting.module';
+import { AuditLogModule } from '../../generic/audit-log/audit-log.module';
 import { EmployeeController } from './employee.controller';
 import { EmployeeService } from './employee.service';
 import { EmployeeRepository } from './repository/employee.repository';
@@ -64,6 +66,8 @@ import { LeaveRequestRepository } from '../leave/repository/leave-request.reposi
     ]),
     EmailModule,
     NotificationModule,
+    AuditLogModule,
+    forwardRef(() => SettingModule),
   ],
   controllers: [EmployeeController],
   providers: [

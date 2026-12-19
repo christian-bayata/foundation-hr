@@ -20,7 +20,6 @@ import type { CurrentUser as ICurrentUser } from '../../../common';
 import { SystemRole } from '../../generic/auth/enum/role.enum';
 import { OnboardingService } from './onboarding.service';
 import {
-  AddEmployeeOnboardingDto,
   CancelEmployeeOnboardingDto,
   ListEmployeeOnboardingQueryDto,
   NudgeEmployeeOnboardingDto,
@@ -34,25 +33,6 @@ import {
 @RequiresSystemSettings()
 export class OnboardingController {
   constructor(private readonly onboardingService: OnboardingService) {}
-
-  @Post('employee/add')
-  @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
-  @HttpCode(HttpStatus.CREATED)
-  async addEmployeeOnboarding(
-    @CurrentUser() user: ICurrentUser,
-    @Body() dto: AddEmployeeOnboardingDto,
-  ) {
-    const data = await this.onboardingService.addEmployeeOnboarding(
-      user.organizationId!,
-      dto,
-      user,
-    );
-    return AppResponse.success(
-      'Employee onboarding initialized successfully',
-      201,
-      data,
-    );
-  }
 
   @Get('employee/retrieve')
   @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)

@@ -205,6 +205,12 @@ export class AuditLogService {
         const leave = await find('LeaveRequest', id);
         return leave ? fullName(await find(Employee.name, leave.employeeId)) : null;
       }
+      if (action === 'employee_created' && Array.isArray(body.employees)) {
+        const names = body.employees.map((item: any) => fullName(item));
+        return body.employees.length === 1
+          ? names[0]
+          : `${body.employees.length} employees`;
+      }
       if (/^(employees|onboarding|offboarding)\//.test(path)) {
         const id = params.employeeId ?? query.employeeId ?? body.employeeId;
         return fullName(await find(Employee.name, id));

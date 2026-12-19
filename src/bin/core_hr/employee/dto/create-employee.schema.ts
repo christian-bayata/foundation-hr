@@ -98,6 +98,21 @@ export const createEmployeeSchema = Joi.object({
   req: Joi.any(),
 });
 
+export const createEmployeesSchema = Joi.object({
+  employees: Joi.array()
+    .items(Joi.object().unknown(true))
+    .min(1)
+    .max(200)
+    .required()
+    .messages({
+      'array.base': 'Employees must be an array.',
+      'array.min': 'At least one employee is required.',
+      'array.max': 'You can add at most 200 employees at once.',
+      'any.required': 'Employees are required.',
+    }),
+  req: Joi.any(),
+});
+
 export const updateEmployeeSchema = createEmployeeSchema.fork(
   ['email'],
   (field) => field.optional().allow('', null),

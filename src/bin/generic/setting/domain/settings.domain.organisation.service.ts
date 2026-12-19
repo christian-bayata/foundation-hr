@@ -1,4 +1,10 @@
-import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  forwardRef,
+  HttpStatus,
+  Inject,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
 import { MssContext } from '../../../../common/mss/mss-context';
 import { Types } from 'mongoose';
 import { OrganizationRepository } from '../../../core_hr/organization/repository/organization.repository';
@@ -264,7 +270,7 @@ export class SettingsDomainOrganisationService {
     private readonly organizationDepartmentRepository: OrganizationDepartmentRepository,
     @Inject(JobTitleRepository)
     private readonly jobTitleRepository: JobTitleRepository,
-    @Inject(EmployeeService)
+    @Inject(forwardRef(() => EmployeeService))
     private readonly employeeService: EmployeeService,
     @Inject(EmployeeRepository)
     private readonly employeeRepository: EmployeeRepository,

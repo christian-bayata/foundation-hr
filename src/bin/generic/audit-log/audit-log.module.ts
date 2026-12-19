@@ -13,6 +13,7 @@ import { AuditLogService } from './audit-log.service';
   ],
   controllers: [AuditLogController],
   providers: [AuditLogService, AuditLogViewGuard],
+  exports: [AuditLogService],
 })
 export class AuditLogModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {

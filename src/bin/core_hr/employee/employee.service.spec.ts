@@ -1,4 +1,6 @@
 import { JobTitleRepository } from '../organization/repository/job-title.repository';
+import { SettingsDomainOrganisationService } from '../../generic/setting/domain/settings.domain.organisation.service';
+import { AuditLogService } from '../../generic/audit-log/audit-log.service';
 import { EmployeeChangeService } from './employee-change.service';
 import { LeaveRequestRepository } from '../leave/repository/leave-request.repository';
 import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
@@ -20,6 +22,9 @@ const ORG_ID = '64f1b2c3d4e5f678901234ac';
 const ADMIN_ID = '64f1b2c3d4e5f678901234ad';
 
 type AnyPromiseFn = (...args: any[]) => Promise<any>;
+
+const mockGetWorkflow = jest.fn<AnyPromiseFn>();
+const mockAuditRecord = jest.fn<AnyPromiseFn>();
 
 describe('EmployeeService', () => {
   let service: EmployeeService;
@@ -120,6 +125,11 @@ describe('EmployeeService', () => {
           useValue: { findByUserAndOrganization: async () => [] },
         },
         { provide: NotificationService, useValue: notificationService },
+        {
+          provide: SettingsDomainOrganisationService,
+          useValue: { getEmployeeWorkflow: mockGetWorkflow },
+        },
+        { provide: AuditLogService, useValue: { record: mockAuditRecord } },
         {
           provide: LeaveRequestRepository,
           useValue: leaveRequestRepository,
@@ -724,6 +734,47 @@ describe('EmployeeService', () => {
       await expect(service.saveDraft(INVITE_ID, {} as any)).rejects.toThrow(
         AppException,
       );
+    });
+  });
+
+  describe('initializeOnboarding', () => {
+    it('snapshots the organization workflow onto the employee', async () => {
+      employeeRepository.findById.mockResolvedValue({ _id: 'emp1' });
+      employeeRepository.updateById.mockResolvedValue({});
+      mockGetWorkflow.mockResolvedValue({
+        onboarding: [
+          {
+            id: 's1',
+            stepName: 'Adding and inviting new employee',
+            isSystem: true,
+            completionRequirements: [{ step: 'Invite' }],
+          },
+          {
+            id: 's2',
+            stepName: 'Right to work check',
+            dueDate: '1_day_after_joining',
+            attachmentUrls: ['https://example.com/guide.pdf'],
+            completionRequirements: [{ step: 'Upload' }],
+          },
+        ],
+      });
+
+      const steps: any[] = await service.initializeOnboarding('emp1', 'org1');
+
+      expect(steps).toHaveLength(2);
+      expect(steps[0].startedAt).toBeInstanceOf(Date);
+      expect(steps[1].startedAt).toBeNull();
+      expect(steps[1].dueDate).toBe('1_day_after_joining');
+      expect(steps[1].completionRequirements[0].isCompleted).toBe(false);
+      expect(mockGetWorkflow).toHaveBeenCalledWith('org1');
+      expect(employeeRepository.updateById).toHaveBeenCalledWith('emp1', {
+        employeeOnboardingSteps: steps,
+      });
+    });
+
+    it('throws when the employee does not exist', async () => {
+      employeeRepository.findById.mockResolvedValue(null);
+      await expect(service.initializeOnboarding('emp1', 'org1')).rejects.toThrow();
     });
   });
 

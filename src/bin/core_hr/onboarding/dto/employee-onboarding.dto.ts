@@ -26,12 +26,6 @@ export class CompletionRequirementTaskDto {
   isCompleted: boolean;
 }
 
-export class AddEmployeeOnboardingDto {
-  @IsString({ message: 'Employee ID must be a string.' })
-  @IsNotEmpty({ message: 'Employee ID is required.' })
-  employeeId: string;
-}
-
 export class UpdateEmployeeOnboardingStepDto {
   @IsString({ message: 'Step ID must be a string.' })
   @IsNotEmpty({ message: 'Step ID is required.' })

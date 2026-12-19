@@ -28,6 +28,7 @@ import {
 } from './dto/employee-change.dto';
 import {
   CreateEmployeeDto,
+  CreateEmployeesDto,
   UpdateEmployeeDto,
 } from './dto/create-employee.dto';
 import {
@@ -43,7 +44,7 @@ import {
 import { EmployeeSetPasswordDto } from './dto/set-password.dto';
 import { setPasswordSchema } from './dto/set-password.schema';
 import {
-  createEmployeeSchema,
+  createEmployeesSchema,
   updateEmployeeSchema,
 } from './dto/create-employee.schema';
 import {
@@ -73,20 +74,19 @@ export class EmployeeController {
 
   @Post('/create')
   @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
-  @UsePipes(new JoiValidationPipe(createEmployeeSchema))
+  @HttpCode(HttpStatus.OK)
+  @UsePipes(new JoiValidationPipe(createEmployeesSchema))
   async createEmployee(
     @Req() req: IRequest,
-    @Body() createEmployeeDto: CreateEmployeeDto,
+    @Body() createEmployeesDto: CreateEmployeesDto,
   ) {
-    createEmployeeDto.req = req;
-    await this.scopeSupervisor(createEmployeeDto, true);
-    const data = await this.employeeService.createEmployee(createEmployeeDto);
-
-    return AppResponse.success(
-      'Employee draft created successfully',
-      201,
-      data,
+    const data = await this.employeeService.createEmployees(
+      createEmployeesDto.employees,
+      req,
+      (item) => this.scopeSupervisor(item, true),
     );
+
+    return AppResponse.success('Employees processed', 200, data);
   }
 
   @Get('/retrieve/all')

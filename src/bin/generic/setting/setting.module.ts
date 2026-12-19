@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { Role, RoleSchema } from './access-control/entity/role.schema';
 import {
@@ -56,7 +56,7 @@ import {
     ]),
     EmailModule,
     OrganizationModule,
-    EmployeeModule,
+    forwardRef(() => EmployeeModule),
     FileUploadModule,
   ],
   controllers: [

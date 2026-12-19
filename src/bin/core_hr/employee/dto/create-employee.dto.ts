@@ -115,6 +115,11 @@ export class CreateEmployeeDto {
   req?: IRequest;
 }
 
+/** Body of POST /employees/create: items are validated one by one in the service. */
+export class CreateEmployeesDto {
+  employees: Record<string, any>[];
+}
+
 export class UpdateEmployeeDto extends CreateEmployeeDto {
   @IsOptional()
   personalDetails?: PersonalDetails;

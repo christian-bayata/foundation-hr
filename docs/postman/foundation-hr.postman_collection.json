@@ -54,10 +54,10 @@
       "response": []
     },
     {
-      "name": "Contractors and contract details",
+      "name": "Add employees and contractors in bulk",
       "item": [
         {
-          "name": "Create a contractor with a Foundation HR contract to be signed during onboarding",
+          "name": "Create one employee, start onboarding and send the invite in a single call",
           "request": {
             "method": "POST",
             "header": [
@@ -66,6 +66,16 @@
                 "value": "application/json"
               }
             ],
+            "description": "Creates the employee, initialises onboarding and sends the invite. Returns HTTP 200 with one result per item.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employees\": [\n    {\n      \"employeeType\": \"employee\",\n      \"firstName\": \"Ada\",\n      \"lastName\": \"Obi\",\n      \"middleName\": \"\",\n      \"employeeId\": \"FHR-20261219-0042\",\n      \"email\": \"ada@company.com\",\n      \"employmentDate\": \"2026-12-19T00:00:00.000Z\",\n      \"contractDuration\": \"1Y\",\n      \"jobType\": \"full_time\",\n      \"workMode\": \"on_site\",\n      \"probationPeriod\": \"3M\",\n      \"departmentCode\": \"ENG\",\n      \"jobTitleCode\": \"SWE\",\n      \"supervisorId\": \"64f1b2c3d4e5f678901234ab\",\n      \"salary\": 500000,\n      \"salaryCurrency\": \"NGN\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
             "url": {
               "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/create",
               "host": [
@@ -75,22 +85,12 @@
                 "employees",
                 "create"
               ]
-            },
-            "description": "employeeType contractor. Employee-only fields (employeeId, employmentDate, jobType, probationPeriod, salary, salaryCurrency) are not required. contractOption foundation_hr needs contractBody (tokens saved as sent) and finalContract null.",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"employeeType\": \"contractor\",\n  \"firstName\": \"Ada\",\n  \"lastName\": \"Okafor\",\n  \"middleName\": \"Chioma\",\n  \"email\": \"ada@email.com\",\n  \"contractDuration\": \"6M\",\n  \"workMode\": \"remote\",\n  \"departmentCode\": \"ENG\",\n  \"jobTitleCode\": \"FE-DEV\",\n  \"supervisorId\": \"6aafad5f843d4861546dfafd\",\n  \"contractDetails\": {\n    \"contractType\": \"individual\",\n    \"contractId\": \"CTR-0012\",\n    \"contractDate\": \"2026-12-15T00:00:00.000Z\",\n    \"invoicing\": \"automatic\",\n    \"contractOption\": \"foundation_hr\",\n    \"contractBody\": \"This Contractor Agreement is made on {{contract_date}} between the Company and {{first_name}} {{last_name}}...\",\n    \"finalContract\": null,\n    \"scopeOfWork\": \"Design and build the marketing site\",\n    \"contractFee\": 450000,\n    \"contractFeeCurrency\": \"NGN\"\n  }\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
             }
           },
           "response": []
         },
         {
-          "name": "Create a contractor with their own uploaded contract",
+          "name": "Create a contractor with their own uploaded contract, start onboarding and send the invite",
           "request": {
             "method": "POST",
             "header": [
@@ -99,6 +99,16 @@
                 "value": "application/json"
               }
             ],
+            "description": "finalContract is the file object returned by POST /upload/files.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employees\": [\n    {\n      \"employeeType\": \"contractor\",\n      \"firstName\": \"Chidi\",\n      \"lastName\": \"Eze\",\n      \"middleName\": \"\",\n      \"employeeId\": \"FHR-20261219-0043\",\n      \"email\": \"chidi@company.com\",\n      \"contractDuration\": \"6M\",\n      \"workMode\": \"remote\",\n      \"departmentCode\": \"ENG\",\n      \"jobTitleCode\": \"SWE\",\n      \"supervisorId\": \"64f1b2c3d4e5f678901234ab\",\n      \"contractDetails\": {\n        \"contractType\": \"individual\",\n        \"contractId\": \"CTR-001\",\n        \"contractDate\": \"2026-12-19T00:00:00.000Z\",\n        \"invoicing\": \"automatic\",\n        \"contractOption\": \"own\",\n        \"finalContract\": {\n          \"url\": \"https://example.com/contract.pdf\",\n          \"publicId\": \"contracts/abc123\",\n          \"format\": \"pdf\",\n          \"size\": 204800,\n          \"fileName\": \"contract.pdf\"\n        },\n        \"scopeOfWork\": \"Build and maintain the billing service\",\n        \"contractFee\": 200000,\n        \"contractFeeCurrency\": \"NGN\"\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
             "url": {
               "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/create",
               "host": [
@@ -108,81 +118,12 @@
                 "employees",
                 "create"
               ]
-            },
-            "description": "contractOption own: finalContract (the uploaded file object) is required and contractBody is not sent. Use contractOption none for no contract: both are null.",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"employeeType\": \"contractor\",\n  \"firstName\": \"Ada\",\n  \"lastName\": \"Okafor\",\n  \"middleName\": \"Chioma\",\n  \"email\": \"ada@email.com\",\n  \"contractDuration\": \"6M\",\n  \"workMode\": \"remote\",\n  \"departmentCode\": \"ENG\",\n  \"jobTitleCode\": \"FE-DEV\",\n  \"supervisorId\": \"6aafad5f843d4861546dfafd\",\n  \"contractDetails\": {\n    \"contractType\": \"individual\",\n    \"contractId\": \"CTR-0012\",\n    \"contractDate\": \"2026-12-15T00:00:00.000Z\",\n    \"invoicing\": \"automatic\",\n    \"contractOption\": \"own\",\n    \"contractBody\": null,\n    \"finalContract\": {\n      \"url\": \"https://res.cloudinary.com/demo/raw/upload/contracts/ada-contract.pdf\",\n      \"publicId\": \"contracts/abc123\",\n      \"fileName\": \"Ada contract.pdf\",\n      \"format\": \"pdf\",\n      \"size\": 284311\n    },\n    \"scopeOfWork\": \"Design and build the marketing site\",\n    \"contractFee\": 450000,\n    \"contractFeeCurrency\": \"NGN\"\n  }\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
             }
           },
           "response": []
         },
         {
-          "name": "Retrieve one contractor with contractDetails",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/retrieve/:employeeId",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "employees",
-                "retrieve",
-                ":employeeId"
-              ]
-            },
-            "description": "Returns contractDetails exactly as saved (contractBody and finalContract included) when employeeType is contractor. Employees do not have the key. GET employees/retrieve/all returns it per contractor too."
-          },
-          "response": []
-        },
-        {
-          "name": "Edit a contractor's contract details",
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/update?employeeId=",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "employees",
-                "update"
-              ],
-              "query": [
-                {
-                  "key": "employeeId",
-                  "value": ""
-                }
-              ]
-            },
-            "description": "Same fields and rules as create; a partial contractDetails is merged over the saved one. After the contractor signs, changes to contractBody and finalContract are ignored.",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"contractDetails\": {\n    \"scopeOfWork\": \"Design, build and maintain the marketing site\",\n    \"contractFee\": 500000,\n    \"contractFeeCurrency\": \"NGN\"\n  }\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Contractor signs the Foundation HR contract during onboarding",
+          "name": "Create a contractor with a Foundation HR contract, start onboarding and send the invite",
           "request": {
             "method": "POST",
             "header": [
@@ -191,47 +132,59 @@
                 "value": "application/json"
               }
             ],
-            "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/onboarding/contract",
-              "host": [
-                "{{FOUNDATION_HR_STAGING_URL}}"
-              ],
-              "path": [
-                "employees",
-                "onboarding",
-                "contract"
-              ]
-            },
-            "description": "Logged-in contractor. Saves finalContract to contractDetails.finalContract and returns the updated contractDetails. Only when contractOption is foundation_hr and finalContract is still null, otherwise 400. Not an onboarding step: progress is unchanged.",
+            "description": "contractBody required; finalContract must be null (set when the contractor signs).",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"finalContract\": {\n    \"url\": \"https://res.cloudinary.com/demo/raw/upload/contracts/signed-xyz789.pdf\",\n    \"publicId\": \"contracts/signed-xyz789\",\n    \"fileName\": \"Contractor agreement - Ada Okafor.pdf\",\n    \"format\": \"pdf\",\n    \"size\": 192044\n  }\n}",
+              "raw": "{\n  \"employees\": [\n    {\n      \"employeeType\": \"contractor\",\n      \"firstName\": \"Chidi\",\n      \"lastName\": \"Eze\",\n      \"middleName\": \"\",\n      \"employeeId\": \"FHR-20261219-0044\",\n      \"email\": \"tola@company.com\",\n      \"contractDuration\": \"6M\",\n      \"workMode\": \"remote\",\n      \"departmentCode\": \"ENG\",\n      \"jobTitleCode\": \"SWE\",\n      \"supervisorId\": \"64f1b2c3d4e5f678901234ab\",\n      \"contractDetails\": {\n        \"contractType\": \"individual\",\n        \"contractId\": \"CTR-001\",\n        \"contractDate\": \"2026-12-19T00:00:00.000Z\",\n        \"invoicing\": \"automatic\",\n        \"contractOption\": \"foundation_hr\",\n        \"finalContract\": null,\n        \"scopeOfWork\": \"Build and maintain the billing service\",\n        \"contractFee\": 200000,\n        \"contractFeeCurrency\": \"NGN\",\n        \"contractBody\": \"This agreement is made between...\"\n      }\n    }\n  ]\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Retrieve the contractor's onboarding data with contractDetails to sign",
-          "request": {
-            "method": "GET",
-            "header": [],
+            },
             "url": {
-              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/onboarding/retrieve",
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/create",
               "host": [
                 "{{FOUNDATION_HR_STAGING_URL}}"
               ],
               "path": [
                 "employees",
-                "onboarding",
-                "retrieve"
+                "create"
               ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Bulk create a mix of employees and contractors and read each item result separately",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Partial success: failed items have success=false and an error; the rest are still processed.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employees\": [\n    {\n      \"employeeType\": \"employee\",\n      \"firstName\": \"Ada\",\n      \"lastName\": \"Obi\",\n      \"middleName\": \"\",\n      \"employeeId\": \"FHR-20261219-0042\",\n      \"email\": \"ada@company.com\",\n      \"employmentDate\": \"2026-12-19T00:00:00.000Z\",\n      \"contractDuration\": \"1Y\",\n      \"jobType\": \"full_time\",\n      \"workMode\": \"on_site\",\n      \"probationPeriod\": \"3M\",\n      \"departmentCode\": \"ENG\",\n      \"jobTitleCode\": \"SWE\",\n      \"supervisorId\": \"64f1b2c3d4e5f678901234ab\",\n      \"salary\": 500000,\n      \"salaryCurrency\": \"NGN\"\n    },\n    {\n      \"employeeType\": \"contractor\",\n      \"firstName\": \"Chidi\",\n      \"lastName\": \"Eze\",\n      \"middleName\": \"\",\n      \"employeeId\": \"FHR-20261219-0043\",\n      \"email\": \"chidi@company.com\",\n      \"contractDuration\": \"6M\",\n      \"workMode\": \"remote\",\n      \"departmentCode\": \"ENG\",\n      \"jobTitleCode\": \"SWE\",\n      \"supervisorId\": \"64f1b2c3d4e5f678901234ab\",\n      \"contractDetails\": {\n        \"contractType\": \"individual\",\n        \"contractId\": \"CTR-001\",\n        \"contractDate\": \"2026-12-19T00:00:00.000Z\",\n        \"invoicing\": \"automatic\",\n        \"contractOption\": \"own\",\n        \"finalContract\": {\n          \"url\": \"https://example.com/contract.pdf\",\n          \"publicId\": \"contracts/abc123\",\n          \"format\": \"pdf\",\n          \"size\": 204800,\n          \"fileName\": \"contract.pdf\"\n        },\n        \"scopeOfWork\": \"Build and maintain the billing service\",\n        \"contractFee\": 200000,\n        \"contractFeeCurrency\": \"NGN\"\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             },
-            "description": "Also returns contractDetails for contractors, so the contract can be shown for signing."
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/employees/create",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "employees",
+                "create"
+              ]
+            }
           },
           "response": []
         }

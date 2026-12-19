@@ -20,11 +20,16 @@ import { OrganizationRepository } from '../organization/repository/organization.
 import { UserRepository } from '../../generic/auth/repository/user.repository';
 import { NotificationService } from '../../generic/notification/notification.service';
 import { EmployeeStatus } from './enum/employee.enum';
+import { SettingsDomainOrganisationService } from '../../generic/setting/domain/settings.domain.organisation.service';
+import { AuditLogService } from '../../generic/audit-log/audit-log.service';
 
 const INVITE_ID = '64f1b2c3d4e5f678901234ab';
 const ORG_ID = '64f1b2c3d4e5f678901234ac';
 
 type AnyPromiseFn = (...args: any[]) => Promise<any>;
+
+const mockGetWorkflow = jest.fn<AnyPromiseFn>();
+const mockAuditRecord = jest.fn<AnyPromiseFn>();
 
 describe('EmployeeController (integration)', () => {
   let app: INestApplication<App>;
@@ -37,6 +42,7 @@ describe('EmployeeController (integration)', () => {
     findById: jest.Mock<AnyPromiseFn>;
     updateById: jest.Mock<AnyPromiseFn>;
     updateByEmployeeId: jest.Mock<AnyPromiseFn>;
+    updateEmployee: jest.Mock<AnyPromiseFn>;
     paginatedQuery: jest.Mock<AnyPromiseFn>;
   };
   let emailService: { brevoEmailDispatcher: jest.Mock<AnyPromiseFn> };
@@ -66,6 +72,7 @@ describe('EmployeeController (integration)', () => {
       findById: jest.fn<AnyPromiseFn>(),
       updateById: jest.fn<AnyPromiseFn>(),
       updateByEmployeeId: jest.fn<AnyPromiseFn>(),
+      updateEmployee: jest.fn<AnyPromiseFn>(),
       paginatedQuery: jest.fn<AnyPromiseFn>(),
     };
     emailService = {
@@ -115,6 +122,11 @@ describe('EmployeeController (integration)', () => {
           useValue: { findByUserAndOrganization: async () => [] },
         },
         { provide: NotificationService, useValue: notificationService },
+        {
+          provide: SettingsDomainOrganisationService,
+          useValue: { getEmployeeWorkflow: mockGetWorkflow },
+        },
+        { provide: AuditLogService, useValue: { record: mockAuditRecord } },
         {
           provide: LeaveRequestRepository,
           useValue: leaveRequestRepository,
@@ -208,207 +220,205 @@ describe('EmployeeController (integration)', () => {
   });
 
   describe('POST /employees/create', () => {
-    const payload = {
+    const base = {
       employeeType: 'employee',
       firstName: 'Jane',
       lastName: 'Smith',
       email: 'jane@example.com',
-      employmentDate: '2024-03-01',
-      contractDuration: 'indefinite',
+      employeeId: 'FHR-20261219-0042',
+      employmentDate: '2026-12-19T00:00:00.000Z',
+      contractDuration: '1Y',
       jobType: 'full_time',
-      workMode: 'hybrid',
-      departmentCode: 'engineering',
-      jobTitleCode: 'ENG123',
+      workMode: 'on_site',
+      departmentCode: 'ENG',
+      jobTitleCode: 'SWE',
+      salary: 500000,
+      salaryCurrency: 'NGN',
+    };
+    const contractor = {
+      employeeType: 'contractor',
+      firstName: 'Ada',
+      lastName: 'Obi',
+      email: 'ada@example.com',
+      employeeId: 'FHR-20261219-0043',
+      contractDuration: '6M',
+      workMode: 'remote',
+      contractDetails: {
+        contractType: 'individual',
+        contractId: 'CTR-001',
+        contractDate: '2026-12-19T00:00:00.000Z',
+        invoicing: 'automatic',
+        contractOption: 'own',
+        finalContract: {
+          url: 'https://example.com/c.pdf',
+          publicId: 'contracts/abc123',
+          format: 'pdf',
+          size: 204800,
+          fileName: 'contract.pdf',
+        },
+        scopeOfWork: 'Build things',
+        contractFee: 200000,
+        contractFeeCurrency: 'NGN',
+      },
     };
 
-    it('creates a draft employee with basic info and contract details', async () => {
-      employeeRepository.findOne.mockResolvedValue(null);
-      employeeRepository.create.mockResolvedValue({
-        ...payload,
-        employmentDate: new Date(payload.employmentDate),
-        status: EmployeeStatus.DRAFT,
+    beforeEach(() => {
+      mockGetWorkflow.mockResolvedValue({
+        onboarding: [
+          { id: 's1', stepName: 'Adding and inviting new employee', isSystem: true, completionRequirements: [{ step: 'Invite' }] },
+          { id: 's2', stepName: 'Self-enrolment', isSystem: true, completionRequirements: [] },
+        ],
       });
-
-      const res = await request(app.getHttpServer())
-        .post('/employees/create')
-        .send(payload);
-
-      expect(res.status).toBe(201);
-      expect(res.body.data.status).toBe(EmployeeStatus.DRAFT);
-      expect(employeeRepository.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          departmentCode: 'engineering',
-          jobTitleCode: 'ENG123',
-        }),
-      );
+      mockAuditRecord.mockResolvedValue(undefined);
+      (employeeUtility as any).encrypt = jest.fn((v: string) => `enc-${v}`);
+      employeeRepository.findOne.mockResolvedValue(null);
+      employeeRepository.create.mockImplementation(async (doc: any) => ({
+        _id: `id-${doc.email}`,
+        ...doc,
+      }));
+      employeeRepository.findById.mockImplementation(async (id: any) => ({ _id: id }));
+      employeeRepository.updateById.mockResolvedValue({});
+      employeeRepository.updateEmployee.mockResolvedValue({});
+      employeeRepository.findByEmail.mockResolvedValue({
+        employeeOnboardingSteps: [
+          { isCompleted: false, completionRequirements: [{ step: 'Invite' }] },
+        ],
+      });
+      organizationRepository.findOrg.mockResolvedValue({ slug: 'acme', name: 'Acme' });
     });
 
-    it('completes details for the employee invited via inviteId', async () => {
-      employeeRepository.findById.mockResolvedValue({
-        _id: INVITE_ID,
-        email: 'jane@example.com',
-        status: EmployeeStatus.DRAFT,
-      });
-      employeeRepository.updateById.mockResolvedValue({
-        _id: INVITE_ID,
-        email: 'jane@example.com',
-        firstName: 'Jane',
-        lastName: 'Smith',
-      });
-
+    it('creates, initialises onboarding and invites in one request', async () => {
       const res = await request(app.getHttpServer())
         .post('/employees/create')
-        .send({ ...payload, inviteId: INVITE_ID });
+        .send({ employees: [base] });
 
-      expect(res.status).toBe(201);
+      expect(res.status).toBe(200);
+      expect(res.body.message).toBe('Employees processed');
+      expect(res.body.data.results).toEqual([
+        {
+          index: 0,
+          success: true,
+          employeeId: 'FHR-20261219-0042',
+          _id: 'id-jane@example.com',
+          onboardingInitialized: true,
+          inviteSent: true,
+          error: null,
+        },
+      ]);
       expect(employeeRepository.updateById).toHaveBeenCalledWith(
-        INVITE_ID,
-        expect.objectContaining({ firstName: 'Jane' }),
+        'id-jane@example.com',
+        expect.objectContaining({ employeeOnboardingSteps: expect.any(Array) }),
       );
+      expect(employeeRepository.updateEmployee).toHaveBeenCalledWith(
+        { email: 'jane@example.com' },
+        expect.objectContaining({ status: EmployeeStatus.ACTIVE }),
+      );
+      expect(emailService.brevoEmailDispatcher).toHaveBeenCalledTimes(1);
+      expect(
+        mockAuditRecord.mock.calls.map((c: any[]) => c[0].route.action),
+      ).toEqual(['onboarding_started', 'employee_invited']);
     });
 
-    it('accepts a partial payload with only email', async () => {
-      employeeRepository.findOne.mockResolvedValue(null);
-      employeeRepository.create.mockResolvedValue({
-        email: 'jane@example.com',
-        status: EmployeeStatus.DRAFT,
-      });
-
+    it('handles a contractor and an employee in the same request', async () => {
       const res = await request(app.getHttpServer())
         .post('/employees/create')
-        .send({ email: 'jane@example.com' });
+        .send({ employees: [base, contractor] });
 
-      expect(res.status).toBe(201);
-    });
-
-    it('rejects a missing email', async () => {
-      const { email: _, ...payloadWithoutEmail } = payload;
-      const res = await request(app.getHttpServer())
-        .post('/employees/create')
-        .send(payloadWithoutEmail);
-
-      expect(res.status).toBe(400);
-    });
-
-    it('rejects when the email does not match the invited account', async () => {
-      employeeRepository.findById.mockResolvedValue({
-        _id: INVITE_ID,
-        email: 'other@example.com',
-        status: EmployeeStatus.DRAFT,
-      });
-
-      const res = await request(app.getHttpServer())
-        .post('/employees/create')
-        .send({ ...payload, inviteId: INVITE_ID });
-
-      expect(res.status).toBe(400);
-    });
-
-    it('rejects an invalid email', async () => {
-      const res = await request(app.getHttpServer())
-        .post('/employees/create')
-        .send({ ...payload, email: 'not-an-email' });
-
-      expect(res.status).toBe(400);
-    });
-
-    it('rejects an invalid employee type', async () => {
-      const res = await request(app.getHttpServer())
-        .post('/employees/create')
-        .send({ ...payload, employeeType: 'freelancer' });
-
-      expect(res.status).toBe(400);
-    });
-
-    it('accepts a supervisor object and stores only the supervisor id', async () => {
-      employeeRepository.findOne.mockResolvedValue(null);
-      employeeRepository.create.mockResolvedValue({
-        ...payload,
-        supervisor: '64f1b2c3d4e5f678901234ac',
-        status: EmployeeStatus.DRAFT,
-      });
-
-      const res = await request(app.getHttpServer())
-        .post('/employees/create')
-        .send({
-          ...payload,
-          supervisor: {
-            id: '64f1b2c3d4e5f678901234ac',
-            name: 'Mike Ross',
-            avatar: 'https://avatar.example.com/mike.png',
-          },
-        });
-
-      expect(res.status).toBe(201);
+      expect(res.status).toBe(200);
+      expect(res.body.data.results.map((r: any) => r.success)).toEqual([true, true]);
       expect(employeeRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
-          supervisor: '64f1b2c3d4e5f678901234ac',
+          employeeType: 'contractor',
+          contractDetails: expect.objectContaining({ contractId: 'CTR-001' }),
         }),
       );
     });
 
-    it('accepts a supervisor string id when provided', async () => {
-      employeeRepository.findOne.mockResolvedValue(null);
-      employeeRepository.create.mockResolvedValue({
-        ...payload,
-        supervisor: '64f1b2c3d4e5f678901234ac',
-        status: EmployeeStatus.DRAFT,
-      });
-
-      const res = await request(app.getHttpServer())
-        .post('/employees/create')
-        .send({
-          ...payload,
-          supervisor: '64f1b2c3d4e5f678901234ac',
-        });
-
-      expect(res.status).toBe(201);
-      expect(employeeRepository.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          supervisor: '64f1b2c3d4e5f678901234ac',
-        }),
+    it('reports a bad item without stopping the others', async () => {
+      employeeRepository.findOne.mockImplementation(async (q: any) =>
+        q.email === 'jane@example.com' ? { _id: 'x' } : null,
       );
-    });
 
-    it('omits supervisor when not provided', async () => {
-      employeeRepository.findOne.mockResolvedValue(null);
-      employeeRepository.create.mockResolvedValue({
-        ...payload,
-        status: EmployeeStatus.DRAFT,
+      const res = await request(app.getHttpServer())
+        .post('/employees/create')
+        .send({ employees: [base, contractor] });
+
+      expect(res.status).toBe(200);
+      const [first, second] = res.body.data.results;
+      expect(first).toMatchObject({
+        index: 0,
+        success: false,
+        _id: null,
+        onboardingInitialized: false,
+        inviteSent: false,
       });
-
-      const res = await request(app.getHttpServer())
-        .post('/employees/create')
-        .send(payload);
-
-      expect(res.status).toBe(201);
-      const created = (employeeRepository.create as jest.Mock).mock
-        .calls[0][0] as Record<string, any>;
-      expect(created.supervisor).toBeUndefined();
+      expect(first.error).toMatch(/already exists/);
+      expect(second).toMatchObject({ index: 1, success: true });
     });
 
-    it('rejects an invalid contract duration', async () => {
+    it('rejects a contractor without contract details, per item', async () => {
+      const { contractDetails: _, ...noDetails } = contractor;
       const res = await request(app.getHttpServer())
         .post('/employees/create')
-        .send({ ...payload, contractDuration: 'not-a-duration' });
+        .send({ employees: [noDetails] });
 
-      expect(res.status).toBe(400);
+      expect(res.status).toBe(200);
+      expect(res.body.data.results[0].success).toBe(false);
+      expect(res.body.data.results[0].error).toMatch(/Contract details/);
+      expect(employeeRepository.create).not.toHaveBeenCalled();
     });
 
-    it('rejects an invalid work mode', async () => {
+    it('rejects an invalid item per item (bad email) with HTTP 200', async () => {
       const res = await request(app.getHttpServer())
         .post('/employees/create')
-        .send({ ...payload, workMode: 'not-a-mode' });
+        .send({ employees: [{ ...base, email: 'nope' }] });
 
-      expect(res.status).toBe(400);
+      expect(res.status).toBe(200);
+      expect(res.body.data.results[0].success).toBe(false);
+      expect(employeeRepository.create).not.toHaveBeenCalled();
     });
 
-    it('rejects an invalid probation period', async () => {
+    it('keeps the employee when onboarding fails and skips the invite', async () => {
+      mockGetWorkflow.mockRejectedValue(new Error('workflow down'));
+
       const res = await request(app.getHttpServer())
         .post('/employees/create')
-        .send({ ...payload, probationPeriod: '7 years' });
+        .send({ employees: [base] });
 
-      expect(res.status).toBe(400);
+      expect(res.status).toBe(200);
+      expect(res.body.data.results[0]).toMatchObject({
+        success: false,
+        _id: 'id-jane@example.com',
+        onboardingInitialized: false,
+        inviteSent: false,
+      });
+      expect(res.body.data.results[0].error).toMatch(/onboarding failed/);
+      expect(emailService.brevoEmailDispatcher).not.toHaveBeenCalled();
+    });
+
+    it('keeps the employee and onboarding when the invite fails', async () => {
+      emailService.brevoEmailDispatcher.mockRejectedValue(new Error('smtp down'));
+
+      const res = await request(app.getHttpServer())
+        .post('/employees/create')
+        .send({ employees: [base] });
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.results[0]).toMatchObject({
+        success: false,
+        onboardingInitialized: true,
+        inviteSent: false,
+      });
+      expect(res.body.data.results[0].error).toMatch(/invite failed/);
+    });
+
+    it('rejects a body that is not a non-empty employees array', async () => {
+      for (const body of [{}, { employees: [] }, { employees: 'x' }]) {
+        const res = await request(app.getHttpServer())
+          .post('/employees/create')
+          .send(body);
+        expect(res.status).toBe(400);
+      }
     });
   });
 

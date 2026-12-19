@@ -3,7 +3,6 @@ import { AppException } from '../../../common/response/app-exception';
 import { DEFAULT_EMPLOYEE_WORKFLOW_SETTINGS } from '../../generic/setting/domain/settings.domain.organisation.service';
 import { OnboardingService } from './onboarding.service';
 import {
-  AddEmployeeOnboardingDto,
   RetrieveEmployeeOnboardingDto,
   UpdateEmployeeOnboardingStepDto,
 } from './dto/employee-onboarding.dto';
@@ -93,89 +92,6 @@ describe('OnboardingService', () => {
       notificationService as any,
       activityLogService as any,
     );
-  });
-
-  describe('addEmployeeOnboarding', () => {
-    it('initializes onboarding with the full organization workflow snapshot', async () => {
-      employeeRepository.findById.mockResolvedValue(
-        buildEmployee({ employeeOnboardingSteps: [] }),
-      );
-      employeeRepository.updateById.mockResolvedValue(buildEmployee());
-      settingsDomainOrganisationService.getEmployeeWorkflow.mockResolvedValue({
-        onboarding: [
-          {
-            ...DEFAULT_EMPLOYEE_WORKFLOW_SETTINGS.onboarding[0],
-            id: STEP_ID,
-          },
-          {
-            ...DEFAULT_EMPLOYEE_WORKFLOW_SETTINGS.onboarding[1],
-            id: 'step-2',
-          },
-          {
-            id: 'step-3',
-            stepName: 'Right to work check',
-            responsibleParty: 'New hire',
-            taskType: 'upload_documents',
-            dueDate: DueDate.ONE_DAY_AFTER_JOINING,
-            instructions: 'Upload a valid right to work document.',
-            attachmentUrls: ['https://example.com/guide.pdf'],
-            completionRequirements: [
-              { step: 'Employee uploads right to work document' },
-            ],
-            isSystem: false,
-            isCompleted: false,
-          },
-        ],
-      });
-
-      const dto: AddEmployeeOnboardingDto = { employeeId: EMPLOYEE_ID };
-
-      const result: any = await service.addEmployeeOnboarding(ORG_ID, dto);
-
-      expect(result.employeeId).toBe(EMPLOYEE_ID);
-      expect(result.steps).toHaveLength(3);
-      expect(result.steps[0].stepName).toBe('Adding and inviting new employee');
-      expect(result.steps[1].stepName).toBe('Self-enrolment');
-      expect(result.steps[2].stepName).toBe('Right to work check');
-      expect(result.steps[0].dueDate).toBeNull();
-      expect(result.steps[2].dueDate).toBe('1_day_after_joining');
-      expect(result.steps[2].responsibleParty).toBe('New hire');
-      expect(result.steps[2].taskType).toBe('upload_documents');
-      expect(result.steps[2].attachmentUrls).toEqual([
-        'https://example.com/guide.pdf',
-      ]);
-      expect(result.steps[0].startedAt).toBeInstanceOf(Date);
-      expect(result.steps[1].startedAt).toBeNull();
-      expect(result.steps[2].startedAt).toBeNull();
-      expect(result.overallProgress).toBe(0);
-      expect(
-        settingsDomainOrganisationService.getEmployeeWorkflow,
-      ).toHaveBeenCalledWith(ORG_ID);
-      expect(employeeRepository.updateById).toHaveBeenCalledWith(
-        EMPLOYEE_ID,
-        expect.objectContaining({
-          employeeOnboardingSteps: expect.any(Array),
-        }),
-      );
-    });
-
-    it('throws 404 when employee does not exist', async () => {
-      employeeRepository.findById.mockResolvedValue(null);
-
-      await expect(
-        service.addEmployeeOnboarding(ORG_ID, { employeeId: EMPLOYEE_ID }),
-      ).rejects.toThrow(AppException);
-    });
-
-    it('throws 403 when employee belongs to another organization', async () => {
-      employeeRepository.findById.mockResolvedValue(
-        buildEmployee({ organizationId: 'other-org' }),
-      );
-
-      await expect(
-        service.addEmployeeOnboarding(ORG_ID, { employeeId: EMPLOYEE_ID }),
-      ).rejects.toThrow(AppException);
-    });
   });
 
   describe('getEmployeeOnboarding', () => {

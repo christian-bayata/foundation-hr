@@ -1,4 +1,10 @@
-import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  forwardRef,
+  HttpStatus,
+  Inject,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { isValidObjectId, Mongoose, QueryFilter } from 'mongoose';
 import { AppResponse } from '../../../common/response/app-response';
@@ -46,6 +52,7 @@ import { OrganizationRepository } from '../organization/repository/organization.
 import { LeaveRequestRepository } from '../leave/repository/leave-request.repository';
 import { MssContext } from '../../../common/mss/mss-context';
 import { SystemRole } from '../../generic/auth/enum/role.enum';
+import { EmployeeOnboardingStep } from './entity/employee.schema';
 import { EmployeeAcceptInviteDto } from './dto/invite-employees.dto';
 import { EmployeeSetPasswordDto } from './dto/set-password.dto';
 import { contractDetailsSchema, contractFileSchema } from './dto/contract-details.schema';
@@ -69,6 +76,12 @@ import { OnboardingDocument } from '../organization/entity/organization.schema';
 import { grantsAccess } from '../../generic/setting/access-control/enum/admin-status.enum';
 import { JobTitleRepository } from '../organization/repository/job-title.repository';
 import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
+import { SettingsDomainOrganisationService } from '../../generic/setting/domain/settings.domain.organisation.service';
+import { AuditLogService } from '../../generic/audit-log/audit-log.service';
+import { clientIp } from '../../generic/audit-log/audit-log.middleware';
+import { PermissionModule } from '../../generic/auth/enum/module.enum';
+import { createEmployeeSchema } from './dto/create-employee.schema';
+import type { IRequest } from '../../../common';
 
 interface MongooseDuplicateError {
   code?: number;
@@ -153,6 +166,10 @@ export class EmployeeService {
     private readonly leaveRequestRepository: LeaveRequestRepository,
     @Inject(EmployeeChangeService)
     private readonly employeeChangeService: EmployeeChangeService,
+    @Inject(forwardRef(() => SettingsDomainOrganisationService))
+    private readonly settingsDomainOrganisationService: SettingsDomainOrganisationService,
+    @Inject(AuditLogService)
+    private readonly auditLogService: AuditLogService,
   ) {}
 
   /**
@@ -798,62 +815,7 @@ export class EmployeeService {
           //   continue;
           // }
 
-          const inviteExpiresAt = new Date(Date.now() + INVITE_LINK_TTL_MS);
-          const [_, organizationDetails] = await Promise.all([
-            this.employeeRepository.updateEmployee(
-              { email },
-              {
-                status: EmployeeStatus.ACTIVE,
-                inviteExpiresAt,
-              },
-            ),
-            this.organizationRepository.findOrg(
-              { _id: organizationId },
-              'slug name',
-            ),
-          ]);
-
-          // When an admin invites an employee, step 1 ("Adding and inviting
-          // new employee") is marked as completed automatically.
-          const invitedEmployee =
-            await this.employeeRepository.findByEmail(email);
-          if (
-            invitedEmployee?.employeeOnboardingSteps?.length &&
-            !invitedEmployee.employeeOnboardingSteps[0]?.isCompleted
-          ) {
-            const now = new Date();
-            const steps = invitedEmployee.employeeOnboardingSteps.map(
-              (step, index) => {
-                if (index !== 0) {
-                  return step;
-                }
-                return {
-                  ...step,
-                  isCompleted: true,
-                  startedAt: step.startedAt ?? now,
-                  completedAt: now,
-                  completionRequirements: (
-                    step.completionRequirements ?? []
-                  ).map((req) => ({
-                    ...req,
-                    isCompleted: true,
-                    completedAt: now,
-                  })),
-                };
-              },
-            );
-            await this.employeeRepository.updateEmployee(
-              { email },
-              { employeeOnboardingSteps: steps },
-            );
-          }
-
-          /* Send email to employee */
-          await this.dispatchInvite(
-            email,
-            inviteExpiresAt,
-            organizationDetails,
-          );
+          await this.sendInvite(email, organizationId!);
 
           result.invited.push({
             email,
@@ -879,6 +841,280 @@ export class EmployeeService {
       AppResponse.error(error);
       throw error;
     }
+  }
+
+  /**
+   * @Responsibility: Everything an invite does for one email: activate the
+   * employee and set the link expiry, complete onboarding step 1 ("Adding and
+   * inviting new employee"), and send the invite email. Shared by the invite
+   * (resend) endpoint and bulk create so both fire identical side effects.
+   *
+   * @throws The underlying error when any part fails
+   */
+  async sendInvite(email: string, organizationId: string): Promise<void> {
+    const inviteExpiresAt = new Date(Date.now() + INVITE_LINK_TTL_MS);
+    const [_, organizationDetails] = await Promise.all([
+      this.employeeRepository.updateEmployee(
+        { email },
+        {
+          status: EmployeeStatus.ACTIVE,
+          inviteExpiresAt,
+        },
+      ),
+      this.organizationRepository.findOrg(
+        { _id: organizationId },
+        'slug name',
+      ),
+    ]);
+
+    // When an admin invites an employee, step 1 ("Adding and inviting
+    // new employee") is marked as completed automatically.
+    const invitedEmployee = await this.employeeRepository.findByEmail(email);
+    if (
+      invitedEmployee?.employeeOnboardingSteps?.length &&
+      !invitedEmployee.employeeOnboardingSteps[0]?.isCompleted
+    ) {
+      const now = new Date();
+      const steps = invitedEmployee.employeeOnboardingSteps.map(
+        (step, index) => {
+          if (index !== 0) {
+            return step;
+          }
+          return {
+            ...step,
+            isCompleted: true,
+            startedAt: step.startedAt ?? now,
+            completedAt: now,
+            completionRequirements: (step.completionRequirements ?? []).map(
+              (req) => ({
+                ...req,
+                isCompleted: true,
+                completedAt: now,
+              }),
+            ),
+          };
+        },
+      );
+      await this.employeeRepository.updateEmployee(
+        { email },
+        { employeeOnboardingSteps: steps },
+      );
+    }
+
+    /* Send email to employee */
+    await this.dispatchInvite(email, inviteExpiresAt, organizationDetails);
+  }
+
+  /**
+   * @Responsibility: Initialize onboarding tracking for a new employee.
+   * Snapshots the organization's onboarding workflow, including the required
+   * system steps plus any custom steps. All completion requirements start as
+   * incomplete, and the first step is marked as started.
+   *
+   * @param employeeId - Mongo _id of the employee
+   * @param organizationId - The organization whose workflow is snapshotted
+   *
+   * @throws {404} Employee not found
+   */
+  async initializeOnboarding(
+    employeeId: string,
+    organizationId: string,
+  ): Promise<EmployeeOnboardingStep[]> {
+    const employee = await this.employeeRepository.findById(employeeId);
+    if (!employee) {
+      AppResponse.error({
+        message: 'Employee not found',
+        status: HttpStatus.NOT_FOUND,
+      });
+    }
+
+    const workflow =
+      await this.settingsDomainOrganisationService.getEmployeeWorkflow(
+        organizationId,
+      );
+    const startedAt = new Date();
+
+    const onboardingSteps = (workflow.onboarding ?? []).map((step, index) => ({
+      stepId: step.id,
+      stepName: step.stepName,
+      responsibleParty: step.responsibleParty ?? null,
+      taskType: step.taskType ?? null,
+      dueDate: step.dueDate ?? null,
+      instructions: step.instructions ?? null,
+      attachmentUrls: step.attachmentUrls ?? [],
+      isSystem: step.isSystem ?? false,
+      isCompleted: false,
+      startedAt: index === 0 ? startedAt : null,
+      completedAt: null,
+      completionRequirements: (step.completionRequirements ?? []).map(
+        (req) => ({
+          step: req.step,
+          isCompleted: false,
+          completedAt: null,
+        }),
+      ),
+    }));
+
+    await this.employeeRepository.updateById(employeeId, {
+      employeeOnboardingSteps: onboardingSteps,
+    });
+
+    this.logger.log(
+      `Initialized onboarding for employee ${employeeId} in org ${organizationId}`,
+    );
+    return onboardingSteps;
+  }
+
+  /**
+   * @Responsibility: Create employees or contractors in bulk. Per item, in
+   * order: create the employee, initialise onboarding, send the invite. Best
+   * effort: no rollback, a failed item never stops the rest, and an employee
+   * is kept even when its onboarding or invite fails.
+   *
+   * @param items - One entry per employee/contractor
+   * @param req - The admin's request (organization, actor, audit context)
+   * @param scopeItem - Applies MSS supervisor scoping to an item; its failure
+   * fails only that item
+   * @returns One result per item, in request order
+   */
+  async createEmployees(
+    items: Record<string, any>[],
+    req: IRequest,
+    scopeItem?: (item: Record<string, any>) => Promise<void>,
+  ) {
+    const organizationId = req.user?.organizationId;
+    if (!organizationId) {
+      AppResponse.error({
+        message: `Organization not set up. Please complete organization setup first.`,
+        status: HttpStatus.BAD_REQUEST,
+      });
+    }
+
+    const ipAddress = clientIp(
+      req.headers?.['x-forwarded-for'],
+      req.socket?.remoteAddress,
+    );
+    const record = (
+      action: string,
+      label: string,
+      module: PermissionModule,
+      path: string,
+      name: string | null,
+    ) =>
+      this.auditLogService.record(
+        {
+          route: { method: 'POST', path, action, label, module },
+          params: {},
+          query: {},
+          body: {},
+          user: req.user as any,
+        },
+        { statusCode: 200, ipAddress, keyword: name },
+      );
+
+    const results: {
+      index: number;
+      success: boolean;
+      employeeId: string | null;
+      _id: string | null;
+      onboardingInitialized: boolean;
+      inviteSent: boolean;
+      error: string | null;
+    }[] = [];
+
+    for (const [index, raw] of items.entries()) {
+      const result = {
+        index,
+        success: false,
+        employeeId: (raw?.employeeId as string | undefined) ?? null,
+        _id: null as string | null,
+        onboardingInitialized: false,
+        inviteSent: false,
+        error: null as string | null,
+      };
+      results.push(result);
+
+      const messageOf = (error: any) =>
+        error?.code === 11000
+          ? 'An employee with this email or employee ID already exists'
+          : (error?.message ?? 'Unknown error');
+
+      let name: string | null = null;
+      let email = '';
+      try {
+        const { error, value } = createEmployeeSchema.validate(
+          { ...raw, req: undefined },
+          { abortEarly: false },
+        );
+        if (error) {
+          AppResponse.error({
+            message: error.details.map((d) => d.message).join(' '),
+            status: HttpStatus.BAD_REQUEST,
+          });
+        }
+        const item = { ...raw, ...value } as CreateEmployeeDto;
+        delete item.inviteId;
+        if (
+          item.employeeType === EmployeeType.CONTRACTOR &&
+          !item.contractDetails
+        ) {
+          AppResponse.error({
+            message: 'Contract details are required for a contractor.',
+            status: HttpStatus.BAD_REQUEST,
+          });
+        }
+        await scopeItem?.(item);
+        item.req = req;
+
+        const created: any = await this.createEmployee(item);
+        result._id = String(created._id);
+        result.employeeId = created.employeeId ?? result.employeeId;
+        email = String(created.email);
+        name =
+          [created.firstName, created.lastName].filter(Boolean).join(' ') ||
+          null;
+      } catch (error: any) {
+        result.error = messageOf(error);
+        this.logger.error(
+          `Bulk create failed for item ${index}: ${result.error}`,
+        );
+        continue;
+      }
+
+      try {
+        await this.initializeOnboarding(result._id!, organizationId!);
+        result.onboardingInitialized = true;
+        await record(
+          'onboarding_started',
+          'Started onboarding for',
+          PermissionModule.ONBOARDING,
+          'onboarding/employee/add',
+          name,
+        );
+      } catch (error: any) {
+        result.error = `Employee created, but onboarding failed: ${messageOf(error)}`;
+        this.logger.error(`Onboarding failed for ${result._id}: ${error?.message}`);
+        continue;
+      }
+
+      try {
+        await this.sendInvite(email, organizationId!);
+        result.inviteSent = true;
+        result.success = true;
+        await record(
+          'employee_invited',
+          'Invited employee',
+          PermissionModule.TALENT_MANAGEMENT,
+          'employees/invite',
+          name,
+        );
+      } catch (error: any) {
+        result.error = `Employee created, but invite failed: ${messageOf(error)}`;
+        this.logger.error(`Invite failed for ${result._id}: ${error?.message}`);
+      }
+    }
+
+    return { results };
   }
 
   /**

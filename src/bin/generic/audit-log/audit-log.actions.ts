@@ -103,7 +103,6 @@ const EMPLOYEES = [
     ['POST', 'finance-information', 'onboarding_finance_information_submitted', 'Submitted onboarding finance information'],
   ]),
   ...group(M.ONBOARDING, 'onboarding/employee', [
-    ['POST', 'add', 'onboarding_started', 'Started onboarding for'],
     ['PATCH', 'update', 'onboarding_updated', 'Updated onboarding for'],
     ['PATCH', 'cancel', 'onboarding_cancelled', 'Cancelled onboarding for'],
     ['POST', 'nudge', 'onboarding_nudged', 'Sent onboarding reminder to'],

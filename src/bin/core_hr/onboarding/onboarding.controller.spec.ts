@@ -16,7 +16,6 @@ type AnyPromiseFn = (...args: any[]) => Promise<any>;
 describe('OnboardingController (integration)', () => {
   let app: INestApplication<App>;
   let onboardingService: {
-    addEmployeeOnboarding: jest.Mock<AnyPromiseFn>;
     getEmployeeOnboarding: jest.Mock<AnyPromiseFn>;
     updateEmployeeOnboardingStep: jest.Mock<AnyPromiseFn>;
     listEmployeeOnboarding: jest.Mock<AnyPromiseFn>;
@@ -28,7 +27,6 @@ describe('OnboardingController (integration)', () => {
     jest.clearAllMocks();
 
     onboardingService = {
-      addEmployeeOnboarding: jest.fn(),
       getEmployeeOnboarding: jest.fn(),
       updateEmployeeOnboardingStep: jest.fn(),
       listEmployeeOnboarding: jest.fn(),
@@ -68,39 +66,6 @@ describe('OnboardingController (integration)', () => {
 
   afterEach(async () => {
     await app.close();
-  });
-
-  describe('POST /onboarding/employee/add', () => {
-    it('initializes employee onboarding with a valid payload', async () => {
-      const payload = { employeeId: EMPLOYEE_ID };
-      const created = {
-        employeeId: EMPLOYEE_ID,
-        steps: [],
-        overallProgress: 0,
-      };
-      onboardingService.addEmployeeOnboarding.mockResolvedValue(created);
-
-      const response = await request(app.getHttpServer())
-        .post('/onboarding/employee/add')
-        .send(payload);
-
-      expect(response.status).toBe(201);
-      expect(response.body.status).toBe(true);
-      expect(response.body.data).toEqual(created);
-      expect(onboardingService.addEmployeeOnboarding).toHaveBeenCalledWith(
-        ORG_ID,
-        payload,
-      );
-    });
-
-    it('rejects when employee ID is missing', async () => {
-      const response = await request(app.getHttpServer())
-        .post('/onboarding/employee/add')
-        .send({});
-
-      expect(response.status).toBe(400);
-      expect(onboardingService.addEmployeeOnboarding).not.toHaveBeenCalled();
-    });
   });
 
   describe('GET /onboarding/employee/retrieve', () => {
