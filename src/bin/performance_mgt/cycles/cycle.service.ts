@@ -3,8 +3,11 @@ import { AppraisalRepository } from '../appraisals/appraisal.repository';
 import type { Appraisal } from '../appraisals/appraisal.schema';
 import { GoalRepository } from '../goals/goal.repository';
 import { goalProgress } from '../goals/goal.rules';
-import { Settings } from '../settings/settings.defaults';
-import { PerformanceSettingsService } from '../settings/settings.service';
+import { DEFAULT_SETTINGS, Settings } from '../settings/settings.defaults';
+import {
+  overlay,
+  PerformanceSettingsService,
+} from '../settings/settings.service';
 import { Actor, canReadAll } from '../shared/access/actor';
 import { ExportRequest, ExportService } from '../shared/access/export.service';
 import { ActivityEntity } from '../shared/activity/activity.schema';
@@ -100,7 +103,10 @@ export class CycleService implements OnModuleInit {
 
   /** The settings a cycle runs on: its own copy, or the live ones for a draft. */
   async settingsOf(cycle: StoredCycle): Promise<Settings> {
-    return cycle.settings ?? this.settings.get(cycle.organizationId);
+    // Settings added after a cycle was published take their default.
+    return cycle.settings
+      ? overlay(DEFAULT_SETTINGS, cycle.settings)
+      : this.settings.get(cycle.organizationId);
   }
 
   liveSettings(organizationId: string): Promise<Settings> {
