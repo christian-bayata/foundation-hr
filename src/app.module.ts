@@ -22,10 +22,7 @@ import { SettingModule } from './bin/generic/setting/setting.module';
 import { FileUploadModule } from './file-upload/file-upload.module';
 import { EventModule } from './event/event.module';
 import { HttpExceptionFilter } from './common';
-import { GoalSettingModule } from './bin/performance_mgt/goal-setting/goal-settings.module';
-import { AppraisalModule } from './bin/performance_mgt/appraisal/appraisal.module';
-import { CalibrationModule } from './bin/performance_mgt/calibration/calibration.module';
-import { FeedbackModule } from './bin/performance_mgt/360-feedback/360-feedback.module';
+import { PerformanceModule } from './bin/performance_mgt/performance.module';
 
 // export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -45,10 +42,7 @@ import { FeedbackModule } from './bin/performance_mgt/360-feedback/360-feedback.
     NotificationModule,
     OffboardingModule,
     OnboardingModule,
-    GoalSettingModule,
-    AppraisalModule,
-    CalibrationModule,
-    FeedbackModule,
+    PerformanceModule,
     RequestModule,
     SettingModule,
     FileUploadModule,

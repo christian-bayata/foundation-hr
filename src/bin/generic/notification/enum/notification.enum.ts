@@ -15,6 +15,7 @@ export enum NotificationType {
   ACCOUNT_DEVICE_REMOVED = 'account_device_removed',
   ACCOUNT_TWO_FACTOR_ENABLED = 'account_two_factor_enabled',
   ACCOUNT_TWO_FACTOR_DISABLED = 'account_two_factor_disabled',
+  PERFORMANCE_UPDATE = 'performance_update',
 }
 
 export enum NotificationCategory {
@@ -24,6 +25,7 @@ export enum NotificationCategory {
   ONBOARDING = 'onboarding',
   EMPLOYEE = 'employee',
   CALENDAR = 'calendar',
+  PERFORMANCE = 'performance',
   SYSTEM = 'system',
 }
 
@@ -47,6 +49,7 @@ export enum NotificationEntityType {
   ONBOARDING = 'onboarding',
   EMPLOYEE = 'employee',
   CALENDAR_EVENT = 'calendar_event',
+  PERFORMANCE = 'performance',
   BROADCAST = 'broadcast',
   SYSTEM = 'system',
 }

@@ -215,6 +215,22 @@ export class AuditLogService {
         const id = params.employeeId ?? query.employeeId ?? body.employeeId;
         return fullName(await find(Employee.name, id));
       }
+      if (path.startsWith('performance-management/')) {
+        if (query.section) return String(query.section);
+        const plan = path.includes('/development-plans/')
+          ? 'DevelopmentPlan'
+          : 'ImprovementPlan';
+        const record =
+          (await find('Appraisal', query.appraisalId)) ??
+          (await find('Appeal', query.appealId)) ??
+          (await find('FeedbackSubject', query.subjectId)) ??
+          (await find('PlanRequest', query.requestId)) ??
+          (await find(plan, query.planId)) ??
+          (await find('CalibrationSession', query.sessionId)) ??
+          (await find('FeedbackCycle', query.feedbackCycleId)) ??
+          (await find('Cycle', query.cycleId));
+        return record?.person?.name ?? record?.name ?? null;
+      }
       if (['department_updated', 'department_deleted'].includes(action)) {
         const id = query.id ?? query.departmentId ?? body.id;
         return (await find('Department', id))?.name ?? null;

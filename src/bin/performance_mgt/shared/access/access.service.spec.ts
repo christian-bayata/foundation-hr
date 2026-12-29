@@ -1,0 +1,88 @@
+import { InfoAccess } from '../../../generic/auth/enum/info-access.enum';
+import { PermissionModule } from '../../../generic/auth/enum/module.enum';
+import { SystemRole } from '../../../generic/auth/enum/role.enum';
+import { AdminStatus } from '../../../generic/setting/access-control/enum/admin-status.enum';
+import { AccessService } from './access.service';
+
+const employee = { _id: 'employee', firstName: 'Ada', lastName: 'Obi' };
+const service = (over: Record<string, unknown> = {}) =>
+  new AccessService({
+    findEmployeeFor: async () => employee,
+    isOwner: async () => false,
+    findAssignments: async () => [],
+    findUser: async () => ({ name: 'Ada Obi' }),
+    ...over,
+  } as any);
+const admin: any = {
+  userId: 'admin',
+  adminUserId: 'admin',
+  employeeId: 'employee',
+  email: 'ada@test.co',
+  organizationId: 'org',
+};
+const role = (permission: object, over = {}) => ({
+  findAssignments: async () => [
+    {
+      status: AdminStatus.ACTIVE,
+      roleId: {
+        infoAccess: InfoAccess.EVERYONE,
+        modulePermissions: {
+          [PermissionModule.PERFORMANCE_MANAGEMENT]: permission,
+        },
+        ...over,
+      },
+    },
+  ],
+});
+
+it('gives the owner and HR admins full rights', async () => {
+  expect(
+    await service({ isOwner: async () => true }).resolve(admin),
+  ).toMatchObject({ id: 'employee', isAdmin: true, isHrLead: true });
+  expect(
+    await service(role({}, { parentSystemRole: SystemRole.HR_ADMIN })).resolve(
+      admin,
+    ),
+  ).toMatchObject({ isAdmin: true, isHrLead: true });
+});
+
+it('follows the module rights of other roles', async () => {
+  expect(
+    await service(role({ view: true, edit: true })).resolve(admin),
+  ).toMatchObject({ isAdmin: true, isHrLead: false });
+  expect(await service(role({ view: true })).resolve(admin)).toMatchObject({
+    isAdmin: false,
+    isViewer: true,
+  });
+  expect(await service(role({})).resolve(admin)).toMatchObject({
+    isAdmin: false,
+    isViewer: false,
+  });
+});
+
+it('never gives a direct-reports role the whole organization', async () => {
+  expect(
+    await service(
+      role(
+        { view: true, edit: true },
+        { infoAccess: InfoAccess.DIRECT_REPORTS_ONLY },
+      ),
+    ).resolve(admin),
+  ).toMatchObject({ isAdmin: false, isViewer: false });
+});
+
+it('gives no admin rights to someone acting as an employee', async () => {
+  const asEmployee = { ...admin, userId: 'employee', adminUserId: undefined };
+  expect(
+    await service({ isOwner: async () => true }).resolve(asEmployee),
+  ).toMatchObject({ isAdmin: false, isEmployee: true });
+});
+
+it('refuses someone with neither an employee record nor a role', async () => {
+  expect(
+    await service({ findEmployeeFor: async () => null }).resolve(admin),
+  ).toBeNull();
+  expect(
+    await service().resolve({ ...admin, organizationId: undefined }),
+  ).toBeNull();
+});

@@ -53,9 +53,9 @@ export function resolveNotificationPreferences(
  * category toggle; only the channel toggles apply to it. Every type must be
  * listed, so a new one cannot be added without choosing its toggle.
  *
- * attendance, payrollAndPayslips, trainingAndDevelopment, performance and
- * productTips have no sender yet; their keys are stored and will be mapped
- * here when those modules send notifications.
+ * attendance, payrollAndPayslips, trainingAndDevelopment and productTips have
+ * no sender yet; their keys are stored and will be mapped here when those
+ * modules send notifications.
  */
 export const NOTIFICATION_TYPE_PREFERENCE: Record<
   NotificationType,
@@ -92,4 +92,6 @@ export const NOTIFICATION_TYPE_PREFERENCE: Record<
     NotificationPreferenceCategory.SYSTEM_UPDATES,
   [NotificationType.ACCOUNT_TWO_FACTOR_DISABLED]:
     NotificationPreferenceCategory.SYSTEM_UPDATES,
+  [NotificationType.PERFORMANCE_UPDATE]:
+    NotificationPreferenceCategory.PERFORMANCE,
 };
