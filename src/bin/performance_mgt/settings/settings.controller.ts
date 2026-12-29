@@ -16,16 +16,19 @@ import { idQuery, objectId, valid } from '../shared/util/validation';
 import type { SettingsSection } from './settings.defaults';
 import { QuestionSetService } from './question-set.service';
 import { PerformanceSettingsService } from './settings.service';
+import { PerspectiveWeightService } from './weight.service';
 import {
   addCompetencyBody,
   addQuestionBody,
   addQuestionSetBody,
   questionSetQuery,
   retrieveSettingsQuery,
+  saveWeightsBody,
   SECTION_SCHEMAS,
   sectionQuery,
   updateQuestionBody,
   updateQuestionSetBody,
+  weightTargetQuery,
 } from './settings.validation';
 
 const setQuery = valid(idQuery('questionSetId'));
@@ -203,5 +206,36 @@ export class PerformanceSettingsController {
     @Body(valid(addCompetencyBody)) body: any,
   ) {
     return created('Competency added', this.sets.addCompetency(actor, body));
+  }
+}
+
+/** Open to heads of department, who may set the weights of their own. */
+@Controller('performance-management/settings/perspective-weights')
+@PerformanceRoute()
+export class PerspectiveWeightController {
+  constructor(private readonly weights: PerspectiveWeightService) {}
+
+  @Get('all')
+  list(@CurrentActor() actor: Actor) {
+    return ok('Scorecard weights retrieved', this.weights.list(actor));
+  }
+
+  @Patch('update')
+  update(
+    @CurrentActor() actor: Actor,
+    @Body(valid(saveWeightsBody)) body: any,
+  ) {
+    return ok('Scorecard weights updated', this.weights.save(actor, body));
+  }
+
+  @Delete('remove')
+  remove(
+    @CurrentActor() actor: Actor,
+    @Query(valid(weightTargetQuery)) query: any,
+  ) {
+    return ok(
+      'Scorecard weights set back to the standard',
+      this.weights.remove(actor, query),
+    );
   }
 }

@@ -204,6 +204,8 @@ export const SECTION_SCHEMAS: Record<SettingsSection, Joi.ObjectSchema> = {
     employeesArrangeView: flag(),
     weightsSetBy: oneOf(['performance_admin', 'head_of_department']),
     weightsVaryBy: oneOf(['nothing', 'department', 'job_family']),
+    /** Changed through settings/perspective-weights. */
+    weightSets: Joi.any().strip(),
     perspectives: perspectivesSchema,
     formFields: Joi.object({
       description: flag(),
@@ -401,3 +403,36 @@ export const addCompetencyBody = Joi.object({
   name: text(80).required(),
   description: note(300),
 });
+
+const weightTarget = {
+  departmentId: objectId(),
+  jobFamily: text(80),
+};
+export const saveWeightsBody = Joi.object({
+  ...weightTarget,
+  jobTitleCodes: Joi.array()
+    .items(text(50))
+    .min(1)
+    .max(200)
+    .unique()
+    .when('jobFamily', {
+      is: Joi.exist(),
+      then: Joi.required(),
+      otherwise: Joi.forbidden(),
+    }),
+  weights: Joi.object()
+    .pattern(key(), percent())
+    .required()
+    .custom((weights: Record<string, number>, helpers) => {
+      const total = Object.values(weights).reduce((sum, item) => sum + item, 0);
+      return Math.abs(total - 100) < 0.001
+        ? weights
+        : helpers.message({
+            custom: `Perspective weights must total 100%. They total ${total}%.`,
+          });
+    }),
+}).xor('departmentId', 'jobFamily');
+export const weightTargetQuery = query(weightTarget).xor(
+  'departmentId',
+  'jobFamily',
+);

@@ -5,12 +5,14 @@ import { ActivityService } from '../shared/activity/activity.service';
 import { PeopleService } from '../shared/people/people.service';
 import { badRequest, forbidden } from '../shared/util/fail';
 import { CycleRepository } from '../cycles/cycle.repository';
+import { fitsPerspectives } from './weights.rules';
 import { PerformanceSettingsRepository } from './settings.repository';
 import {
   DEFAULT_SETTINGS,
   Settings,
   SETTINGS_SECTIONS,
   SettingsSection,
+  WeightSet,
 } from './settings.defaults';
 
 const isPlain = (value: unknown): value is Record<string, any> =>
@@ -46,6 +48,19 @@ export function checkSection(
     ];
     if (value.bands.length !== count)
       return `The ${value.model.replace('_', '-')} model needs ${count} bands`;
+  }
+  if (section === 'bsc') {
+    if (
+      value.weightsSetBy === 'head_of_department' &&
+      value.weightsVaryBy !== 'department'
+    )
+      return 'Heads of department can only set weights that vary by department';
+    if (
+      value.weightSets.some(
+        (set: WeightSet) => !fitsPerspectives(set.weights, value.perspectives),
+      )
+    )
+      return 'Some departments or job families have their own weights for the old perspectives. Set them back to the standard first.';
   }
   if (
     section === 'workflow' &&

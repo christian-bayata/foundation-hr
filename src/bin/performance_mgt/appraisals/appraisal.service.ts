@@ -39,6 +39,7 @@ import { AppealRepository, AppraisalRepository } from './appraisal.repository';
 import {
   buildReview,
   present,
+  missingEvidence,
   reviewGaps,
   ReviewInput,
   scoreReview,
@@ -259,6 +260,7 @@ export class AppraisalService implements OnModuleInit {
     const { cycle, settings, appraisal } = loaded;
     const review = await this.compose(loaded, body, 'self');
     this.assertComplete(review, settings, cycle, 'self');
+    await this.assertEvidence(appraisal, review, settings);
     review.submittedAt = new Date();
     await this.write(appraisal, ['self_assessment'], {
       self: review,
@@ -302,6 +304,7 @@ export class AppraisalService implements OnModuleInit {
     const { cycle, settings, appraisal } = loaded;
     const review = await this.compose(loaded, body, 'manager');
     this.assertComplete(review, settings, cycle, 'manager');
+    await this.assertEvidence(appraisal, review, settings);
     review.submittedAt = new Date();
     const scores = scoreReview(review, settings, cycle.weights, 'manager');
     const band = bandFor(scores.overall, cycle.bands)?.key ?? null;
@@ -962,6 +965,19 @@ export class AppraisalService implements OnModuleInit {
   ): void {
     const gaps = reviewGaps(review, settings, cycle.weights, by);
     if (gaps.length) badRequest(gaps.join('. '));
+  }
+
+  private async assertEvidence(
+    appraisal: StoredAppraisal,
+    review: Review,
+    settings: Settings,
+  ): Promise<void> {
+    const goals = await this.goals.find(appraisal.organizationId, {
+      _id: { $in: review.goals.map((item) => item.goalId) },
+    });
+    const titles = missingEvidence(review, goals, appraisal.evidence, settings);
+    if (titles.length)
+      badRequest(`Attach evidence to these goals: ${titles.join(', ')}`);
   }
 
   /** Where an appraisal goes when both reviews are done. */

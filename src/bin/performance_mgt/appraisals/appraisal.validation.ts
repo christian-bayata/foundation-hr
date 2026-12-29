@@ -143,12 +143,10 @@ export const assignAppealBody = Joi.object({
 export const statementBody = Joi.object({ text: text(5000).required() });
 export const decideAppealBody = Joi.object({
   outcome: oneOf(['upheld', 'changed']).required(),
-  band: Joi.string()
-    .max(40)
-    .when('outcome', {
-      is: 'changed',
-      then: Joi.required(),
-      otherwise: Joi.forbidden(),
-    }),
+  band: Joi.string().max(40).when('outcome', {
+    is: 'changed',
+    then: Joi.required(),
+    otherwise: Joi.forbidden(),
+  }),
   explanation: text(5000).required(),
 });

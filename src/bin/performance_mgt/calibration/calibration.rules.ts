@@ -63,6 +63,29 @@ export function voteProblem(
   return null;
 }
 
+type Composition = Settings['calibration']['panelComposition'];
+
+/** Members who do not fit the panel the settings ask for. */
+export function panelMisfits<T extends { id: string }>(
+  members: T[],
+  composition: Composition,
+  is: {
+    head: (id: string) => boolean;
+    admin: Set<string>;
+    hrLead: Set<string>;
+  },
+): T[] {
+  const also =
+    composition === 'hod_and_admin'
+      ? is.admin
+      : composition === 'hod_and_hr_lead'
+        ? is.hrLead
+        : new Set<string>();
+  return members.filter(
+    (member) => !is.head(member.id) && !also.has(member.id),
+  );
+}
+
 /** A move of two bands or more needs the chair to propose or confirm it. */
 export function needsChair(
   session: Pick<CalibrationSession, 'panel'>,

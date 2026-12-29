@@ -151,6 +151,23 @@ export class PeopleRepository {
       .exec();
   }
 
+  allAssignments(organizationId: string): Promise<any[]> {
+    return this.model(UserRole.name)
+      .find({ organizationId })
+      .populate('roleId')
+      .lean<any[]>()
+      .exec();
+  }
+
+  async ownerId(organizationId: string): Promise<string | null> {
+    const organization = await this.model(Organization.name)
+      .findById(organizationId)
+      .select('ownerId')
+      .lean<any>()
+      .exec();
+    return organization?.ownerId ? String(organization.ownerId) : null;
+  }
+
   async findUser(userId: string): Promise<{ name: string } | null> {
     if (!isValidObjectId(userId)) return null;
     const user = await this.model(User.name)

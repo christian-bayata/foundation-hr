@@ -6,6 +6,10 @@ import {
   stageOf,
 } from '../cycles/cycle.rules';
 import { STAGE } from '../cycles/cycle.schema';
+import {
+  DevelopmentPlanRepository,
+  ImprovementPlanRepository,
+} from '../plans/plan.repository';
 import { QuestionSetService } from '../settings/question-set.service';
 import { CompetencyRepository } from '../settings/settings.repository';
 import type { Settings } from '../settings/settings.defaults';
@@ -76,6 +80,8 @@ export class FeedbackService implements OnModuleInit {
     private readonly raters: FeedbackRaterRepository,
     private readonly responses: FeedbackResponseRepository,
     private readonly appraisalCycles: CycleRepository,
+    private readonly plans: DevelopmentPlanRepository,
+    private readonly improvementPlans: ImprovementPlanRepository,
     private readonly questionSets: QuestionSetService,
     private readonly competencies: CompetencyRepository,
     private readonly settings: PerformanceSettingsService,
@@ -1096,6 +1102,7 @@ export class FeedbackService implements OnModuleInit {
       });
       const directory = await this.people.directory(cycle.organizationId, now);
       const once = 3650 * 86_400_000;
+      const settings = await this.settings.get(cycle.organizationId);
       for (const subject of subjects) {
         const manager = directory.get(subject.managerId);
         const person = directory.get(subject.person.id);
@@ -1126,6 +1133,7 @@ export class FeedbackService implements OnModuleInit {
             once,
             now,
           );
+          await this.suggestPlan(cycle, subject, person, settings, now);
         }
       }
       const unfinished = await this.subjects.count(cycle.organizationId, {
@@ -1144,6 +1152,42 @@ export class FeedbackService implements OnModuleInit {
         );
       }
     }
+  }
+
+  /** Suggests a development plan to someone who has none, once per report. */
+  private async suggestPlan(
+    cycle: StoredCycle,
+    subject: StoredSubject,
+    person: Person,
+    { developmentPlans }: Settings,
+    now: Date,
+  ): Promise<void> {
+    if (!developmentPlans.suggestAfter360) return;
+    const own = { 'person.id': person.id };
+    if (
+      await this.plans.count(cycle.organizationId, { ...own, status: 'active' })
+    )
+      return;
+    if (
+      !developmentPlans.continueDuringImprovementPlan &&
+      (await this.improvementPlans.count(cycle.organizationId, {
+        ...own,
+        live: true,
+      }))
+    )
+      return;
+    await this.notify.remind(
+      cycle.organizationId,
+      `report-plan:${String(subject._id)}`,
+      [person],
+      {
+        title: 'Turn your 360 report into a development plan',
+        message: `Pick one or two things from your ${cycle.name} report to work on, and agree them with your manager.`,
+        entityId: cycle._id,
+      },
+      3650 * 86_400_000,
+      now,
+    );
   }
 
   // ---- Inside ----

@@ -1,4 +1,5 @@
 import type { Settings } from '../settings/settings.defaults';
+import type { WeightedPerspective } from '../settings/weights.rules';
 import type { Framework } from '../cycles/cycle.schema';
 import { average, round } from '../shared/util/format';
 import { attainment, KpiType, scoreKpi } from '../shared/util/scoring';
@@ -56,6 +57,7 @@ export function sheetChecks(
   framework: Framework,
   level: GoalLevel,
   settings: Settings,
+  perspectives: WeightedPerspective[] = settings.bsc.perspectives,
 ): Check[] {
   const checks: Check[] = [];
   const add = (
@@ -136,7 +138,7 @@ export function sheetChecks(
       false,
       `${unaligned} goals are not aligned to one above`,
     );
-  const missing = settings.bsc.perspectives.filter(
+  const missing = perspectives.filter(
     (item) => !goals.some((goal) => goal.perspective === item.key),
   );
   add(
@@ -147,8 +149,36 @@ export function sheetChecks(
       ? `Nothing under ${missing.map((item) => item.name).join(', ')}`
       : 'Every perspective is covered',
   );
+  const off = perspectiveUse(goals, perspectives).filter(({ used, weight }) =>
+    canExceed ? used < weight : used !== weight,
+  );
+  add(
+    'perspective_weights',
+    off.length === 0,
+    false,
+    off.length
+      ? off
+          .map((item) => `${item.name} has ${item.used}% of ${item.weight}%`)
+          .join('. ')
+      : 'Goals follow the weight of each perspective',
+  );
   return checks;
 }
+
+/** How much of each perspective's weight a set of goals takes up. */
+export const perspectiveUse = (
+  goals: Pick<Goal, 'perspective' | 'weight'>[],
+  perspectives: WeightedPerspective[],
+) =>
+  perspectives.map((item) => ({
+    ...item,
+    used: round(
+      goals
+        .filter((goal) => goal.perspective === item.key)
+        .reduce((sum, goal) => sum + goal.weight, 0),
+      2,
+    ),
+  }));
 
 export const blockers = (checks: Check[]): string[] =>
   checks

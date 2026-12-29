@@ -7,6 +7,15 @@ export interface StageTemplate {
   days: number;
 }
 
+/** Scorecard weights for one department or one job family. */
+export interface WeightSet {
+  departmentId: string | null;
+  jobFamily: string | null;
+  /** The job titles that make up the family. */
+  jobTitleCodes: string[];
+  weights: Record<string, number>;
+}
+
 /** The product defaults, taken from the performance settings design. */
 export const DEFAULT_SETTINGS = {
   ratings: {
@@ -148,6 +157,7 @@ export const DEFAULT_SETTINGS = {
     employeesArrangeView: true,
     weightsSetBy: 'performance_admin',
     weightsVaryBy: 'nothing',
+    weightSets: [] as WeightSet[],
     perspectives: [
       { key: 'financial', name: 'Financial', weight: 35 },
       { key: 'customer', name: 'Customer', weight: 25 },

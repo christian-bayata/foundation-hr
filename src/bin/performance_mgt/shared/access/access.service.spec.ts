@@ -86,3 +86,29 @@ it('refuses someone with neither an employee record nor a role', async () => {
     await service().resolve({ ...admin, organizationId: undefined }),
   ).toBeNull();
 });
+
+it('lists who manages performance, leaving out viewers and team leads', async () => {
+  const of = (userId: string, roleId: object) => ({
+    userId,
+    status: AdminStatus.ACTIVE,
+    roleId,
+  });
+  const module = (permission: object) => ({
+    [PermissionModule.PERFORMANCE_MANAGEMENT]: permission,
+  });
+  const everyone = { infoAccess: InfoAccess.EVERYONE };
+  const result = await service({
+    ownerId: async () => 'owner',
+    allAssignments: async () => [
+      of('hr', { parentSystemRole: SystemRole.HR_ADMIN }),
+      of('editor', { ...everyone, modulePermissions: module({ edit: true }) }),
+      of('viewer', { ...everyone, modulePermissions: module({ view: true }) }),
+      of('lead', {
+        infoAccess: InfoAccess.DIRECT_REPORTS_ONLY,
+        modulePermissions: module({ edit: true }),
+      }),
+    ],
+  }).managers('org');
+  expect(result.admins.sort()).toEqual(['editor', 'hr', 'owner']);
+  expect(result.hrLeads.sort()).toEqual(['hr', 'owner']);
+});

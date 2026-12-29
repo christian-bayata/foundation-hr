@@ -393,6 +393,8 @@ const PERFORMANCE = [
     ['PATCH', 'question-sets/questions/update', 'performance_settings_question_sets_questions_update', 'Question updated'],
     ['DELETE', 'question-sets/questions/remove', 'performance_settings_question_sets_questions_remove', 'Question removed'],
     ['POST', 'competencies/add', 'performance_settings_competencies_add', 'Competency added'],
+    ['PATCH', 'perspective-weights/update', 'performance_settings_perspective_weights_update', 'Scorecard weights updated'],
+    ['DELETE', 'perspective-weights/remove', 'performance_settings_perspective_weights_remove', 'Scorecard weights set back to the standard'],
   ]),
 ];
 

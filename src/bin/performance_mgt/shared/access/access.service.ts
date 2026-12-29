@@ -22,6 +22,39 @@ const permission = (role: RoleGrant, action: 'view' | 'edit'): boolean => {
   return entry?.[action] === true;
 };
 
+/** The admin roles of a person that count, leaving out paused ones. */
+const manageableRoles = (assignments: any[]): RoleGrant[] =>
+  assignments
+    .filter(grantsAccess)
+    .filter(
+      ({ roleId: role, systemSettings }) =>
+        role &&
+        role.parentSystemRole !== SystemRole.EMPLOYEE &&
+        // An HR admin who opted out of settings does not manage the module.
+        (role.parentSystemRole !== SystemRole.HR_ADMIN ||
+          systemSettings !== false),
+    )
+    .map((item) => item.roleId as RoleGrant);
+
+function rightsOf(owner: boolean, roles: RoleGrant[]) {
+  const wide = roles.filter(
+    (role) => role.infoAccess !== InfoAccess.DIRECT_REPORTS_ONLY,
+  );
+  const isHrLead =
+    owner ||
+    roles.some((role) =>
+      [SystemRole.HR_ADMIN, SystemRole.COMPANY_OWNER].includes(
+        role.parentSystemRole as SystemRole,
+      ),
+    );
+  const isAdmin = isHrLead || wide.some((role) => permission(role, 'edit'));
+  return {
+    isHrLead,
+    isAdmin,
+    isViewer: !isAdmin && wide.some((role) => permission(role, 'view')),
+  };
+}
+
 @Injectable()
 export class AccessService {
   constructor(private readonly people: PeopleRepository) {}
@@ -44,7 +77,7 @@ export class AccessService {
     const adminId = user.adminUserId ?? (user.employeeId ? null : user.userId);
 
     let owner = false;
-    let roles: { role: RoleGrant; systemSettings?: boolean }[] = [];
+    let roles: RoleGrant[] = [];
     let adminName: string | null = null;
     if (adminId) {
       const [isOwner, assignments, admin] = await Promise.all([
@@ -54,40 +87,12 @@ export class AccessService {
       ]);
       owner = isOwner;
       adminName = admin?.name ?? null;
-      roles = assignments
-        .filter(grantsAccess)
-        .map((item: any) => ({
-          role: item.roleId as RoleGrant,
-          systemSettings: item.systemSettings,
-        }))
-        .filter(
-          (item) =>
-            item.role && item.role.parentSystemRole !== SystemRole.EMPLOYEE,
-        )
-        // An HR admin who opted out of settings does not manage the module.
-        .filter(
-          (item) =>
-            item.role.parentSystemRole !== SystemRole.HR_ADMIN ||
-            item.systemSettings !== false,
-        );
+      roles = manageableRoles(assignments);
     }
 
     if (!employee && !owner && !roles.length) return null;
 
-    const wide = roles.filter(
-      (item) => item.role.infoAccess !== InfoAccess.DIRECT_REPORTS_ONLY,
-    );
-    const isHrLead =
-      owner ||
-      roles.some(({ role }) =>
-        [SystemRole.HR_ADMIN, SystemRole.COMPANY_OWNER].includes(
-          role.parentSystemRole as SystemRole,
-        ),
-      );
-    const isAdmin =
-      isHrLead || wide.some(({ role }) => permission(role, 'edit'));
-    const isViewer =
-      !isAdmin && wide.some(({ role }) => permission(role, 'view'));
+    const { isHrLead, isAdmin, isViewer } = rightsOf(owner, roles);
 
     return {
       id: employee ? String(employee._id) : adminId!,
@@ -106,6 +111,31 @@ export class AccessService {
         : isViewer
           ? 'Performance viewer'
           : 'Employee',
+    };
+  }
+
+  /** The admin user ids of everyone who manages performance. */
+  async managers(
+    organizationId: string,
+  ): Promise<{ admins: string[]; hrLeads: string[] }> {
+    const [ownerId, assignments] = await Promise.all([
+      this.people.ownerId(organizationId),
+      this.people.allAssignments(organizationId),
+    ]);
+    const ids = new Set(assignments.map((item) => String(item.userId)));
+    if (ownerId) ids.add(ownerId);
+    const rights = [...ids].map((id) => ({
+      id,
+      ...rightsOf(
+        id === ownerId,
+        manageableRoles(
+          assignments.filter((item) => String(item.userId) === id),
+        ),
+      ),
+    }));
+    return {
+      admins: rights.filter((item) => item.isAdmin).map((item) => item.id),
+      hrLeads: rights.filter((item) => item.isHrLead).map((item) => item.id),
     };
   }
 }

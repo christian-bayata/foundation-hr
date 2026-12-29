@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { OrgRepository } from '../shared/repository/org.repository';
+import type { WeightSet } from './settings.defaults';
 import {
   Competency,
   PerformanceSettings,
@@ -27,6 +28,26 @@ export class PerformanceSettingsRepository extends OrgRepository<PerformanceSett
         { upsert: true },
       )
       .exec();
+  }
+
+  /** Replaces one set of weights and leaves the others as they are. */
+  async setWeights(
+    organizationId: string,
+    key: Partial<WeightSet>,
+    set: WeightSet | null,
+  ): Promise<void> {
+    const path = 'sections.bsc.weightSets';
+    await this.model
+      .updateOne({ organizationId }, { $pull: { [path]: key } })
+      .exec();
+    if (set)
+      await this.model
+        .updateOne(
+          { organizationId },
+          { $push: { [path]: set } },
+          { upsert: true },
+        )
+        .exec();
   }
 }
 

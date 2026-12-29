@@ -7,6 +7,7 @@ import { Cycle, STAGE } from '../cycles/cycle.schema';
 import { CycleService } from '../cycles/cycle.service';
 import type { Settings } from '../settings/settings.defaults';
 import { Actor, canReadAll } from '../shared/access/actor';
+import { AccessService } from '../shared/access/access.service';
 import { ExportRequest, ExportService } from '../shared/access/export.service';
 import { ActivityEntity } from '../shared/activity/activity.schema';
 import {
@@ -38,6 +39,7 @@ import {
   distribution,
   groupedDistribution,
   needsChair,
+  panelMisfits,
   signersFor,
   tenureGroup,
   voteProblem,
@@ -62,6 +64,10 @@ interface Loaded {
   session: StoredSession;
   cycle: Stored<Cycle>;
   settings: Settings;
+  /** A second reviewer, who reads only about the people they reviewed. */
+  limited: boolean;
+  /** Notes and justifications stay with the panel and admins. */
+  seesNotes: boolean;
 }
 
 const WORKING = ['in_progress', 'returned'];
@@ -79,6 +85,7 @@ export class SessionService implements OnModuleInit {
     private readonly notify: NotifyService,
     private readonly exports: ExportService,
     private readonly jobs: JobsService,
+    private readonly access: AccessService,
   ) {}
 
   onModuleInit(): void {
@@ -99,14 +106,33 @@ export class SessionService implements OnModuleInit {
     const committee = ['with_committee', 'signed_off'].includes(session.status)
       ? (await this.committee(actor.organizationId)).ids
       : [];
-    if (
+    const limited =
       !canReadAll(actor) &&
       !this.isPanel(actor, session) &&
-      !committee.includes(actor.id)
+      !committee.includes(actor.id);
+    if (
+      limited &&
+      (settings.visibility.secondReviewerSees !== 'appraisal_and_session' ||
+        !(await this.appraisals.count(actor.organizationId, {
+          sessionId: id,
+          secondReviewerId: actor.id,
+          status: { $ne: 'exempt' },
+        })))
     ) {
       return forbidden('You are not on the panel of this session');
     }
-    return { session, cycle, settings };
+    const seesNotes =
+      actor.isAdmin ||
+      this.isPanel(actor, session) ||
+      (settings.visibility.calibrationNotes === 'admin_panel_and_hr_lead' &&
+        actor.isHrLead);
+    return {
+      session: limited ? this.withoutPanelNotes(session) : session,
+      cycle,
+      settings,
+      limited,
+      seesNotes,
+    };
   }
 
   async list(
@@ -127,11 +153,26 @@ export class SessionService implements OnModuleInit {
       this.appraisals.find(
         actor.organizationId,
         { cycleId: query.cycleId },
-        { select: 'sessionId status person' },
+        { select: 'sessionId status person secondReviewerId' },
       ),
     ]);
-    const visible = sessions.filter(
-      (session) => canReadAll(actor) || this.isPanel(actor, session),
+    const settings = await this.cycles.settingsOf(cycle);
+    const reviewed = new Set(
+      settings.visibility.secondReviewerSees === 'appraisal_and_session'
+        ? appraisals
+            .filter(
+              (item) =>
+                item.secondReviewerId === actor.id && item.status !== 'exempt',
+            )
+            .map((item) => item.sessionId)
+        : [],
+    );
+    const visible = sessions.flatMap((session) =>
+      canReadAll(actor) || this.isPanel(actor, session)
+        ? [session]
+        : reviewed.has(String(session._id))
+          ? [this.withoutPanelNotes(session)]
+          : [],
     );
     const rows = visible
       .map((session) => {
@@ -207,7 +248,7 @@ export class SessionService implements OnModuleInit {
     actor: Actor,
     query: Paging & { sessionId: string; reason?: string; status?: string },
   ) {
-    const { session, cycle, settings } = await this.load(
+    const { session, cycle, settings, limited, seesNotes } = await this.load(
       actor,
       query.sessionId,
     );
@@ -242,37 +283,49 @@ export class SessionService implements OnModuleInit {
         const appraisal = members.find(
           (other) => String(other._id) === item.appraisalId,
         );
-        if (!appraisal) return [];
+        if (!appraisal || (limited && appraisal.secondReviewerId !== actor.id))
+          return [];
         return [
           {
             ...item,
+            ...(seesNotes
+              ? {}
+              : {
+                  notes: [],
+                  raised: item.raised && { ...item.raised, note: null },
+                }),
             ...this.personRow(appraisal, bands),
-            moves: moves.filter(
-              (move) => move.appraisalId === item.appraisalId,
-            ),
+            moves: moves
+              .filter((move) => move.appraisalId === item.appraisalId)
+              .map((move) =>
+                seesNotes
+                  ? move
+                  : { ...move, justification: null, declineReason: null },
+              ),
             canVote: voteProblem(actor.id, session, appraisal) === null,
           },
         ];
       });
-    return paginate(rows, query.page, query.limit);
+    return { ...paginate(rows, query.page, query.limit), seesNotes };
   }
 
   async board(actor: Actor, id: string) {
-    const { session, cycle, settings } = await this.load(actor, id);
+    const { session, cycle, settings, limited } = await this.load(actor, id);
     const [members, moves] = await Promise.all([
       this.members(session),
       this.moves.find(actor.organizationId, { sessionId: id }),
     ]);
     const bands = this.currentBands(members, moves);
+    const shown = this.shown(actor, members, limited);
     const shares = this.shape(members, bands, cycle, settings);
     return {
       bands: shares.map((band) => ({
         ...band,
-        members: members
+        members: shown
           .filter((item) => bands.get(String(item._id)) === band.key)
           .map((item) => this.personRow(item, bands)),
       })),
-      notRated: members
+      notRated: shown
         .filter((item) => !bands.get(String(item._id)))
         .map((item) => this.personRow(item, bands)),
     };
@@ -282,13 +335,13 @@ export class SessionService implements OnModuleInit {
     actor: Actor,
     query: Paging & { sessionId: string; band?: string; managerId?: string },
   ) {
-    const { session } = await this.load(actor, query.sessionId);
+    const { session, limited } = await this.load(actor, query.sessionId);
     const [members, moves] = await Promise.all([
       this.members(session),
       this.moves.find(actor.organizationId, { sessionId: query.sessionId }),
     ]);
     const bands = this.currentBands(members, moves);
-    const rows = members
+    const rows = this.shown(actor, members, limited)
       .map((item) => this.personRow(item, bands))
       .filter(
         (row) =>
@@ -361,7 +414,9 @@ export class SessionService implements OnModuleInit {
     actor: Actor,
     query: ActivityQuery & { sessionId: string },
   ) {
-    await this.load(actor, query.sessionId);
+    const { limited } = await this.load(actor, query.sessionId);
+    if (limited)
+      return forbidden('Only the panel can see the activity of a session');
     return this.activity.list(
       actor,
       { entity: ActivityEntity.CALIBRATION, entityId: query.sessionId },
@@ -370,7 +425,16 @@ export class SessionService implements OnModuleInit {
   }
 
   async export(actor: Actor, id: string, request: ExportRequest) {
-    const { session, cycle, settings } = await this.load(actor, id);
+    const { session, cycle, settings, limited, seesNotes } = await this.load(
+      actor,
+      id,
+    );
+    if (limited || (request.includeRestricted && !seesNotes))
+      return forbidden(
+        limited
+          ? 'Only the panel can export a session'
+          : 'Justifications stay with the panel and performance admins',
+      );
     await this.exports.allow(actor, settings, request, {
       entity: ActivityEntity.CALIBRATION,
       entityId: id,
@@ -455,6 +519,7 @@ export class SessionService implements OnModuleInit {
       return badRequest('The session must finish before final sign-off ends');
 
     const panel = this.buildPanel(directory, body.panelIds, body.chairId);
+    await this.checkPanel(actor.organizationId, directory, panel, settings);
     await this.checkMembers(
       actor.organizationId,
       body.cycleId,
@@ -510,6 +575,13 @@ export class SessionService implements OnModuleInit {
         ids,
         chairId ?? session.panel.find((member) => member.chair)!.id,
       );
+      if (panelIds)
+        await this.checkPanel(
+          actor.organizationId,
+          directory,
+          change.panel,
+          settings,
+        );
       const pending = await this.moves.find(actor.organizationId, {
         sessionId: id,
         status: 'proposed',
@@ -1275,6 +1347,26 @@ export class SessionService implements OnModuleInit {
     return session.panel.some((member) => member.id === actor.id);
   }
 
+  /** The panel's own words, left out of what a second reviewer reads. */
+  private withoutPanelNotes(session: StoredSession): StoredSession {
+    return {
+      ...session,
+      guideNote: null,
+      returnReason: null,
+      departmentNote: null,
+    };
+  }
+
+  private shown(
+    actor: Actor,
+    members: StoredAppraisal[],
+    limited: boolean,
+  ): StoredAppraisal[] {
+    return limited
+      ? members.filter((item) => item.secondReviewerId === actor.id)
+      : members;
+  }
+
   private state(session: StoredSession, late: number, now: Date): string {
     if (
       ['finalised', 'with_committee', 'signed_off', 'returned'].includes(
@@ -1410,6 +1502,33 @@ export class SessionService implements OnModuleInit {
       ...personRef(member),
       chair: member.id === chair,
     }));
+  }
+
+  private async checkPanel(
+    organizationId: string,
+    directory: Directory,
+    panel: PanelMember[],
+    settings: Settings,
+  ): Promise<void> {
+    const { panelComposition } = settings.calibration;
+    const { admins, hrLeads } = await this.access.managers(organizationId);
+    const people = (ids: string[]) =>
+      new Set(ids.flatMap((id) => directory.get(id)?.id ?? []));
+    const misfits = panelMisfits(panel, panelComposition, {
+      head: (id) => directory.isHead(id),
+      admin: people(admins),
+      hrLead: people(hrLeads),
+    });
+    if (misfits.length) {
+      const allowed = {
+        hod_and_admin: 'heads of department and performance admins',
+        hod_only: 'heads of department',
+        hod_and_hr_lead: 'heads of department and HR leads',
+      }[panelComposition];
+      badRequest(
+        `${misfits.map((member) => member.name).join(', ')} cannot sit on this panel. It is made up of ${allowed}.`,
+      );
+    }
   }
 
   private async checkDepartments(

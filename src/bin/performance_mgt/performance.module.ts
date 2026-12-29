@@ -124,7 +124,10 @@ import { ReportScheduleRepository } from './reports/report.repository';
 import { ReportSchedule, ReportScheduleSchema } from './reports/report.schema';
 import { ReportService } from './reports/report.service';
 import { QuestionSetService } from './settings/question-set.service';
-import { PerformanceSettingsController } from './settings/settings.controller';
+import {
+  PerformanceSettingsController,
+  PerspectiveWeightController,
+} from './settings/settings.controller';
 import {
   CompetencyRepository,
   PerformanceSettingsRepository,
@@ -139,6 +142,7 @@ import {
   QuestionSetSchema,
 } from './settings/settings.schema';
 import { PerformanceSettingsService } from './settings/settings.service';
+import { PerspectiveWeightService } from './settings/weight.service';
 import { AccessService } from './shared/access/access.service';
 import { ExportService } from './shared/access/export.service';
 import { PerformanceGuard } from './shared/access/performance.guard';
@@ -216,6 +220,7 @@ import { PeopleService } from './shared/people/people.service';
     ImprovementPlanController,
     PerformanceOverviewController,
     PerformanceSettingsController,
+    PerspectiveWeightController,
     ReportController,
   ],
   providers: [
@@ -253,6 +258,7 @@ import { PeopleService } from './shared/people/people.service';
     PerformanceRetentionService,
     PerformanceSettingsRepository,
     PerformanceSettingsService,
+    PerspectiveWeightService,
     PlanRequestRepository,
     QuestionSetRepository,
     QuestionSetService,

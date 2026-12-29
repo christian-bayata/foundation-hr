@@ -6,6 +6,7 @@ import {
   needsChair,
   signersFor,
   voteProblem,
+  panelMisfits,
 } from './calibration.rules';
 
 const { bands } = DEFAULT_SETTINGS.ratings;
@@ -114,4 +115,17 @@ it('lets no one sign off a group they rated or belong to', () => {
     signers: ['free'],
     sittingOut: ['m', 's', 'p'],
   });
+});
+
+it('keeps people who do not fit the chosen composition off the panel', () => {
+  const members = ['head', 'admin', 'lead', 'other'].map((id) => ({ id }));
+  const misfits = (composition: Parameters<typeof panelMisfits>[1]) =>
+    panelMisfits(members, composition, {
+      head: (id) => id === 'head',
+      admin: new Set(['admin', 'lead']),
+      hrLead: new Set(['lead']),
+    }).map((member) => member.id);
+  expect(misfits('hod_and_admin')).toEqual(['other']);
+  expect(misfits('hod_and_hr_lead')).toEqual(['admin', 'other']);
+  expect(misfits('hod_only')).toEqual(['admin', 'lead', 'other']);
 });

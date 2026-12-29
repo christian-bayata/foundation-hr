@@ -5,6 +5,7 @@ import { dueDate, stageOf } from '../cycles/cycle.rules';
 import { Cycle, STAGE } from '../cycles/cycle.schema';
 import { CycleService } from '../cycles/cycle.service';
 import type { Settings } from '../settings/settings.defaults';
+import { perspectivesFor } from '../settings/weights.rules';
 import { Actor, canReadAll } from '../shared/access/actor';
 import { ActivityEntity } from '../shared/activity/activity.schema';
 import {
@@ -33,7 +34,13 @@ import {
 import { KpiType } from '../shared/util/scoring';
 import type { Paging } from '../shared/util/validation';
 import { GoalCheckInRepository, GoalRepository } from './goal.repository';
-import { blockers, goalProgress, sheetChecks, sheetStatus } from './goal.rules';
+import {
+  blockers,
+  goalProgress,
+  perspectiveUse,
+  sheetChecks,
+  sheetStatus,
+} from './goal.rules';
 import { Goal, GoalLevel, KeyResult } from './goal.schema';
 import { addGoalBody } from './goal.validation';
 
@@ -149,6 +156,17 @@ export class GoalService {
             2,
           )
         : null,
+      perspectives:
+        oneSheet && cycle.framework === 'bsc'
+          ? perspectiveUse(
+              live,
+              this.perspectives(
+                settings,
+                query.departmentId,
+                directory.get(query.ownerId),
+              ),
+            )
+          : null,
       progress: average(live.flatMap((goal) => goal.progress ?? [])),
     };
   }
@@ -799,6 +817,14 @@ export class GoalService {
 
   // ---- Inside ----
 
+  private perspectives(
+    settings: Settings,
+    departmentId?: string | null,
+    owner?: Person | null,
+  ) {
+    return perspectivesFor(settings.bsc, owner ?? { departmentId });
+  }
+
   private view(goal: StoredGoal, settings: Settings, directory: Directory) {
     const progress = goalProgress(goal, settings);
     const started = goal.actual !== null || goal.lastCheckInAt !== null;
@@ -1087,6 +1113,18 @@ export class GoalService {
         `Choose a perspective: ${settings.bsc.perspectives.map((item) => item.key).join(', ')}`,
       );
     }
+    if (data.source && data.source !== current?.source) {
+      const { sources } = settings.bsc;
+      const listed = sources.find(
+        (item) => item.name.toLowerCase() === data.source.toLowerCase(),
+      );
+      // Free text would let a goal skip the evidence its source asks for.
+      if (sources.length && !listed)
+        return badRequest(
+          `Choose a data source: ${sources.map((item) => item.name).join('; ')}`,
+        );
+      data.source = listed?.name ?? data.source;
+    }
     if (next.kpiType && !settings.bsc.kpiTypes.includes(next.kpiType))
       return badRequest('This KPI type is turned off in settings');
     if (
@@ -1139,7 +1177,13 @@ export class GoalService {
         moving.includes(goal) ||
         ['active', 'pending_approval'].includes(goal.status),
     );
-    const checks = sheetChecks(counted, cycle.framework, sheet.level, settings);
+    const checks = sheetChecks(
+      counted,
+      cycle.framework,
+      sheet.level,
+      settings,
+      this.perspectives(settings, sheet.departmentId, owner),
+    );
     const problems = blockers(checks);
     if (problems.length) return badRequest(problems.join('. '));
 

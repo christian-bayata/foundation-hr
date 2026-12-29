@@ -699,6 +699,109 @@
             }
           },
           "response": []
+        },
+        {
+          "name": "List scorecard weights by department or job family",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin",
+                "disabled": true,
+                "description": "Needed when an account is both admin and employee"
+              }
+            ],
+            "description": "Heads of department see only their own department.",
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/performance-management/settings/perspective-weights/all",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "performance-management",
+                "settings",
+                "perspective-weights",
+                "all"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Set the scorecard weights of a department or job family",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "user-type",
+                "value": "admin",
+                "disabled": true,
+                "description": "Needed when an account is both admin and employee"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"departmentId\": \"{{departmentId}}\",\n  \"weights\": {\n    \"financial\": 50,\n    \"customer\": 20,\n    \"internal_process\": 20,\n    \"learning_and_growth\": 10\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "weightsSetBy and weightsVaryBy in the bsc settings decide who may do this and for what. For a job family, send jobFamily and jobTitleCodes in place of departmentId. Applies to cycles published afterwards.",
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/performance-management/settings/perspective-weights/update",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "performance-management",
+                "settings",
+                "perspective-weights",
+                "update"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Put a department or job family back on standard weights",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "user-type",
+                "value": "admin",
+                "disabled": true,
+                "description": "Needed when an account is both admin and employee"
+              }
+            ],
+            "description": "For a job family, send jobFamily in place of departmentId.",
+            "url": {
+              "raw": "{{FOUNDATION_HR_STAGING_URL}}/performance-management/settings/perspective-weights/remove?departmentId={{departmentId}}",
+              "host": [
+                "{{FOUNDATION_HR_STAGING_URL}}"
+              ],
+              "path": [
+                "performance-management",
+                "settings",
+                "perspective-weights",
+                "remove"
+              ],
+              "query": [
+                {
+                  "key": "departmentId",
+                  "value": "{{departmentId}}"
+                }
+              ]
+            }
+          },
+          "response": []
         }
       ]
     },

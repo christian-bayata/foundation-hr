@@ -6,6 +6,7 @@ import {
   scoreReview,
   viewerOf,
   Viewer,
+  missingEvidence,
 } from './appraisal.rules';
 
 const weights = { goals: 60, competencies: 25, leadership: 15 };
@@ -164,4 +165,28 @@ it('scores each part by weight and lists what is missing', () => {
       'manager',
     ),
   ).toHaveLength(3);
+});
+
+it('asks for a file on goals whose data source needs evidence', () => {
+  const goals = [
+    { _id: 'a', title: 'By hand', source: 'Entered by hand' },
+    { _id: 'b', title: 'From CRM', source: 'CRM' },
+    { _id: 'c', title: 'No source', source: null },
+  ];
+  const review: any = { goals: goals.map((item) => ({ goalId: item._id })) };
+  const missing = (files: { goalId: string | null }[], settings: any) =>
+    missingEvidence(review, goals, files, settings);
+  expect(missing([], DEFAULT_SETTINGS)).toEqual(['By hand']);
+  expect(missing([{ goalId: null }], DEFAULT_SETTINGS)).toEqual(['By hand']);
+  expect(missing([{ goalId: 'a' }], DEFAULT_SETTINGS)).toEqual([]);
+  const { general } = DEFAULT_SETTINGS;
+  expect(
+    missing([], {
+      ...DEFAULT_SETTINGS,
+      general: {
+        ...general,
+        appraisals: { ...general.appraisals, evidenceAllowed: false },
+      },
+    }),
+  ).toEqual([]);
 });

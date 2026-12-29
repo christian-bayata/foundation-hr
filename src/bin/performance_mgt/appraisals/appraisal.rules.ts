@@ -118,6 +118,30 @@ export function reviewGaps(
   return gaps;
 }
 
+/** Goals whose data source needs a file attached, and that have none. */
+export function missingEvidence(
+  review: Pick<Review, 'goals'>,
+  goals: Pick<Stored<Goal>, '_id' | 'title' | 'source'>[],
+  evidence: Pick<Appraisal['evidence'][number], 'goalId'>[],
+  settings: Settings,
+): string[] {
+  if (!settings.general.appraisals.evidenceAllowed) return [];
+  const strict = settings.bsc.sources
+    .filter((source) => source.needsEvidence)
+    .map((source) => source.name);
+  return goals
+    .filter((goal) => {
+      const id = String(goal._id);
+      return (
+        goal.source !== null &&
+        strict.includes(goal.source) &&
+        review.goals.some((item) => item.goalId === id) &&
+        !evidence.some((file) => file.goalId === id)
+      );
+    })
+    .map((goal) => goal.title);
+}
+
 export function scoreReview(
   review: Review,
   settings: Settings,
