@@ -87,6 +87,7 @@ export class SettingController {
     const data = await this.settingService.createCustomRole(
       user.organizationId!,
       createRoleDto,
+      user.userId,
     );
     return AppResponse.success('Role created successfully', 201, data);
   }

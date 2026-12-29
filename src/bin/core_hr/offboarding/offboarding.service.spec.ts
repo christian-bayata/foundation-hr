@@ -171,6 +171,7 @@ describe('OffboardingService', () => {
   let notificationService: {
     dispatch: jest.Mock<AnyPromiseFn>;
     emailsEnabled: jest.Mock<AnyPromiseFn>;
+    companyName: jest.Mock<AnyPromiseFn>;
     emailAllowed: jest.Mock<AnyPromiseFn>;
   };
   let emailService: { emailDispatcher: jest.Mock<AnyPromiseFn> };
@@ -220,6 +221,7 @@ describe('OffboardingService', () => {
     notificationService = {
       dispatch: jest.fn(),
       emailsEnabled: jest.fn<AnyPromiseFn>().mockResolvedValue(true),
+      companyName: jest.fn<AnyPromiseFn>().mockResolvedValue('Acme'),
       emailAllowed: jest.fn<AnyPromiseFn>().mockImplementation(
         async (_type: unknown, who: any) => ({
         adminUserIds: who.adminUserIds ?? [],
@@ -1287,6 +1289,26 @@ describe('OffboardingService', () => {
       ],
     });
 
+    it('names the next open step of the exit, and the ones after it', async () => {
+      requestRepository.findById.mockResolvedValue(nudgableRequest);
+      exitTrackingRepository.findByRequestId.mockResolvedValue(
+        buildTracking({
+          workflowSteps: [
+            { stepName: 'Exit initiation', isCompleted: true },
+            { stepName: 'Hand over work', isCompleted: false },
+            { stepName: 'Return laptop', isCompleted: false },
+          ],
+        }),
+      );
+
+      await service.nudgeExitRequest(ORG_ID, { requestId: REQUEST_ID }, user);
+
+      const [sent] = emailService.emailDispatcher.mock.calls[0]!;
+      expect(sent.subject).toBe('Before you leave: hand over work');
+      expect(sent.text).toContain('Steps done: 1 of 3');
+      expect(sent.text).toContain('1. Return laptop');
+    });
+
     it('sends a nudge email and records nudgedAt for an incomplete exit request', async () => {
       requestRepository.findById.mockResolvedValue(nudgableRequest);
       emailService.emailDispatcher.mockResolvedValue(undefined);
@@ -1302,7 +1324,7 @@ describe('OffboardingService', () => {
       expect(emailService.emailDispatcher).toHaveBeenCalledWith(
         expect.objectContaining({
           to: 'john.doe@example.com',
-          subject: 'Reminder: Complete your exit process',
+          subject: 'Before you leave: finish your exit',
         }),
       );
       expect(exitTrackingRepository.upsertByRequestId).toHaveBeenCalledWith(

@@ -1,7 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EmailService } from '../../../../email/email.service';
-import { performanceMessageTemplate } from '../../../../email/template/performance-message.template';
+import { buildMessage } from '../../../../email/email';
+import type { BuiltEmail, EmailOptions } from '../../../../email/email.types';
 import {
   NotificationActionType,
   NotificationCategory,
@@ -25,6 +26,13 @@ export interface Message {
   entityId?: unknown;
   /** In-app is always sent; email is added unless set to false. */
   email?: boolean;
+  /**
+   * The designed email for this message. Without one, or when it returns null
+   * for someone, they get the title and message in the standard layout.
+   */
+  design?: (options: EmailOptions, person: Person) => BuiltEmail | null;
+  /** For sensitive news: a plain grey layout. */
+  quiet?: boolean;
 }
 
 @Injectable()
@@ -83,16 +91,26 @@ export class NotifyService {
           NotificationPreferenceCategory.PERFORMANCE,
         ),
       );
+      const company = await this.notifications.companyName(organizationId);
       for (const person of people.filter((item) => wanted.has(item.id))) {
+        const options: EmailOptions = {
+          firstName: person.name.split(' ')[0],
+          company,
+          canTurnOff: true,
+        };
         await this.emails.emailDispatcher({
           to: person.email,
           from: this.config.get<string>('EMAIL_FROM') ?? '',
-          subject: message.title,
-          html: performanceMessageTemplate(
-            person.name,
-            message.title,
-            message.message,
-          ),
+          ...(message.design?.(options, person) ??
+            buildMessage(
+              {
+                group: 'AP',
+                quiet: message.quiet,
+                subject: message.title,
+                blocks: [message.message],
+              },
+              options,
+            )),
         });
       }
     } catch (error) {

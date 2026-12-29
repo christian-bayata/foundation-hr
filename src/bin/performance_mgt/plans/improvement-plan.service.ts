@@ -1,5 +1,6 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { Types } from 'mongoose';
+import { buildEmail } from '../../../email/email';
 import { PerformanceSettingsService } from '../settings/settings.service';
 import { Actor, canReadAll } from '../shared/access/actor';
 import { ExportRequest, ExportService } from '../shared/access/export.service';
@@ -10,6 +11,7 @@ import {
 } from '../shared/activity/activity.service';
 import { JobsService } from '../shared/jobs/jobs.service';
 import { NotifyService } from '../shared/notify/notify.service';
+import type { Message } from '../shared/notify/notify.service';
 import { PeopleService, personRef } from '../shared/people/people.service';
 import { isDuplicateKey, Stored } from '../shared/repository/org.repository';
 import { badRequest, conflict, forbidden, notFound } from '../shared/util/fail';
@@ -143,6 +145,8 @@ export class ImprovementPlanService implements OnModuleInit {
       `Your plan request for ${request.person.name} was declined`,
       reason,
       id,
+      (options) =>
+        buildEmail('PP-07', { request_id: 'your plan request' }, options),
     );
     return saved;
   }
@@ -665,6 +669,14 @@ export class ImprovementPlanService implements OnModuleInit {
       `The plan for ${plan.person.name} was extended`,
       `It now ends on ${saved.endDate!.toDateString()}.`,
       id,
+      (options, person) =>
+        person.id === plan.person.id
+          ? buildEmail(
+              'PP-04',
+              { manager: plan.managerName, new_end: saved.endDate },
+              options,
+            )
+          : null,
     );
     return saved;
   }
@@ -749,6 +761,14 @@ export class ImprovementPlanService implements OnModuleInit {
         ? 'Every target was reached.'
         : 'HR will be in touch about what happens next.',
       id,
+      (options, person) =>
+        outcome === 'met' && person.id === plan.person.id
+          ? buildEmail(
+              'PP-05',
+              { manager: plan.managerName, closed_at: new Date() },
+              options,
+            )
+          : null,
     );
     return saved;
   }
@@ -846,6 +866,7 @@ export class ImprovementPlanService implements OnModuleInit {
               ? 'It has not been acknowledged.'
               : `A check-in was due on ${since.toDateString()}.`,
             entityId: plan._id,
+            quiet: true,
           },
           7 * DAY_MS,
           now,
@@ -1003,17 +1024,20 @@ export class ImprovementPlanService implements OnModuleInit {
     return saved;
   }
 
-  private reminder(plan: StoredPlan, toEmployee: boolean) {
+  private reminder(plan: StoredPlan, toEmployee: boolean): Message {
     return toEmployee
       ? {
           title: 'Please acknowledge your improvement plan',
           message: `It was due by ${plan.acknowledgeBy!.toDateString()}. You can agree, or say what you disagree with.`,
           entityId: plan._id,
+          design: (options) =>
+            buildEmail('PP-02', { due_date: plan.acknowledgeBy! }, options),
         }
       : {
           title: `A check-in is due with ${plan.person.name}`,
           message: `It ${plan.nextCheckInBy! < new Date() ? 'was' : 'is'} due by ${plan.nextCheckInBy!.toDateString()}.`,
           entityId: plan._id,
+          quiet: true,
         };
   }
 
@@ -1024,6 +1048,12 @@ export class ImprovementPlanService implements OnModuleInit {
       title,
       `Please read it and respond by ${plan.acknowledgeBy!.toDateString()}.`,
       plan._id,
+      (options) =>
+        buildEmail(
+          'PP-01',
+          { manager: plan.managerName, due_date: plan.acknowledgeBy! },
+          options,
+        ),
     );
   }
 
@@ -1033,12 +1063,13 @@ export class ImprovementPlanService implements OnModuleInit {
     title: string,
     message: string,
     entityId: unknown,
+    design?: Message['design'],
   ) {
     const directory = await this.people.directory(actor.organizationId);
     await this.notify.send(
       actor,
       ids.map((personId) => directory.get(personId)),
-      { title, message, entityId },
+      { title, message, entityId, design, quiet: true },
     );
   }
 

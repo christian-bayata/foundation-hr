@@ -40,7 +40,7 @@ import {
 } from '../access-control/interface/role.interface';
 import { AppResponse } from '../../../../common/response/app-response';
 import { EmailService } from '../../../../email/email.service';
-import { roleInviteTemplate } from '../../../../email/template/role-invite.template';
+import { buildEmail } from '../../../../email/email';
 import { MailDispatcherDto } from '../../../../email/dto/send-mail.dto';
 import { OrganizationRepository } from '../../../core_hr/organization/repository/organization.repository';
 import { JobTitleRepository } from '../../../core_hr/organization/repository/job-title.repository';
@@ -590,6 +590,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
   async createCustomRole(
     organizationId: string,
     dto: CreateRoleDto,
+    createdById?: string,
   ): Promise<RoleDocument> {
     try {
       this.assertNotOwnerRole(dto.parentSystemRole);
@@ -635,7 +636,12 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
       );
 
       if (dto.invitees?.length) {
-        await this.inviteRoleMembers(dto.invitees, role, organizationId);
+        await this.inviteRoleMembers(
+          dto.invitees,
+          role,
+          organizationId,
+          createdById,
+        );
       }
 
       return role;
@@ -659,6 +665,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
     inviteeEmails: string[],
     role: RoleDocument,
     organizationId: string,
+    createdById?: string,
   ): Promise<void> {
     const uniqueEmails = [
       ...new Set(inviteeEmails.map((email) => email.trim().toLowerCase())),
@@ -674,6 +681,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
 
     const frontendUrl = this.configService.get<string>('FRONTEND_URL');
     const inviteLink = `${frontendUrl}/invite?roleId=${role._id}`;
+    const inviter = await this.adminName(createdById);
 
     let organizationDetails: any;
     for (const user of users) {
@@ -701,12 +709,14 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
       const payload: MailDispatcherDto = {
         to: user.email,
         from: 'Foundation HR <no-reply@foundationhr.com>',
-        subject: `You've been added to ${role.name}`,
-        html: roleInviteTemplate(
-          user.firstName,
-          role.name,
-          inviteLink,
-          organizationDetails?.name,
+        ...buildEmail(
+          'AC-03',
+          { inviter, role: role.name, email: user.email, invite_life: null },
+          {
+            firstName: user.firstName,
+            company: organizationDetails?.name,
+            buttonUrl: inviteLink,
+          },
         ),
       };
 
@@ -1180,6 +1190,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
         String(role._id),
         organizationId,
         isInternal,
+        addedById,
       );
 
       const jobTitleName = isInternal
@@ -2032,6 +2043,14 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
     return [...new Set(assignments.map((a) => a.organizationId))];
   }
 
+  /** Who to name in an email about someone's access. */
+  private async adminName(userId?: string): Promise<string> {
+    const [admin] =
+      (userId && (await this.inviteeUserRepository.findByIds([userId]))) || [];
+    const name = [admin?.firstName, admin?.lastName].filter(Boolean).join(' ');
+    return name || 'Your HR team';
+  }
+
   /**
    * @Responsibility: Dispatch the company admin invite email. Delivery failures are
    * logged rather than thrown so a provider outage never discards a created admin.
@@ -2043,6 +2062,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
     roleId: string,
     organizationId: string,
     isInternal: boolean,
+    addedById: string,
   ): Promise<void> {
     const frontendUrl = this.configService.get<string>('FRONTEND_URL');
     const inviteLink = `${frontendUrl}/invite?roleId=${roleId}`;
@@ -2051,17 +2071,31 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
       'name',
     );
 
+    const inviter = await this.adminName(addedById);
     const payload: MailDispatcherDto = {
       to: email,
       from: 'Foundation HR <no-reply@foundationhr.com>',
-      subject: `You've been added as a company admin`,
-      html: roleInviteTemplate(
-        firstName,
-        roleName,
-        inviteLink,
-        organizationDetails?.name ?? '',
-        !isInternal,
-      ),
+      // Someone who works here already has an account, so nothing to accept.
+      ...(isInternal
+        ? buildEmail(
+            'AC-12',
+            {
+              changed_by: inviter,
+              old_role: null,
+              new_role: roleName,
+              changed_at: new Date(),
+            },
+            { firstName, company: organizationDetails?.name },
+          )
+        : buildEmail(
+            'AC-03',
+            { inviter, role: roleName, email, invite_life: null },
+            {
+              firstName,
+              company: organizationDetails?.name,
+              buttonUrl: inviteLink,
+            },
+          )),
     };
 
     try {

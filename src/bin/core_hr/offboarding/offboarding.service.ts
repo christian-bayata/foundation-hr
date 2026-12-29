@@ -6,7 +6,7 @@ import type { CurrentUser as ICurrentUser } from '../../../common';
 import { AppResponse } from '../../../common/response/app-response';
 import { EmployeeRequestDocument } from '../request/entity/request.schema';
 import { EmailService } from '../../../email/email.service';
-import { offboardingNudgeTemplate } from '../../../email/template/offboarding-nudge.template';
+import { buildEmail, buildMessage } from '../../../email/email';
 import {
   EmployeeRequestStatus,
   EmployeeRequestStepAction,
@@ -1049,6 +1049,51 @@ export class OffboardingService {
     }
   }
 
+  /** Names the next open step of the exit, and lists the ones after it. */
+  private async nudgeEmail(
+    organizationId: string,
+    requestId: string,
+    employeeName?: string | null,
+  ) {
+    const [tracking, company] = await Promise.all([
+      this.exitTrackingRepository.findByRequestId(organizationId, requestId),
+      this.notificationService.companyName(organizationId),
+    ]);
+    const options = {
+      firstName: employeeName?.split(' ')[0],
+      company,
+      canTurnOff: true,
+    };
+    const steps = tracking?.workflowSteps ?? [];
+    const [next, ...later] = steps.filter((step) => !step.isCompleted);
+    if (!next)
+      return buildMessage(
+        {
+          group: 'EX',
+          subject: 'Before you leave: finish your exit',
+          heading: 'Your exit is not finished yet',
+          blocks: ['Some of it is still open. Log in to see what is left.'],
+          button: 'See my steps',
+        },
+        options,
+      );
+    return buildEmail(
+      'EX-04',
+      {
+        step: next.stepName,
+        step_text: next.instructions,
+        due_date: null,
+        steps_done: `${steps.length - later.length - 1} of ${steps.length}`,
+      },
+      {
+        ...options,
+        extra: later.length
+          ? ['After that:', { steps: later.map((step) => step.stepName) }]
+          : [],
+      },
+    );
+  }
+
   async nudgeExitRequest(
     organizationId: string,
     dto: NudgeExitRequestDto,
@@ -1108,11 +1153,11 @@ export class OffboardingService {
         await this.emailService.emailDispatcher({
           to: employee!.email,
           from: 'Foundation HR <no-reply@foundationhr.com>',
-          subject: 'Reminder: Complete your exit process',
-          html: offboardingNudgeTemplate(
-            employee!.employeeName ?? 'there',
-            outstandingSteps,
-          ),
+          ...(await this.nudgeEmail(
+            organizationId,
+            dto.requestId,
+            employee!.employeeName,
+          )),
         });
       }
 

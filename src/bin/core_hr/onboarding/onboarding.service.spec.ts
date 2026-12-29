@@ -45,6 +45,7 @@ describe('OnboardingService', () => {
   let notificationService: {
     dispatch: jest.Mock<AnyPromiseFn>;
     emailsEnabled: jest.Mock<AnyPromiseFn>;
+    companyName: jest.Mock<AnyPromiseFn>;
     emailAllowed: jest.Mock<AnyPromiseFn>;
   };
   let service: OnboardingService;
@@ -70,6 +71,7 @@ describe('OnboardingService', () => {
     notificationService = {
       dispatch: jest.fn(),
       emailsEnabled: jest.fn<AnyPromiseFn>().mockResolvedValue(true),
+      companyName: jest.fn<AnyPromiseFn>().mockResolvedValue('Acme'),
       emailAllowed: jest
         .fn<AnyPromiseFn>()
         .mockImplementation(async (_type: unknown, who: any) => ({
@@ -744,7 +746,7 @@ describe('OnboardingService', () => {
       expect(emailService.emailDispatcher).toHaveBeenCalledWith(
         expect.objectContaining({
           to: 'john.doe@example.com',
-          subject: 'Reminder: Complete your onboarding',
+          subject: expect.stringMatching(/^\d joining steps? left to finish$/),
         }),
       );
     });

@@ -28,8 +28,7 @@ import {
   SecurityBlock,
   SessionView,
 } from './interface/auth.interface';
-import { passwordResetTemplate } from '../../../email/template/password-reset.template';
-import { emailVerificationTemplate } from '../../../email/template/email-verification.template';
+import { buildEmail, duration } from '../../../email/email';
 import { OrganizationRepository } from '../../core_hr/organization/repository/organization.repository';
 import { OrganizationService } from '../../core_hr/organization/organization.service';
 import { OrganizationDocument } from '../../core_hr/organization/entity/organization.schema';
@@ -446,8 +445,14 @@ export class AuthService {
           return {
             to: `${email}`,
             from: 'Foundation HR <no-reply@foundationhr.com>',
-            subject: 'Password Token Request',
-            html: passwordResetTemplate(email, resetLink),
+            ...buildEmail(
+              'AC-06',
+              { email, link_life: duration(resetTokenTtlMinutes) },
+              {
+                firstName: employee?.firstName ?? adminUser?.firstName,
+                buttonUrl: resetLink,
+              },
+            ),
           };
         }
         /* Send email to user */
@@ -1653,8 +1658,11 @@ export class AuthService {
       return {
         to: `${user?.email}`,
         from: email_user,
-        subject: `Confirm your email address`,
-        html: emailVerificationTemplate(user?.email, verifyLink),
+        ...buildEmail(
+          'AC-01',
+          { email: user?.email, link_life: duration(verifyTokenTtlMinutes) },
+          { firstName: user?.firstName, buttonUrl: verifyLink },
+        ),
       };
     }
     await this.emailService.brevoEmailDispatcher(emailDispatcherPayload());

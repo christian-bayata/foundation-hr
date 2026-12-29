@@ -1,4 +1,5 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
+import { buildEmail, longDate } from '../../../email/email';
 import { AppraisalRepository } from '../appraisals/appraisal.repository';
 import type { Appraisal } from '../appraisals/appraisal.schema';
 import { GoalRepository } from '../goals/goal.repository';
@@ -18,6 +19,7 @@ import {
 } from '../shared/activity/activity.service';
 import { JobsService } from '../shared/jobs/jobs.service';
 import { NotifyService } from '../shared/notify/notify.service';
+import type { Message } from '../shared/notify/notify.service';
 import {
   Directory,
   PeopleService,
@@ -50,7 +52,7 @@ import {
   stageOf,
   stageProblem,
 } from './cycle.rules';
-import { Cycle, CycleStatus, STAGE } from './cycle.schema';
+import {Cycle, CycleStatus, STAGE, type CycleStage } from './cycle.schema';
 
 type StoredCycle = Stored<Cycle>;
 type StoredAppraisal = Stored<Appraisal>;
@@ -455,6 +457,34 @@ export class CycleService implements OnModuleInit {
         title: `${published.name} has started`,
         message: `You are taking part in ${published.name}. The first stage is ${published.stages[0]!.name}, due ${published.stages[0]!.endDate.toDateString()}.`,
         entityId: id,
+        design: (options) => {
+          const [first] = published.stages;
+          const dates = (key: string) => {
+            const stage = stageOf(published, key);
+            return (
+              stage &&
+              `${longDate(stage.startDate)} to ${longDate(stage.endDate)}`
+            );
+          };
+          return buildEmail(
+            'AP-01',
+            {
+              cycle: published.name,
+              self_dates: dates(STAGE.SELF),
+              manager_dates: dates(STAGE.MANAGER),
+              result_date: stageOf(published, STAGE.RESULTS)?.startDate,
+            },
+            {
+              ...options,
+              extra:
+                first!.key === STAGE.SELF
+                  ? []
+                  : [
+                      `The first stage is ${first!.name}, due ${longDate(first!.endDate)}.`,
+                    ],
+            },
+          );
+        },
       });
     }
     return { ...published, participantCount: included.length };
@@ -904,7 +934,10 @@ export class CycleService implements OnModuleInit {
       currentStage(cycle) ?? conflict('The first stage has not opened yet');
     const directory = await this.people.directory(actor.organizationId);
     // Anyone who finished the stage since the list was opened is left out.
-    const waiting = await this.outstanding(cycle, stage.key);
+    const appraisals = await this.appraisals.find(actor.organizationId, {
+      cycleId: id,
+    });
+    const waiting = await this.outstanding(cycle, stage.key, appraisals);
     const chosen = body.personIds
       ? waiting.filter((personId) => body.personIds!.includes(personId))
       : waiting;
@@ -915,6 +948,7 @@ export class CycleService implements OnModuleInit {
         body.message ?? this.reminderText(cycle, stage.name, stage.endDate),
       entityId: id,
       email: body.email,
+      design: this.reminderEmail(cycle, stage, appraisals, body.message),
     });
     await this.log(actor, cycle, {
       event: 'reminder_sent',
@@ -1041,9 +1075,12 @@ export class CycleService implements OnModuleInit {
       if (!remindToday && !escalateToday) continue;
 
       const directory = await this.people.directory(cycle.organizationId, now);
-      const waiting = (await this.outstanding(cycle, stage.key)).flatMap(
-        (personId) => directory.get(personId) ?? [],
-      );
+      const appraisals = await this.appraisals.find(cycle.organizationId, {
+        cycleId: String(cycle._id),
+      });
+      const waiting = (
+        await this.outstanding(cycle, stage.key, appraisals)
+      ).flatMap((personId) => directory.get(personId) ?? []);
       if (remindToday) {
         await this.notify.remind(
           cycle.organizationId,
@@ -1053,6 +1090,7 @@ export class CycleService implements OnModuleInit {
             title: `Reminder: ${stage.name}`,
             message: this.reminderText(cycle, stage.name, stage.endDate),
             entityId: cycle._id,
+            design: this.reminderEmail(cycle, stage, appraisals, null, now),
           },
           undefined,
           now,
@@ -1318,6 +1356,51 @@ export class CycleService implements OnModuleInit {
       detail,
     });
     return saved;
+  }
+
+  /** The designed reminder for a stage; other stages use the plain message. */
+  private reminderEmail(
+    cycle: StoredCycle,
+    stage: CycleStage,
+    appraisals: StoredAppraisal[],
+    note: string | null,
+    now = new Date(),
+  ): Message['design'] {
+    const daysLeft = daysBetween(now, endOfDay(stage.endDate));
+    if (stage.key === STAGE.SELF && !note && daysLeft > 0)
+      return (options) =>
+        buildEmail(
+          'AP-03',
+          {
+            days_left: daysLeft,
+            due_date: stage.endDate,
+            answers_left: null,
+          },
+          options,
+        );
+    if (stage.key !== STAGE.MANAGER) return undefined;
+    return (options, person) => {
+      const open = appraisals.filter(
+        (item) =>
+          item.managerId === person.id &&
+          ['self_assessment', 'manager_review'].includes(item.status) &&
+          !item.manager?.submittedAt,
+      );
+      // A second reviewer is waited on too, but not for these reviews.
+      if (!open.length) return null;
+      const started = open.filter((item) => item.manager).length;
+      return buildEmail(
+        'AP-06',
+        {
+          reviews_left: open.length,
+          due_date: stage.endDate,
+          admin_note: note ?? this.reminderText(cycle, stage.name, stage.endDate),
+          not_opened: open.length - started,
+          started,
+        },
+        options,
+      );
+    };
   }
 
   private reminderText(cycle: Cycle, stage: string, due: Date): string {

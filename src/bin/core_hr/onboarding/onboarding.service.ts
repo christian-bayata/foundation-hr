@@ -16,7 +16,7 @@ import { DueDate } from '../../generic/setting/employee-profiles/enum/employee-p
 import { SettingsDomainOrganisationService } from '../../generic/setting/domain/settings.domain.organisation.service';
 import { OnboardingStatus } from './enum/onboarding-status.enum';
 import { EmailService } from '../../../email/email.service';
-import { onboardingNudgeTemplate } from '../../../email/template/onboarding-nudge.template';
+import { buildEmail } from '../../../email/email';
 import type { CurrentUser as ICurrentUser } from '../../../common';
 import { NotificationService } from '../../generic/notification/notification.service';
 import {
@@ -153,6 +153,31 @@ export class OnboardingService {
     }
   }
 
+  private nudgeEmail(
+    employee: { firstName?: string | null; employmentDate?: Date | null },
+    openSteps: string[],
+    company: string | null,
+  ) {
+    const count = openSteps.length;
+    const starts = employee.employmentDate
+      ? new Date(employee.employmentDate)
+      : null;
+    // Someone who has started already is not told what to do before they start.
+    const upcoming = starts && starts > new Date() ? starts : null;
+    const left = `${count} joining ${count === 1 ? 'step' : 'steps'} left to finish`;
+    return buildEmail(
+      'JN-04',
+      { steps_left: count, start_date: upcoming ?? new Date() },
+      {
+        firstName: employee.firstName,
+        company,
+        canTurnOff: true,
+        steps: openSteps,
+        ...(upcoming ? {} : { subject: left, heading: left }),
+      },
+    );
+  }
+
   /**
    * @Responsibility: Nudge an employee about their onboarding completion.
    * Sends a reminder email listing outstanding steps. Skips employees whose
@@ -214,11 +239,10 @@ export class OnboardingService {
         });
       }
 
-      const outstandingSteps =
-        steps
-          .filter((s) => !s.isCompleted)
-          .map((s) => s.stepName)
-          .join(', ') || 'remaining steps';
+      const openSteps = steps
+        .filter((s) => !s.isCompleted)
+        .map((s) => s.stepName);
+      const outstandingSteps = openSteps.join(', ') || 'remaining steps';
 
       const nudgedAt = new Date();
 
@@ -236,10 +260,10 @@ export class OnboardingService {
         await this.emailService.emailDispatcher({
           to: employee!.email,
           from: 'Foundation HR <no-reply@foundationhr.com>',
-          subject: 'Reminder: Complete your onboarding',
-          html: onboardingNudgeTemplate(
-            employee!.firstName ?? 'there',
-            outstandingSteps,
+          ...this.nudgeEmail(
+            employee!,
+            openSteps,
+            await this.notificationService.companyName(organizationId),
           ),
         });
       }

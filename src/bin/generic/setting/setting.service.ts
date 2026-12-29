@@ -152,10 +152,12 @@ export class SettingService {
   createCustomRole(
     organizationId: string,
     dto: CreateRoleDto,
+    createdById?: string,
   ): Promise<RoleDocument> {
     return this.accessControlDomainService.createCustomRole(
       organizationId,
       dto,
+      createdById,
     );
   }
 

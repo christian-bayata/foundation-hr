@@ -19,10 +19,7 @@ export class EmailService {
       const port = parseInt(this.configService.get('SMTP_PORT') || '587');
       const mailOptions = {
         to: mailDispatcher.to,
-        from: mailDispatcher.from || {
-          name: this.configService.get('EMAIL_FROM_NAME'),
-          address: this.configService.get('EMAIL_FROM'),
-        },
+        from: this.sender(mailDispatcher),
         subject: mailDispatcher.subject ?? 'Testing Email',
         text: mailDispatcher.text,
         html: mailDispatcher.html,
@@ -52,6 +49,17 @@ export class EmailService {
     }
   }
 
+  /** The same address as always, with the name the email asks for. */
+  private sender({ from, fromName }: MailDispatcherDto) {
+    if (!fromName && from) return from;
+    return {
+      name: fromName ?? this.configService.get<string>('EMAIL_FROM_NAME') ?? '',
+      address:
+        from?.match(/<([^>]+)>/)?.[1] ??
+        (from || this.configService.get<string>('EMAIL_FROM') || ''),
+    };
+  }
+
   /**
    * @Responsibility: dedicated service for sending emails via Brevo
    *
@@ -73,7 +81,9 @@ export class EmailService {
       const apiKey = this.configService.get<string>('BREVO_API_KEY');
       const email_data = {
         sender: {
-          name: this.configService.get<string>('EMAIL_FROM_NAME'),
+          name:
+            mailDispatcher.fromName ??
+            this.configService.get<string>('EMAIL_FROM_NAME'),
           email: this.configService.get<string>('EMAIL_FROM_EMAIL'),
         },
         to: [
@@ -83,6 +93,7 @@ export class EmailService {
         ],
         subject: mail_options?.subject,
         htmlContent: mail_options?.html,
+        ...(mail_options?.text ? { textContent: mail_options.text } : {}),
       };
 
       await lastValueFrom(

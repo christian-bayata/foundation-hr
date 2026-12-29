@@ -213,6 +213,15 @@ export class NotificationService implements OnModuleInit {
     return organization?.notifications?.emailNotifications !== false;
   }
 
+  /** The name emails are sent on behalf of. */
+  async companyName(organizationId: string): Promise<string | null> {
+    const organization = await this.organizationRepository.findOrg(
+      { _id: organizationId },
+      'name',
+    );
+    return organization?.name ?? null;
+  }
+
   /**
    * @Responsibility: Of these people, who still wants an email for this kind
    * of notification. Used by every place that sends one, next to the

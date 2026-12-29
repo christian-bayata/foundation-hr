@@ -1,5 +1,6 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { Types } from 'mongoose';
+import { buildEmail } from '../../../email/email';
 import { CalibrationSession } from '../calibration/session.schema';
 import {
   DiscussionRepository,
@@ -29,6 +30,7 @@ import {
 } from '../shared/activity/activity.service';
 import { JobsService } from '../shared/jobs/jobs.service';
 import { NotifyService } from '../shared/notify/notify.service';
+import type { Message } from '../shared/notify/notify.service';
 import { PeopleService } from '../shared/people/people.service';
 import type { Stored } from '../shared/repository/org.repository';
 import { badRequest, conflict, forbidden, notFound } from '../shared/util/fail';
@@ -276,6 +278,17 @@ export class AppraisalService implements OnModuleInit {
         title: `${appraisal.person.name} submitted a self-assessment`,
         message: `You can now review ${appraisal.person.name} for ${cycle.name}.`,
         entityId: id,
+        design: (options) =>
+          buildEmail(
+            'AP-05',
+            {
+              employee: appraisal.person.name,
+              sent_at: review.submittedAt,
+              due_date: dueDate(cycle, appraisal, STAGE.MANAGER),
+              reviews_left: null,
+            },
+            options,
+          ),
       });
     }
     return { submitted: true };
@@ -328,6 +341,16 @@ export class AppraisalService implements OnModuleInit {
         title: `Second review: ${appraisal.person.name}`,
         message: `${appraisal.managerName ?? 'The line manager'} finished their review of ${appraisal.person.name}. Please agree it or send it back.`,
         entityId: id,
+        design: (options) =>
+          buildEmail(
+            'AP-07',
+            {
+              employee: appraisal.person.name,
+              manager: appraisal.managerName,
+              due_date: dueDate(cycle, appraisal, STAGE.MANAGER),
+            },
+            options,
+          ),
       });
     }
     return { submitted: true, scores, band };
@@ -361,7 +384,7 @@ export class AppraisalService implements OnModuleInit {
   }
 
   async sendBack(actor: Actor, id: string, reason: string) {
-    const { appraisal } = await this.loadSecond(actor, id);
+    const { appraisal, cycle } = await this.loadSecond(actor, id);
     await this.write(appraisal, ['second_review'], {
       status: 'manager_review',
       'manager.submittedAt': null,
@@ -382,6 +405,17 @@ export class AppraisalService implements OnModuleInit {
       title: `Your review of ${appraisal.person.name} was sent back`,
       message: `${actor.name} asked for changes: ${reason}`,
       entityId: id,
+      // The reason can be about ratings, so it is read after logging in.
+      design: (options) =>
+        buildEmail(
+          'AP-08',
+          {
+            second_reviewer: actor.name,
+            employee: appraisal.person.name,
+            due_date: dueDate(cycle, appraisal, STAGE.MANAGER),
+          },
+          options,
+        ),
     });
     return { sentBack: true };
   }
@@ -512,7 +546,7 @@ export class AppraisalService implements OnModuleInit {
 
   /** Reopens a submitted review. Its place in calibration and any move are lost. */
   async unlock(actor: Actor, id: string, reason: string) {
-    const { appraisal } = await this.loadAsAdmin(actor, id);
+    const { appraisal, cycle } = await this.loadAsAdmin(actor, id);
     await this.leaveSession(appraisal);
     await this.write(appraisal, ['second_review', 'calibration'], {
       status: 'manager_review',
@@ -534,6 +568,16 @@ export class AppraisalService implements OnModuleInit {
       title: `Review unlocked: ${appraisal.person.name}`,
       message: `You can change your review of ${appraisal.person.name} and submit it again.`,
       entityId: id,
+      design: (options) =>
+        buildEmail(
+          'AP-19',
+          {
+            asked_by: actor.name,
+            employee: appraisal.person.name,
+            due_date: dueDate(cycle, appraisal, STAGE.MANAGER),
+          },
+          options,
+        ),
     });
     return { unlocked: true };
   }
@@ -575,6 +619,18 @@ export class AppraisalService implements OnModuleInit {
         title: 'Your due date has moved',
         message: `The new date for ${appraisal.person.name} is ${body.dueDate.toDateString()}.`,
         entityId: id,
+        design: (options) =>
+          body.stage === STAGE.SELF
+            ? buildEmail(
+                'AP-04',
+                {
+                  new_date: body.dueDate,
+                  hr_name: actor.name,
+                  manager: null,
+                },
+                options,
+              )
+            : null,
       },
     );
     return { extended: true };
@@ -786,7 +842,7 @@ export class AppraisalService implements OnModuleInit {
   async tell(
     actor: Actor | string,
     ids: (string | null)[],
-    message: { title: string; message: string; entityId?: unknown },
+    message: Message,
   ) {
     const directory = await this.people.directory(
       typeof actor === 'string' ? actor : actor.organizationId,

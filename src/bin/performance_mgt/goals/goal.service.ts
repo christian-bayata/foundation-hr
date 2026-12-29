@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Types } from 'mongoose';
+import { buildEmail, buildMessage } from '../../../email/email';
 import { AppraisalRepository } from '../appraisals/appraisal.repository';
 import { dueDate, stageOf } from '../cycles/cycle.rules';
 import { Cycle, STAGE } from '../cycles/cycle.schema';
@@ -559,6 +560,17 @@ export class GoalService {
         title: `${owner?.name ?? 'A department'} sent goals for approval`,
         message: `${result.updated} goals for ${cycle.name} are waiting for you.`,
         entityId: cycle._id,
+        design: (options) =>
+          buildEmail(
+            'GL-02',
+            {
+              employee: owner?.name ?? 'A department',
+              goal_count: result.updated,
+              weight_total: null,
+              due_date: null,
+            },
+            options,
+          ),
       });
     }
     return result;
@@ -582,6 +594,14 @@ export class GoalService {
       title: 'Goals approved',
       message: `${actor.name} approved ${owner ? 'your' : 'your department’s'} goals for ${cycle.name}.`,
       entityId: cycle._id,
+      design: (options) =>
+        owner
+          ? buildEmail(
+              'GL-03',
+              { manager: actor.name, goal_count: result.updated },
+              options,
+            )
+          : null,
     });
     return result;
   }
@@ -617,6 +637,26 @@ export class GoalService {
         title: 'Goals sent back',
         message: `${actor.name} sent goals for ${cycle.name} back: ${reason}`,
         entityId: cycle._id,
+        design: (options) =>
+          pending.length === 1
+            ? buildEmail(
+                'GL-04',
+                { manager: actor.name, goal: pending[0]!.title, note: reason },
+                options,
+              )
+            : buildMessage(
+                {
+                  group: 'GL',
+                  subject: `${actor.name} sent ${pending.length} goals back`,
+                  heading: `${pending.length} goals need a change`,
+                  blocks: [
+                    { facts: [['Cycle', cycle.name]] },
+                    { quote: reason, by: actor.name },
+                  ],
+                  button: 'Change these goals',
+                },
+                options,
+              ),
       },
     );
     return { updated: pending.length };

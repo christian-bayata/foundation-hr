@@ -10,9 +10,10 @@ import { isValidObjectId, Mongoose, QueryFilter } from 'mongoose';
 import { AppResponse } from '../../../common/response/app-response';
 import { EmailService } from '../../../email/email.service';
 import { MailDispatcherDto } from '../../../email/dto/send-mail.dto';
-import { employeeInviteTemplate } from '../../../email/template/employee-invite.template';
-import { onboardingWelcomeTemplate } from '../../../email/template/onboarding-welcome.template';
-import { passwordResetTemplate } from '../../../email/template/password-reset.template';
+import {
+  buildEmail,
+  dateAndTime,
+} from '../../../email/email';
 import {
   CreateEmployeeDto,
   UpdateEmployeeDto,
@@ -867,7 +868,7 @@ export class EmployeeService {
       this.employeeRepository.updateEmployee({ email }, { inviteExpiresAt }),
       this.organizationRepository.findOrg(
         { _id: organizationId },
-        'slug name',
+        'slug name timezone',
       ),
     ]);
 
@@ -913,7 +914,12 @@ export class EmployeeService {
     }
 
     /* Send email to employee */
-    await this.dispatchInvite(email, inviteExpiresAt, organizationDetails);
+    await this.dispatchInvite(
+      email,
+      inviteExpiresAt,
+      organizationDetails,
+      invitedEmployee?.firstName,
+    );
   }
 
   /**
@@ -1366,8 +1372,18 @@ export class EmployeeService {
         await this.emailService.emailDispatcher({
           to: employee.email,
           from: 'Foundation HR <no-reply@foundationhr.com>',
-          subject: title,
-          html: onboardingWelcomeTemplate(title, message),
+          ...buildEmail(
+            'JN-08',
+            { welcome_message: message },
+            {
+              firstName: employee.firstName,
+              company: organization.name,
+              canTurnOff: true,
+              steps: (employee.employeeOnboardingSteps ?? [])
+                .filter((step) => !step.isCompleted)
+                .map((step) => step.stepName),
+            },
+          ),
         });
       }
     } catch (error: unknown) {
@@ -2449,21 +2465,30 @@ export class EmployeeService {
     email: any,
     inviteExpiresAt: Date,
     organizationDetails: any,
+    firstName?: string | null,
   ): Promise<void> {
     const encryptedEmail = this.employeeUtility.encrypt(email);
     const frontendUrl = this.configService.get<string>('FRONTEND_URL');
     const inviteLink = `${frontendUrl}/auth/create-account/employee?orgSlug=${organizationDetails?.slug}&eId=${encryptedEmail}`;
-    const organizationName = organizationDetails?.name;
     const expiryDate = inviteExpiresAt
       ? new Date(inviteExpiresAt)
       : new Date(Date.now() + INVITE_LINK_TTL_MS);
-    const expiryInfo = `This invitation link expires in 1 hour (on ${expiryDate.toLocaleString()}).`;
 
     const payload: MailDispatcherDto = {
       to: email,
       from: 'Foundation HR <no-reply@foundationhr.com>',
-      subject: 'You have been invited to join',
-      html: employeeInviteTemplate(inviteLink, organizationName, expiryInfo),
+      ...buildEmail(
+        'AC-04',
+        {
+          email,
+          invite_end: dateAndTime(expiryDate, organizationDetails?.timezone),
+        },
+        {
+          firstName,
+          company: organizationDetails?.name,
+          buttonUrl: inviteLink,
+        },
+      ),
     };
 
     await this.emailService.brevoEmailDispatcher(payload);

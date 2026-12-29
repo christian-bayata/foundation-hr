@@ -38,6 +38,7 @@ describe('CalendarReminderService', () => {
   const directory = { resolve: jest.fn<AnyPromiseFn>() };
   const notifications = {
     dispatch: jest.fn<AnyPromiseFn>(),
+    companyName: jest.fn<AnyPromiseFn>().mockResolvedValue('Acme'),
     emailAllowed: jest
       .fn<AnyPromiseFn>()
       .mockImplementation(async (_type: unknown, who: any) => ({
@@ -83,6 +84,13 @@ describe('CalendarReminderService', () => {
       }),
     );
     expect(email.brevoEmailDispatcher).toHaveBeenCalledTimes(1);
+    expect(email.brevoEmailDispatcher).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subject: 'Reminder: Standup',
+        fromName: 'Acme via Foundation HR',
+        text: expect.stringContaining('When: 8 December 2026, 9:00AM'),
+      }),
+    );
   });
 
   it('should remind for weekday meetings on weekdays only', async () => {

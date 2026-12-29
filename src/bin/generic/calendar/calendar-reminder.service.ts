@@ -6,7 +6,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { EmailService } from '../../../email/email.service';
-import { meetingReminderTemplate } from '../../../email/template/meeting-reminder.template';
+import { buildMessage, longDate } from '../../../email/email';
 import { UserRepository } from '../auth/repository/user.repository';
 import {
   NotificationActionType,
@@ -174,6 +174,10 @@ export class CalendarReminderService implements OnModuleInit, OnModuleDestroy {
       ).adminUserIds,
     );
 
+    const company = await this.notificationService.companyName(
+      event.organizationId,
+    );
+    const starts = `${longDate(new Date(dateKeyAt(start, offset)))}, ${timeAt(start, offset)}`;
     for (const [id, person] of recipients) {
       if (!person.email || !emailable.has(id)) {
         continue;
@@ -182,14 +186,32 @@ export class CalendarReminderService implements OnModuleInit, OnModuleDestroy {
       await this.emailService.brevoEmailDispatcher({
         to: person.email,
         from: 'Foundation HR <no-reply@foundationhr.com>',
-        subject: `Reminder: ${event.title}`,
-        html: meetingReminderTemplate({
-          firstName: person.firstName,
-          title: event.title,
-          when,
-          location: event.location,
-          meetingLink: event.meetingLink,
-        }),
+        ...buildMessage(
+          {
+            group: 'CO',
+            subject: `Reminder: ${event.title}`,
+            preview: starts,
+            heading: event.title,
+            blocks: [
+              'Your meeting starts soon.',
+              {
+                facts: [
+                  ['When', starts],
+                  ...(event.location
+                    ? [['Where', event.location] as const]
+                    : []),
+                ],
+              },
+            ],
+            button: event.meetingLink ? 'Join the meeting' : 'Open my calendar',
+          },
+          {
+            firstName: person.firstName,
+            company,
+            buttonUrl: event.meetingLink,
+            canTurnOff: true,
+          },
+        ),
       });
     }
   }

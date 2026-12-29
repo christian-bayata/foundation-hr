@@ -289,7 +289,7 @@ describe('SettingsDomainAccessControlService company admin', () => {
         }),
       );
       const payload = emailService.brevoEmailDispatcher.mock.calls[0][0];
-      expect(payload.html).toContain('Accept Invite');
+      expect(payload.html).toContain('Accept invitation');
     });
 
     it('keeps the created admin when the invite email cannot be delivered', async () => {
@@ -373,10 +373,8 @@ describe('SettingsDomainAccessControlService company admin', () => {
         expect.objectContaining({ to: 'emp@foundation.com' }),
       );
       const payload = emailService.brevoEmailDispatcher.mock.calls[0][0];
-      expect(payload.html).toContain(
-        "You've been granted the <strong>HR Admin</strong> role",
-      );
-      expect(payload.html).not.toContain('Accept Invite');
+      expect(payload.html).toContain('Your access changed');
+      expect(payload.html).not.toContain('Accept invitation');
       expect(payload.html).not.toContain(`${FRONTEND_URL}/invite?`);
       const created = inviteeUserRepository.create.mock.calls[0][0] as Record<
         string,

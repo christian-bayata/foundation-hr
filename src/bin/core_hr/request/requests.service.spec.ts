@@ -251,6 +251,7 @@ describe('RequestsService', () => {
       {
         dispatch,
         emailsEnabled: async () => emailsOn,
+        companyName: async () => 'Mavins',
         emailAllowed: async (_type: unknown, who: any) => ({
           adminUserIds: who.adminUserIds ?? [],
           employeeIds: who.employeeIds ?? [],
@@ -887,7 +888,11 @@ describe('RequestsService', () => {
 
       expect(dispatch.mock.calls[0][0].recipientUserIds).toEqual(['boss']);
       expect(email).toHaveBeenCalledWith(
-        expect.objectContaining({ to: 'boss@x.com' }),
+        expect.objectContaining({
+          to: 'boss@x.com',
+          subject: expect.stringMatching(/^Still waiting: .+ for /),
+          fromName: 'Mavins via Foundation HR',
+        }),
       );
     });
 

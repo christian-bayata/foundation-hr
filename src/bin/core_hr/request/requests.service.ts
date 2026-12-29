@@ -2,7 +2,7 @@ import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { QueryFilter, Types } from 'mongoose';
 import type { CurrentUser as ICurrentUser } from '../../../common';
 import { AppResponse } from '../../../common/response/app-response';
-import { requestNudgeTemplate } from '../../../email/template/request-nudge.template';
+import { buildEmail, buildMessage } from '../../../email/email';
 import { EmailService } from '../../../email/email.service';
 import { JobTitleRepository } from '../organization/repository/job-title.repository';
 import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
@@ -2175,6 +2175,49 @@ export class RequestsService {
     });
   }
 
+  private reminderEmail(
+    record: RequestRecordDocument,
+    to: { firstName?: string | null; isEmployee: boolean },
+    company: string | null,
+  ) {
+    const options = { firstName: to.firstName, company, canTurnOff: true };
+    const label = this.label(record);
+    if (to.isEmployee)
+      return buildMessage(
+        {
+          group: 'RQ',
+          subject: `Waiting for you: ${label}`,
+          heading: 'Your request is waiting for you',
+          blocks: [
+            {
+              facts: [
+                ['What', label],
+                ...(record.requestNumber
+                  ? [['Request', record.requestNumber] as const]
+                  : []),
+              ],
+            },
+          ],
+          button: 'Open request',
+        },
+        options,
+      );
+    return buildEmail(
+      'RQ-02',
+      {
+        employee: record.employee?.employeeName ?? 'An employee',
+        request: record.requestNumber
+          ? `${label} (${record.requestNumber})`
+          : label,
+        days_left: null,
+        since: null,
+        due_date: record.dueAt,
+        escalates_to: null,
+      },
+      options,
+    );
+  }
+
   /**
    * Reminds whoever the request waits on: an in-app notification, and an email
    * when the organization sends them. Returns the label of the step.
@@ -2225,7 +2268,14 @@ export class RequestsService {
           employeeEmails: emails,
         },
       );
-      const recipients: { email: string; name: string }[] = [];
+      const company = await this.notificationService.companyName(
+        record.organizationId,
+      );
+      const recipients: {
+        email: string;
+        firstName?: string | null;
+        isEmployee: boolean;
+      }[] = [];
       for (const id of wanted.adminUserIds) {
         const admin = await this.userRepository.findUser(
           { _id: id },
@@ -2234,14 +2284,16 @@ export class RequestsService {
         if (admin?.email) {
           recipients.push({
             email: admin.email,
-            name: admin.firstName ?? 'there',
+            firstName: admin.firstName,
+            isEmployee: false,
           });
         }
       }
       for (const email of wanted.employeeEmails) {
         recipients.push({
           email,
-          name: record.employee?.employeeName ?? 'there',
+          firstName: record.employee?.employeeName?.split(' ')[0],
+          isEmployee: true,
         });
       }
       for (const recipient of recipients) {
@@ -2249,13 +2301,7 @@ export class RequestsService {
           await this.emailService.emailDispatcher({
             to: recipient.email,
             from: 'Foundation HR <no-reply@foundationhr.com>',
-            subject: `Reminder: ${this.label(record)} request`,
-            html: requestNudgeTemplate(
-              recipient.name,
-              this.label(record),
-              record.requestNumber,
-              target,
-            ),
+            ...this.reminderEmail(record, recipient, company),
           });
         } catch (error) {
           this.logger.error(

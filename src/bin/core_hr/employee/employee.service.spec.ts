@@ -809,7 +809,7 @@ describe('EmployeeService', () => {
       expect(emailService.brevoEmailDispatcher).toHaveBeenCalledWith(
         expect.objectContaining({
           to: 'john@example.com',
-          subject: 'You have been invited to join',
+          subject: expect.stringContaining('invited you to Foundation HR'),
           html: expect.stringContaining('orgSlug=acme'),
         }),
       );

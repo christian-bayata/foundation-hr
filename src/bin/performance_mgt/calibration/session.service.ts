@@ -1,5 +1,6 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { Types } from 'mongoose';
+import { buildEmail } from '../../../email/email';
 import { AppraisalRepository } from '../appraisals/appraisal.repository';
 import type { Appraisal } from '../appraisals/appraisal.schema';
 import { hasOpened, stageOf } from '../cycles/cycle.rules';
@@ -17,6 +18,7 @@ import {
 } from '../shared/activity/activity.service';
 import { JobsService } from '../shared/jobs/jobs.service';
 import { NotifyService } from '../shared/notify/notify.service';
+import type { Message } from '../shared/notify/notify.service';
 import {
   Directory,
   PeopleService,
@@ -1076,6 +1078,16 @@ export class SessionService implements OnModuleInit {
         title: `${session.name} is ready to sign`,
         message: `The ratings of ${members.length} people are waiting for your signature.`,
         entityId: id,
+        design: (options) =>
+          buildEmail(
+            'AP-10',
+            {
+              session: session.name,
+              signed: `0 of ${signers.length}`,
+              due_date: null,
+            },
+            options,
+          ),
       },
     );
     await this.log(actor, saved, {
@@ -1324,6 +1336,7 @@ export class SessionService implements OnModuleInit {
           title: `${session.name} meets on ${session.scheduledFor.toDateString()}`,
           message: `${count} people are on the list to discuss. Please read their reviews first.`,
           entityId: session._id,
+          design: this.panelEmail(session, count),
         },
         60 * 86_400_000,
         now,
@@ -1730,6 +1743,24 @@ export class SessionService implements OnModuleInit {
     );
   }
 
+  private panelEmail(
+    session: StoredSession,
+    people: number | null,
+  ): Message['design'] {
+    return (options) =>
+      buildEmail(
+        'AP-09',
+        {
+          session: session.name,
+          session_date: session.scheduledFor,
+          session_time: null,
+          people,
+          facilitator: session.panel.find((member) => member.chair)?.name,
+        },
+        options,
+      );
+  }
+
   private invite(actor: Actor, session: StoredSession, directory: Directory) {
     return this.notify.send(
       actor,
@@ -1738,6 +1769,7 @@ export class SessionService implements OnModuleInit {
         title: `You are on the panel for ${session.name}`,
         message: `The panel meets on ${session.scheduledFor.toDateString()}.`,
         entityId: session._id,
+        design: this.panelEmail(session, null),
       },
     );
   }

@@ -1,5 +1,6 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { Types } from 'mongoose';
+import { buildEmail } from '../../../email/email';
 import {
   FeedbackCycleRepository,
   FeedbackSubjectRepository,
@@ -12,6 +13,7 @@ import { ActivityEntity } from '../shared/activity/activity.schema';
 import { ActivityService } from '../shared/activity/activity.service';
 import { JobsService } from '../shared/jobs/jobs.service';
 import { NotifyService } from '../shared/notify/notify.service';
+import type { Message } from '../shared/notify/notify.service';
 import { PeopleService, personRef } from '../shared/people/people.service';
 import { isDuplicateKey, Stored } from '../shared/repository/org.repository';
 import { badRequest, conflict, forbidden, notFound } from '../shared/util/fail';
@@ -259,7 +261,7 @@ export class DevelopmentPlanService implements OnModuleInit {
       'development_plan_started',
       'Development plan started',
     );
-    await this.tellOther(actor, plan, 'started a development plan');
+    await this.tellOther(actor, plan, 'started a development plan', true);
     return plan;
   }
 
@@ -622,6 +624,24 @@ export class DevelopmentPlanService implements OnModuleInit {
           ? 'Pick one or two goals that suit you.'
           : 'Open your plan to see the goals.',
         saved._id,
+        (options) =>
+          buildEmail(
+            'PP-08',
+            {
+              note: null,
+              assigned_by: actor.name,
+              template: template.name,
+              dates: null,
+            },
+            {
+              ...options,
+              extra: [
+                pick
+                  ? `${actor.name} suggested the goals. Pick one or two that suit you.`
+                  : `${actor.name} added the goals. Change any that do not fit.`,
+              ],
+            },
+          ),
       );
     }
     return { assigned: people.length - skipped, skipped };
@@ -656,6 +676,8 @@ export class DevelopmentPlanService implements OnModuleInit {
           title: 'How is your development plan going?',
           message: 'Add a short update, or change a goal that no longer fits.',
           entityId: plan._id,
+          design: (options) =>
+            buildEmail('PP-10', { last_update: plan.lastTouchedAt }, options),
         },
         30 * DAY_MS,
         now,
@@ -811,15 +833,21 @@ export class DevelopmentPlanService implements OnModuleInit {
     title: string,
     message: string,
     entityId: unknown,
+    design?: Message['design'],
   ) {
     await this.notify.send(
       actor,
       [(await this.people.directory(actor.organizationId)).get(personId)],
-      { title, message, entityId },
+      { title, message, entityId, design },
     );
   }
 
-  private async tellOther(actor: Actor, plan: StoredPlan, what: string) {
+  private async tellOther(
+    actor: Actor,
+    plan: StoredPlan,
+    what: string,
+    shared = false,
+  ) {
     const other = plan.person.id === actor.id ? plan.managerId : plan.person.id;
     if (other)
       await this.tell(
@@ -828,6 +856,18 @@ export class DevelopmentPlanService implements OnModuleInit {
         `${actor.name} ${what}`,
         'Open the plan to read it.',
         plan._id,
+        (options) =>
+          shared && plan.person.id === actor.id
+            ? buildEmail(
+                'PP-09',
+                {
+                  employee: actor.name,
+                  goal_count: plan.goals.length,
+                  help_needed: null,
+                },
+                options,
+              )
+            : null,
       );
   }
 

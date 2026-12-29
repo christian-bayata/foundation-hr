@@ -1,4 +1,5 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
+import { buildEmail, longDate } from '../../../email/email';
 import { CycleRepository } from '../cycles/cycle.repository';
 import {
   employeesCanSee,
@@ -653,6 +654,16 @@ export class FeedbackService implements OnModuleInit {
         title: `${subject.person.name} chose their 360 raters`,
         message: 'Please approve or reject them.',
         entityId: subject.cycleId,
+        design: (options) =>
+          buildEmail(
+            'FB-02',
+            {
+              employee: subject.person.name,
+              raters: saved.length,
+              due_date: cycle.nominationsDue,
+            },
+            options,
+          ),
       });
     } else await this.ask(actor, cycle, saved, directory);
     return saved;
@@ -810,7 +821,7 @@ export class FeedbackService implements OnModuleInit {
     };
     if (body.raterIds) where._id = { $in: body.raterIds };
     const waiting = await this.raters.find(actor.organizationId, where, {
-      select: 'rater',
+      select: 'rater subject relationship',
     });
     const directory = await this.people.directory(actor.organizationId);
     const people = waiting.flatMap(
@@ -822,6 +833,25 @@ export class FeedbackService implements OnModuleInit {
         body.message ??
         `Please finish your feedback by ${cycle.closesOn.toDateString()}.`,
       entityId: id,
+      design: (options, person) => {
+        const [only, ...more] = waiting.filter(
+          (item) => item.rater.id === person.id,
+        );
+        // The design is about one colleague, not several, and not yourself.
+        if (!only || more.length || only.relationship === 'self') return null;
+        return buildEmail(
+          'FB-04',
+          {
+            employee: only.subject.name,
+            due_date: cycle.closesOn,
+            duration: null,
+            admin_note:
+              body.message ??
+              `Please finish your feedback by ${longDate(cycle.closesOn)}.`,
+          },
+          options,
+        );
+      },
     });
     await this.log(actor, cycle, {
       event: 'reminder_sent',
@@ -1115,6 +1145,16 @@ export class FeedbackService implements OnModuleInit {
               title: `The 360 report for ${subject.person.name} is ready`,
               message: `Please read it before you talk. They can see it from ${cycle.subjectsAt.toDateString()}.`,
               entityId: cycleId,
+              design: (options) =>
+                buildEmail(
+                  'FB-07',
+                  {
+                    employee: subject.person.name,
+                    employee_first: subject.person.name.split(' ')[0]!,
+                    release_date: cycle.subjectsAt,
+                  },
+                  options,
+                ),
             },
             once,
             now,
@@ -1129,6 +1169,12 @@ export class FeedbackService implements OnModuleInit {
               title: 'Your 360 report is ready',
               message: `You can now read your report for ${cycle.name}.`,
               entityId: cycleId,
+              design: (options) =>
+                buildEmail(
+                  'FB-06',
+                  { manager: subject.managerName, talk_date: null },
+                  options,
+                ),
             },
             once,
             now,
@@ -1519,6 +1565,24 @@ export class FeedbackService implements OnModuleInit {
           ? `Choose your raters by ${cycle.nominationsDue.toDateString()} and complete your own assessment by ${cycle.closesOn.toDateString()}.`
           : `Complete your own assessment by ${cycle.closesOn.toDateString()}.`,
         entityId: cycle._id,
+        design: (options, person) =>
+          byEmployee
+            ? buildEmail(
+                'FB-01',
+                {
+                  min_raters: RATER_LIMITS.peer!.min,
+                  due_date: cycle.nominationsDue,
+                  manager: subjects.find((item) => item.person.id === person.id)
+                    ?.managerName,
+                },
+                {
+                  ...options,
+                  extra: [
+                    `Please also complete your own assessment by ${longDate(cycle.closesOn)}.`,
+                  ],
+                },
+              )
+            : null,
       },
     );
     await this.notify.send(
@@ -1545,6 +1609,28 @@ export class FeedbackService implements OnModuleInit {
         title: `Your feedback is needed for ${cycle.name}`,
         message: `Please answer by ${cycle.closesOn.toDateString()}. Your name is not shown with your answers.`,
         entityId: cycle._id,
+        design: (options, person) => {
+          const [only, ...more] = raters.filter(
+            (item) => item.rater.id === person.id,
+          );
+          if (!only || more.length || only.relationship === 'self') return null;
+          // A line manager's answers can be named, so nothing is promised.
+          const hidden =
+            only.relationship !== 'line_manager' ||
+            cycle.anonymity === 'all_hidden';
+          return buildEmail(
+            'FB-03',
+            {
+              employee: only.subject.name,
+              due_date: cycle.closesOn,
+              duration: null,
+              anonymity: hidden
+                ? 'Your name is not shown with your answers.'
+                : null,
+            },
+            options,
+          );
+        },
       },
     );
   }

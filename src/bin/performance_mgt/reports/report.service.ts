@@ -1,7 +1,7 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EmailService } from '../../../email/email.service';
-import { performanceMessageTemplate } from '../../../email/template/performance-message.template';
+import { buildMessage } from '../../../email/email';
 import {
   AppealRepository,
   AppraisalRepository,
@@ -292,11 +292,13 @@ export class ReportService implements OnModuleInit {
           await this.emails.emailDispatcher({
             to: reader.email,
             from: this.config.get<string>('EMAIL_FROM') ?? '',
-            subject: `${cycle.name}: ${schedule.report} report`,
-            html: performanceMessageTemplate(
-              reader.name,
-              `${cycle.name}: ${schedule.report} report`,
-              'The report is attached.',
+            ...buildMessage(
+              {
+                group: 'DG',
+                subject: `${cycle.name}: ${schedule.report} report`,
+                blocks: ['The report is attached.'],
+              },
+              { firstName: reader.name.split(' ')[0] },
             ),
             attachments: [
               {

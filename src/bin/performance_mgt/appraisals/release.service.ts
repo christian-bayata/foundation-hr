@@ -1,4 +1,5 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
+import { buildEmail } from '../../../email/email';
 import { SessionRepository } from '../calibration/session.repository';
 import { CycleRepository } from '../cycles/cycle.repository';
 import { employeesCanSee } from '../cycles/cycle.rules';
@@ -148,6 +149,22 @@ export class ReleaseService implements OnModuleInit {
             title: `Results for ${cycle.name} are ready for you`,
             message: `You can see your team’s results. They reach employees on ${cycle.release!.employeesAt.toDateString()}.`,
             entityId: cycleId,
+            design: (options, manager) => {
+              const team = items.filter(
+                (item) => item.managerId === manager.id,
+              );
+              return buildEmail(
+                'AP-11',
+                {
+                  result_date: cycle.release!.employeesAt,
+                  team_size: team.length,
+                  changed: team.filter(
+                    (item) => item.finalBand && item.finalBand !== item.band,
+                  ).length,
+                },
+                options,
+              );
+            },
           },
         );
         await this.requestPlans(cycle, items);
@@ -167,7 +184,7 @@ export class ReleaseService implements OnModuleInit {
           const items = await this.appraisals.find(
             cycle.organizationId,
             { cycleId, status: 'signed_off' },
-            { select: 'person' },
+            { select: 'person managerName' },
           );
           await this.service.tell(
             cycle.organizationId,
@@ -176,6 +193,19 @@ export class ReleaseService implements OnModuleInit {
               title: `Your result for ${cycle.name} is ready`,
               message: `Please read it, then acknowledge or appeal it by ${cycle.release!.respondBy.toDateString()}.`,
               entityId: cycleId,
+              design: (options, person) =>
+                buildEmail(
+                  'AP-12',
+                  {
+                    cycle: cycle.name,
+                    manager: items.find((item) => item.person.id === person.id)
+                      ?.managerName,
+                    manager_first: null,
+                    talk_date: null,
+                    answer_by: cycle.release!.respondBy,
+                  },
+                  options,
+                ),
             },
           );
         }
@@ -321,6 +351,12 @@ export class ReleaseService implements OnModuleInit {
       title: `Please review an appeal from ${appeal.person.name}`,
       message: `A decision is due by ${appeal.dueBy.toDateString()}.`,
       entityId: appealId,
+      design: (options) =>
+        buildEmail(
+          'AP-16',
+          { decide_by: appeal.dueBy, assigned_by: actor.name },
+          options,
+        ),
     });
     return saved;
   }
@@ -388,6 +424,10 @@ export class ReleaseService implements OnModuleInit {
       title: `The appeal for ${cycle.name} is decided`,
       message: 'Open the appraisal to read the decision.',
       entityId: appeal.appraisalId,
+      design: (options, person) =>
+        person.id === appeal.person.id
+          ? buildEmail('AP-17', { decider: actor.name }, options)
+          : null,
     });
     return saved;
   }
