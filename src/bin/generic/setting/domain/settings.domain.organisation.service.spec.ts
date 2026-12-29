@@ -36,15 +36,6 @@ import {
 } from '../leave-management/enum/leave-management.enum';
 import { DataRetentionPeriod } from '../offboarding/enum/offboarding.enum';
 
-const DEFAULT_RESPONSIBLE_PARTIES = [
-  'admin',
-  'onboarding_manager',
-  'head_of_department',
-  'line_manager',
-  'new_hire',
-  'employee',
-];
-
 const ORG_ID = '64f1b2c3d4e5f678901234ab';
 const DIRECTOR_ID = '64f1b2c3d4e5f678901234ba';
 const HOD_ID = '64f1b2c3d4e5f678901234c1';
@@ -57,12 +48,13 @@ describe('SettingsDomainOrganisationService', () => {
   let service: SettingsDomainOrganisationService;
   let organizationRepository: {
     findOrg: jest.Mock<AnyPromiseFn>;
+    updateOrg: jest.Mock<AnyPromiseFn>;
     updateById: jest.Mock<AnyPromiseFn>;
   };
   let organizationDepartmentRepository: {
     findByOrganization: jest.Mock<AnyPromiseFn>;
     findByCode: jest.Mock<AnyPromiseFn>;
-    updateByCode: jest.Mock<AnyPromiseFn>;
+    updateOrgDept: jest.Mock<AnyPromiseFn>;
     synchronizeDepartments: jest.Mock<AnyPromiseFn>;
   };
   let jobTitleRepository: {
@@ -103,13 +95,14 @@ describe('SettingsDomainOrganisationService', () => {
 
     organizationRepository = {
       findOrg: jest.fn(),
+      updateOrg: jest.fn(),
       updateById: jest.fn(),
     };
 
     organizationDepartmentRepository = {
       findByOrganization: jest.fn(),
       findByCode: jest.fn(),
-      updateByCode: jest.fn(),
+      updateOrgDept: jest.fn(),
       synchronizeDepartments: jest.fn(),
     };
 
@@ -659,17 +652,13 @@ describe('SettingsDomainOrganisationService', () => {
         _id: ORG_ID,
         branding: existingBranding,
       });
-      organizationRepository.updateById.mockResolvedValue({
-        _id: ORG_ID,
-        branding: { ...existingBranding, buttonColor: '#43A047' },
-      });
 
       const result = await service.updateBranding(ORG_ID, {
         buttonColor: '#43A047',
       });
 
-      expect(organizationRepository.updateById).toHaveBeenCalledWith(
-        ORG_ID,
+      expect(organizationRepository.updateOrg).toHaveBeenCalledWith(
+        { _id: ORG_ID },
         expect.objectContaining({
           branding: expect.objectContaining({
             ...existingBranding,
@@ -677,12 +666,7 @@ describe('SettingsDomainOrganisationService', () => {
           }),
         }),
       );
-      expect(result).toEqual(
-        expect.objectContaining({
-          ...existingBranding,
-          buttonColor: '#43A047',
-        }),
-      );
+      expect(result).toBe('Updated branding for org');
     });
 
     it('replaces array fields with the submitted payload', async () => {
@@ -695,25 +679,19 @@ describe('SettingsDomainOrganisationService', () => {
         _id: ORG_ID,
         branding: existingBranding,
       });
-      organizationRepository.updateById.mockResolvedValue({
-        _id: ORG_ID,
-        branding: { ...existingBranding, customDomains, loginPageImages },
-      });
 
       const result = await service.updateBranding(ORG_ID, {
         customDomains,
         loginPageImages,
       });
 
-      expect(organizationRepository.updateById).toHaveBeenCalledWith(
-        ORG_ID,
+      expect(organizationRepository.updateOrg).toHaveBeenCalledWith(
+        { _id: ORG_ID },
         expect.objectContaining({
           branding: expect.objectContaining({ customDomains, loginPageImages }),
         }),
       );
-      expect(result).toEqual(
-        expect.objectContaining({ customDomains, loginPageImages }),
-      );
+      expect(result).toBe('Updated branding for org');
     });
 
     it('clears the logo when logoUrl is explicitly null', async () => {
@@ -721,40 +699,26 @@ describe('SettingsDomainOrganisationService', () => {
         _id: ORG_ID,
         branding: existingBranding,
       });
-      organizationRepository.updateById.mockResolvedValue({
-        _id: ORG_ID,
-        branding: { ...existingBranding, logoUrl: null },
-      });
 
       const result = await service.updateBranding(ORG_ID, { logoUrl: null });
 
-      expect(organizationRepository.updateById).toHaveBeenCalledWith(
-        ORG_ID,
+      expect(organizationRepository.updateOrg).toHaveBeenCalledWith(
+        { _id: ORG_ID },
         expect.objectContaining({
           branding: expect.objectContaining({ logoUrl: null }),
         }),
       );
-      expect(result).toEqual(expect.objectContaining({ logoUrl: null }));
+      expect(result).toBe('Updated branding for org');
     });
 
     it('seeds defaults when branding has never been saved', async () => {
       organizationRepository.findOrg.mockResolvedValue({ _id: ORG_ID });
-      organizationRepository.updateById.mockResolvedValue({
-        _id: ORG_ID,
-        branding: {
-          logoUrl: null,
-          navigationBackgroundColor: '#FAFDFF',
-          buttonColor: null,
-          customDomains: [],
-          loginPageImages: [],
-        },
-      });
 
       await service.updateBranding(ORG_ID, {
         navigationBackgroundColor: '#FAFDFF',
       });
 
-      expect(organizationRepository.updateById).toHaveBeenCalledWith(ORG_ID, {
+      expect(organizationRepository.updateOrg).toHaveBeenCalledWith({ _id: ORG_ID }, {
         branding: {
           logoUrl: null,
           navigationBackgroundColor: '#FAFDFF',
@@ -775,7 +739,7 @@ describe('SettingsDomainOrganisationService', () => {
 
     it('throws an error when the update fails', async () => {
       organizationRepository.findOrg.mockResolvedValue({ _id: ORG_ID });
-      organizationRepository.updateById.mockResolvedValue(null);
+      organizationRepository.updateOrg.mockRejectedValue(new Error('write failed'));
 
       await expect(
         service.updateBranding(ORG_ID, { buttonColor: '#43A047' }),
@@ -814,7 +778,7 @@ describe('SettingsDomainOrganisationService', () => {
 
       expect(
         organizationDepartmentRepository.findByOrganization,
-      ).toHaveBeenCalledWith(ORG_ID);
+      ).toHaveBeenCalledWith(ORG_ID, '', undefined);
       expect(result).toEqual([
         {
           ...departments[0],
@@ -839,26 +803,27 @@ describe('SettingsDomainOrganisationService', () => {
       expect(employeeRepository.findByOrganization).not.toHaveBeenCalled();
     });
 
-    it('filters departments case-insensitively by name', async () => {
+    it('passes the search term to the repository, which filters by name', async () => {
       organizationRepository.findOrg.mockResolvedValue({ _id: ORG_ID });
-      organizationDepartmentRepository.findByOrganization.mockResolvedValue(
-        departments,
-      );
+      organizationDepartmentRepository.findByOrganization.mockResolvedValue([
+        departments[1],
+      ]);
       employeeRepository.findByOrganization.mockResolvedValue([
         { _id: DIRECTOR_ID, firstName: 'James', lastName: 'Oladokun' },
       ]);
 
       const result = await service.getDepartments(ORG_ID, 'LOGISTICS');
 
+      expect(
+        organizationDepartmentRepository.findByOrganization,
+      ).toHaveBeenCalledWith(ORG_ID, '', 'LOGISTICS');
       expect(result).toHaveLength(1);
       expect(result[0].name).toBe('Logistics & Distribution');
     });
 
     it('returns an empty array when no department matches the search term', async () => {
       organizationRepository.findOrg.mockResolvedValue({ _id: ORG_ID });
-      organizationDepartmentRepository.findByOrganization.mockResolvedValue(
-        departments,
-      );
+      organizationDepartmentRepository.findByOrganization.mockResolvedValue([]);
 
       const result = await service.getDepartments(ORG_ID, 'not-a-department');
 
@@ -949,7 +914,7 @@ describe('SettingsDomainOrganisationService', () => {
       ).rejects.toThrow(AppException);
 
       expect(
-        organizationDepartmentRepository.updateByCode,
+        organizationDepartmentRepository.updateOrgDept,
       ).not.toHaveBeenCalled();
     });
 
@@ -962,41 +927,33 @@ describe('SettingsDomainOrganisationService', () => {
       ).rejects.toThrow(AppException);
 
       expect(
-        organizationDepartmentRepository.updateByCode,
+        organizationDepartmentRepository.updateOrgDept,
       ).not.toHaveBeenCalled();
     });
 
     it('partially updates only the provided fields', async () => {
       resetFindMocks();
-      organizationDepartmentRepository.updateByCode.mockResolvedValue({
-        ...FINANCE,
-        headOfDepartmentId: DIRECTOR_ID,
-      });
 
       const result = await service.updateDepartments(ORG_ID, CODE, {
         headOfDepartmentId: DIRECTOR_ID,
       });
 
       expect(
-        organizationDepartmentRepository.updateByCode,
-      ).toHaveBeenCalledWith(ORG_ID, CODE, { headOfDepartmentId: DIRECTOR_ID });
-      expect(result).toEqual({ ...FINANCE, headOfDepartmentId: DIRECTOR_ID });
+        organizationDepartmentRepository.updateOrgDept,
+      ).toHaveBeenCalledWith({ organizationId: ORG_ID, code: CODE }, { headOfDepartmentId: DIRECTOR_ID });
+      expect(result).toBe('Updated department');
     });
 
     it('updates the department name', async () => {
       resetFindMocks();
-      organizationDepartmentRepository.updateByCode.mockResolvedValue({
-        ...FINANCE,
-        name: 'Finance & Accounting',
-      });
 
       await service.updateDepartments(ORG_ID, CODE, {
         name: 'Finance & Accounting',
       });
 
       expect(
-        organizationDepartmentRepository.updateByCode,
-      ).toHaveBeenCalledWith(ORG_ID, CODE, { name: 'Finance & Accounting' });
+        organizationDepartmentRepository.updateOrgDept,
+      ).toHaveBeenCalledWith({ organizationId: ORG_ID, code: CODE }, { name: 'Finance & Accounting' });
     });
 
     it('clears the head of department with an explicit null', async () => {
@@ -1008,18 +965,14 @@ describe('SettingsDomainOrganisationService', () => {
       organizationDepartmentRepository.findByOrganization.mockResolvedValue([
         { ...FINANCE, headOfDepartmentId: DIRECTOR_ID },
       ]);
-      organizationDepartmentRepository.updateByCode.mockResolvedValue({
-        ...FINANCE,
-        headOfDepartmentId: null,
-      });
 
       await service.updateDepartments(ORG_ID, CODE, {
         headOfDepartmentId: null,
       });
 
       expect(
-        organizationDepartmentRepository.updateByCode,
-      ).toHaveBeenCalledWith(ORG_ID, CODE, { headOfDepartmentId: null });
+        organizationDepartmentRepository.updateOrgDept,
+      ).toHaveBeenCalledWith({ organizationId: ORG_ID, code: CODE }, { headOfDepartmentId: null });
     });
 
     it('resolves a parent department by code', async () => {
@@ -1028,16 +981,12 @@ describe('SettingsDomainOrganisationService', () => {
         FINANCE,
         LEGAL,
       ]);
-      organizationDepartmentRepository.updateByCode.mockResolvedValue({
-        ...FINANCE,
-        parentDepartmentId: LEGAL_ID,
-      });
 
       await service.updateDepartments(ORG_ID, CODE, { parentCode: 'legal' });
 
       expect(
-        organizationDepartmentRepository.updateByCode,
-      ).toHaveBeenCalledWith(ORG_ID, CODE, { parentDepartmentId: LEGAL_ID });
+        organizationDepartmentRepository.updateOrgDept,
+      ).toHaveBeenCalledWith({ organizationId: ORG_ID, code: CODE }, { parentDepartmentId: LEGAL_ID });
     });
 
     it('resolves a parent department by name', async () => {
@@ -1046,16 +995,12 @@ describe('SettingsDomainOrganisationService', () => {
         FINANCE,
         LEGAL,
       ]);
-      organizationDepartmentRepository.updateByCode.mockResolvedValue({
-        ...FINANCE,
-        parentDepartmentId: LEGAL_ID,
-      });
 
       await service.updateDepartments(ORG_ID, CODE, { parentCode: 'Legal' });
 
       expect(
-        organizationDepartmentRepository.updateByCode,
-      ).toHaveBeenCalledWith(ORG_ID, CODE, { parentDepartmentId: LEGAL_ID });
+        organizationDepartmentRepository.updateOrgDept,
+      ).toHaveBeenCalledWith({ organizationId: ORG_ID, code: CODE }, { parentDepartmentId: LEGAL_ID });
     });
 
     it('clears the parent with an explicit null parentCode', async () => {
@@ -1068,38 +1013,32 @@ describe('SettingsDomainOrganisationService', () => {
         { ...FINANCE, parentDepartmentId: LEGAL_ID },
         LEGAL,
       ]);
-      organizationDepartmentRepository.updateByCode.mockResolvedValue({
-        ...FINANCE,
-        parentDepartmentId: null,
-      });
 
       await service.updateDepartments(ORG_ID, CODE, { parentCode: null });
 
       expect(
-        organizationDepartmentRepository.updateByCode,
-      ).toHaveBeenCalledWith(ORG_ID, CODE, { parentDepartmentId: null });
+        organizationDepartmentRepository.updateOrgDept,
+      ).toHaveBeenCalledWith({ organizationId: ORG_ID, code: CODE }, { parentDepartmentId: null });
     });
 
     it('clears the parent when the parent code cannot be resolved', async () => {
       resetFindMocks();
-      organizationDepartmentRepository.updateByCode.mockResolvedValue(FINANCE);
 
       await service.updateDepartments(ORG_ID, CODE, { parentCode: 'missing' });
 
       expect(
-        organizationDepartmentRepository.updateByCode,
-      ).toHaveBeenCalledWith(ORG_ID, CODE, { parentDepartmentId: null });
+        organizationDepartmentRepository.updateOrgDept,
+      ).toHaveBeenCalledWith({ organizationId: ORG_ID, code: CODE }, { parentDepartmentId: null });
     });
 
     it('clears the parent when the department is set as its own parent', async () => {
       resetFindMocks();
-      organizationDepartmentRepository.updateByCode.mockResolvedValue(FINANCE);
 
       await service.updateDepartments(ORG_ID, CODE, { parentCode: CODE });
 
       expect(
-        organizationDepartmentRepository.updateByCode,
-      ).toHaveBeenCalledWith(ORG_ID, CODE, { parentDepartmentId: null });
+        organizationDepartmentRepository.updateOrgDept,
+      ).toHaveBeenCalledWith({ organizationId: ORG_ID, code: CODE }, { parentDepartmentId: null });
     });
 
     it('rejects a name that collides with another department', async () => {
@@ -1114,33 +1053,23 @@ describe('SettingsDomainOrganisationService', () => {
       ).rejects.toThrow(AppException);
 
       expect(
-        organizationDepartmentRepository.updateByCode,
+        organizationDepartmentRepository.updateOrgDept,
       ).not.toHaveBeenCalled();
     });
 
     it('keeps the current name without treating itself as a collision', async () => {
       resetFindMocks();
-      organizationDepartmentRepository.updateByCode.mockResolvedValue(FINANCE);
 
       await service.updateDepartments(ORG_ID, CODE, { name: 'Finance' });
 
       expect(
-        organizationDepartmentRepository.updateByCode,
-      ).toHaveBeenCalledWith(ORG_ID, CODE, { name: 'Finance' });
-    });
-
-    it('throws a 500 when the update returns no document', async () => {
-      resetFindMocks();
-      organizationDepartmentRepository.updateByCode.mockResolvedValue(null);
-
-      await expect(
-        service.updateDepartments(ORG_ID, CODE, { name: 'Finance' }),
-      ).rejects.toThrow(AppException);
+        organizationDepartmentRepository.updateOrgDept,
+      ).toHaveBeenCalledWith({ organizationId: ORG_ID, code: CODE }, { name: 'Finance' });
     });
 
     it('propagates errors thrown while updating the department', async () => {
       resetFindMocks();
-      organizationDepartmentRepository.updateByCode.mockRejectedValue(
+      organizationDepartmentRepository.updateOrgDept.mockRejectedValue(
         new AppException('boom', 500),
       );
 
@@ -1634,19 +1563,15 @@ describe('SettingsDomainOrganisationService', () => {
         _id: ORG_ID,
         notifications: { ...DEFAULT_NOTIFICATION_PREFERENCES },
       });
-      organizationRepository.updateById.mockResolvedValue({
-        _id: ORG_ID,
-        notifications: merged,
-      });
 
       const result = await service.updateNotifications(ORG_ID, {
         promotionsAndOffers: true,
       });
 
-      expect(organizationRepository.updateById).toHaveBeenCalledWith(ORG_ID, {
+      expect(organizationRepository.updateOrg).toHaveBeenCalledWith({ _id: ORG_ID }, {
         notifications: merged,
       });
-      expect(result).toEqual(merged);
+      expect(result).toBe('Updated notification preferences');
     });
 
     it('merges over the defaults when none are stored', async () => {
@@ -1658,19 +1583,15 @@ describe('SettingsDomainOrganisationService', () => {
         _id: ORG_ID,
         notifications: null,
       });
-      organizationRepository.updateById.mockResolvedValue({
-        _id: ORG_ID,
-        notifications: merged,
-      });
 
       const result = await service.updateNotifications(ORG_ID, {
         smsNotifications: true,
       });
 
-      expect(organizationRepository.updateById).toHaveBeenCalledWith(ORG_ID, {
+      expect(organizationRepository.updateOrg).toHaveBeenCalledWith({ _id: ORG_ID }, {
         notifications: merged,
       });
-      expect(result).toEqual(merged);
+      expect(result).toBe('Updated notification preferences');
     });
 
     it('throws a 404 when the organization does not exist', async () => {
@@ -1679,7 +1600,7 @@ describe('SettingsDomainOrganisationService', () => {
       await expect(
         service.updateNotifications(ORG_ID, { newsAndUpdates: false }),
       ).rejects.toThrow(AppException);
-      expect(organizationRepository.updateById).not.toHaveBeenCalled();
+      expect(organizationRepository.updateOrg).not.toHaveBeenCalled();
     });
   });
 
@@ -1743,7 +1664,7 @@ describe('SettingsDomainOrganisationService', () => {
       expect(organizationRepository.updateById).toHaveBeenCalledWith(ORG_ID, {
         employeeProfiles: merged,
       });
-      expect(result).toEqual(merged);
+      expect(result).toBe('Updated employee profile settings');
     });
 
     it('merges over the defaults when none are stored', async () => {
@@ -1767,7 +1688,7 @@ describe('SettingsDomainOrganisationService', () => {
       expect(organizationRepository.updateById).toHaveBeenCalledWith(ORG_ID, {
         employeeProfiles: merged,
       });
-      expect(result).toEqual(merged);
+      expect(result).toBe('Updated employee profile settings');
     });
 
     it('throws a 404 when the organization does not exist', async () => {
@@ -2508,7 +2429,7 @@ describe('SettingsDomainOrganisationService', () => {
   });
 
   describe('getResponsibleParties', () => {
-    it('returns the default parties plus stored custom parties', async () => {
+    it('returns the stored custom parties', async () => {
       organizationRepository.findOrg.mockResolvedValue({
         _id: ORG_ID,
         customResponsibleParties: ['Payroll'],
@@ -2516,9 +2437,6 @@ describe('SettingsDomainOrganisationService', () => {
 
       const result = await service.getResponsibleParties(ORG_ID);
 
-      expect((result as any).defaultParties).toEqual(
-        DEFAULT_RESPONSIBLE_PARTIES,
-      );
       expect((result as any).customParties).toEqual(['Payroll']);
     });
 
@@ -2555,10 +2473,7 @@ describe('SettingsDomainOrganisationService', () => {
         organizationRepository.updateById.mock.calls[0][1]
           .customResponsibleParties;
       expect(saved).toEqual(['Payroll', 'Recruiter']);
-      expect((result as any).customParties).toEqual(['Payroll', 'Recruiter']);
-      expect((result as any).defaultParties).toEqual(
-        DEFAULT_RESPONSIBLE_PARTIES,
-      );
+      expect(result).toBe('Added responsible party');
     });
 
     it('trims the party name before saving', async () => {
@@ -2568,21 +2483,23 @@ describe('SettingsDomainOrganisationService', () => {
       });
       organizationRepository.updateById.mockResolvedValue({ _id: ORG_ID });
 
-      const result = await service.addResponsibleParty(ORG_ID, {
+      await service.addResponsibleParty(ORG_ID, {
         name: '  Recruiter  ',
       } as any);
 
-      expect((result as any).customParties).toEqual(['Recruiter']);
+      expect(organizationRepository.updateById).toHaveBeenCalledWith(ORG_ID, {
+        customResponsibleParties: ['Recruiter'],
+      });
     });
 
-    it('rejects a party that duplicates a default option', async () => {
+    it('rejects a blank party name', async () => {
       organizationRepository.findOrg.mockResolvedValue({
         _id: ORG_ID,
         customResponsibleParties: [],
       });
 
       await expect(
-        service.addResponsibleParty(ORG_ID, { name: 'Admin' } as any),
+        service.addResponsibleParty(ORG_ID, { name: '   ' } as any),
       ).rejects.toThrow(AppException);
       expect(organizationRepository.updateById).not.toHaveBeenCalled();
     });
@@ -2761,6 +2678,7 @@ describe('SettingsDomainOrganisationService', () => {
           id: 'offer_letter',
           name: 'Offer letter',
           fileType: 'pdf',
+          url: null,
           requiresSignature: true,
         },
       ]);
@@ -2790,10 +2708,7 @@ describe('SettingsDomainOrganisationService', () => {
       expect(saved.welcomeMessageEnabled).toBe(true);
       expect(saved.welcomeMessage).toBe('Hello there');
       expect(saved.defaultDurationEnabled).toBe(false);
-      expect((result as any).welcomeMessage).toEqual({
-        enabled: true,
-        message: 'Hello there',
-      });
+      expect(result).toBe('Updated onboarding settings');
     });
 
     it('throws a 404 when the organization does not exist', async () => {
@@ -4431,6 +4346,7 @@ describe('SettingsDomainOrganisationService', () => {
             id: 'relieving_letter',
             name: 'Experience/Relieving Letter',
             fileType: 'PDF',
+            url: null,
             requiresSignature: false,
           },
         ],
@@ -4442,6 +4358,7 @@ describe('SettingsDomainOrganisationService', () => {
             selected: true,
           },
         ],
+        internalVerifications: [],
         dataRetentionPeriod: DataRetentionPeriod.SIX_MONTHS,
         dataRetentionPeriodLabel: '6 months',
       });
@@ -4471,6 +4388,7 @@ describe('SettingsDomainOrganisationService', () => {
           id: 'experience_relieving_letter',
           name: 'Experience/Relieving Letter',
           fileType: 'PDF',
+          url: null,
           requiresSignature: false,
         },
       ]);
@@ -4489,6 +4407,7 @@ describe('SettingsDomainOrganisationService', () => {
           id: 'final_payslip',
           name: 'Final Payslip',
           fileType: null,
+          url: null,
           requiresSignature: false,
         },
       ]);
@@ -4521,6 +4440,7 @@ describe('SettingsDomainOrganisationService', () => {
           id: 'final_payslip',
           name: 'Final Payslip',
           fileType: null,
+          url: null,
           requiresSignature: false,
         },
       ]);
@@ -4692,6 +4612,7 @@ describe('SettingsDomainOrganisationService', () => {
           id: 'relieving_letter',
           name: 'Experience/Relieving Letter',
           fileType: 'PDF',
+          url: null,
           requiresSignature: false,
         },
       ]);

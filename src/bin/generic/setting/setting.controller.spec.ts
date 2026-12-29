@@ -266,97 +266,60 @@ describe('SettingController access control (integration)', () => {
     });
   });
 
-  describe('PATCH /setting/access-control/company-admin/update-role/:id', () => {
-    it('updates the role of the targeted company admin', async () => {
-      settingService.updateCompanyAdminRole.mockResolvedValue({
-        ...adminRow,
-        role: { id: 'role-3', name: 'Owner', systemRole: 'company_owner' },
-      });
+  describe('PATCH /setting/access-control/company-admin/update', () => {
+    it('updates the targeted company admin', async () => {
+      settingService.updateCompanyAdminRole.mockResolvedValue(
+        'user role updated',
+      );
 
       const response = await request(app.getHttpServer())
-        .patch('/setting/access-control/company-admin/update-role/assignment-1')
-        .send({ roleId: 'role-3' });
+        .patch(
+          '/setting/access-control/company-admin/update?roleId=assignment-1',
+        )
+        .send({ status: 'active', systemSettings: false });
 
       expect(response.status).toBe(200);
-      expect(response.body.data.role.systemRole).toBe('company_owner');
+      expect(response.body.data).toBe('user role updated');
       expect(settingService.updateCompanyAdminRole).toHaveBeenCalledWith(
         ORG_ID,
         'assignment-1',
-        { roleId: 'role-3' },
+        expect.objectContaining({ status: 'active', systemSettings: false }),
       );
     });
 
-    it('rejects a role update without a roleId', async () => {
+    it('rejects a non-boolean systemSettings', async () => {
       const response = await request(app.getHttpServer())
-        .patch('/setting/access-control/company-admin/update-role/assignment-1')
-        .send({});
+        .patch(
+          '/setting/access-control/company-admin/update?roleId=assignment-1',
+        )
+        .send({ systemSettings: 'yes' });
 
       expect(response.status).toBe(400);
       expect(settingService.updateCompanyAdminRole).not.toHaveBeenCalled();
     });
   });
 
-  describe('PATCH /setting/access-control/user-role/activate/:id', () => {
-    it('activates a user role', async () => {
-      settingService.activateUserRole.mockResolvedValue({
-        ...adminRow,
-        status: 'active',
-      });
+  describe('PATCH /setting/access-control/user-role/actions', () => {
+    it.each(['activate', 'de_activate', 'suspend'])(
+      'forwards the %s flag with the actor',
+      async (flag) => {
+        settingService.activateUserRole.mockResolvedValue(
+          'User role action status updated',
+        );
 
-      const response = await request(app.getHttpServer()).patch(
-        '/setting/access-control/user-role/activate/assignment-1',
-      );
+        const response = await request(app.getHttpServer()).patch(
+          `/setting/access-control/user-role/actions?roleId=assignment-1&flag=${flag}`,
+        );
 
-      expect(response.status).toBe(200);
-      expect(response.body.data.status).toBe('active');
-      expect(settingService.activateUserRole).toHaveBeenCalledWith(
-        ORG_ID,
-        'assignment-1',
-        ACTOR_ID,
-      );
-    });
-  });
-
-  describe('PATCH /setting/access-control/user-role/deactivate/:id', () => {
-    it('deactivates a user role', async () => {
-      settingService.deactivateUserRole.mockResolvedValue({
-        ...adminRow,
-        status: 'inactive',
-      });
-
-      const response = await request(app.getHttpServer()).patch(
-        '/setting/access-control/user-role/deactivate/assignment-1',
-      );
-
-      expect(response.status).toBe(200);
-      expect(response.body.data.status).toBe('inactive');
-      expect(settingService.deactivateUserRole).toHaveBeenCalledWith(
-        ORG_ID,
-        'assignment-1',
-        ACTOR_ID,
-      );
-    });
-  });
-
-  describe('PATCH /setting/access-control/user-role/suspend/:id', () => {
-    it('suspends a user role', async () => {
-      settingService.suspendUserRole.mockResolvedValue({
-        ...adminRow,
-        status: 'suspended',
-      });
-
-      const response = await request(app.getHttpServer()).patch(
-        '/setting/access-control/user-role/suspend/assignment-1',
-      );
-
-      expect(response.status).toBe(200);
-      expect(response.body.data.status).toBe('suspended');
-      expect(settingService.suspendUserRole).toHaveBeenCalledWith(
-        ORG_ID,
-        'assignment-1',
-        ACTOR_ID,
-      );
-    });
+        expect(response.status).toBe(200);
+        expect(settingService.activateUserRole).toHaveBeenCalledWith(
+          ORG_ID,
+          ACTOR_ID,
+          'assignment-1',
+          flag,
+        );
+      },
+    );
   });
 
   describe('removed company admin status endpoints', () => {

@@ -482,7 +482,7 @@ describe('OrganisationController (integration)', () => {
     });
   });
 
-  describe('GET /setting/organization/branding/public', () => {
+  describe('GET /setting/organization/branding/public/from-prefix', () => {
     it('is reachable without an access token', () => {
       const metadata = Reflect.getMetadata(
         IS_PUBLIC_KEY,
@@ -505,7 +505,7 @@ describe('OrganisationController (integration)', () => {
       );
 
       const response = await request(app.getHttpServer()).get(
-        '/setting/organization/branding/public?domainPrefix=mavins',
+        '/setting/organization/branding/public/from-prefix?domainPrefix=mavins',
       );
 
       expect(response.status).toBe(200);
@@ -518,7 +518,7 @@ describe('OrganisationController (integration)', () => {
 
     it('rejects a request without the domain prefix', async () => {
       const response = await request(app.getHttpServer()).get(
-        '/setting/organization/branding/public',
+        '/setting/organization/branding/public/from-prefix',
       );
 
       expect(response.status).toBe(400);
@@ -742,6 +742,7 @@ describe('OrganisationController (integration)', () => {
       const payload = {
         name: 'HR Handbook',
         url: 'https://res.cloudinary.com/demo/raw/upload/v1700000000/foundationhr/documents/hr-handbook.pdf',
+        fileType: 'pdf',
       };
 
       const response = await request(app.getHttpServer())
@@ -763,6 +764,7 @@ describe('OrganisationController (integration)', () => {
         .send({
           name: 'HR Handbook',
           url: 'not-a-url',
+          fileType: 'pdf',
         });
 
       expect(response.status).toBe(400);

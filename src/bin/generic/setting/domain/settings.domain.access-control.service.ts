@@ -1323,6 +1323,16 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
         authorizedRepresentative,
         systemSettings,
       } = updateCompanyAdminRoleDto;
+
+      // The owner's access cannot be taken away here any more than through the
+      // status actions.
+      if (
+        !grantsAccess({ status: status as AdminStatus }) ||
+        systemSettings === false
+      ) {
+        this.assertMutableCompanyAdmin(assignment!, 'change the access of');
+      }
+
       await this.userRoleRepository.updateUserRole(
         { _id: roleId, organizationId },
         {

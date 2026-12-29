@@ -997,9 +997,19 @@ export class SettingsDomainOrganisationService {
         });
       }
 
+      const merged: Branding = {
+        logoUrl: null,
+        navigationBackgroundColor: null,
+        buttonColor: null,
+        customDomains: [],
+        loginPageImages: [],
+        ...this.toPlain(found!.branding),
+        ...this.definedOnly(dto),
+      };
+
       await this.organizationRepository.updateOrg(
         { _id: organizationId },
-        { branding: dto },
+        { branding: merged },
       );
 
       return 'Updated branding for org';
@@ -1008,6 +1018,28 @@ export class SettingsDomainOrganisationService {
       AppResponse.error(error);
       throw error;
     }
+  }
+
+  /**
+   * @Responsibility: Read a stored sub-document as a plain object, so its
+   * fields can be spread into an update.
+   */
+  private toPlain<T extends object>(value: T | null | undefined): Partial<T> {
+    if (!value) return {};
+    const document = value as T & { toObject?: () => T };
+    return typeof document.toObject === 'function'
+      ? document.toObject()
+      : { ...value };
+  }
+
+  /**
+   * @Responsibility: Drop the fields a partial payload did not send, keeping
+   * an explicit null.
+   */
+  private definedOnly<T extends object>(dto: T): Partial<T> {
+    return Object.fromEntries(
+      Object.entries(dto).filter(([, value]) => value !== undefined),
+    ) as Partial<T>;
   }
 
   /**
@@ -1067,32 +1099,15 @@ export class SettingsDomainOrganisationService {
         });
       }
 
-      // const current: NotificationPreferences = found!.notifications ?? {
-      //   ...DEFAULT_NOTIFICATION_PREFERENCES,
-      // };
+      const merged: NotificationPreferences = {
+        ...DEFAULT_NOTIFICATION_PREFERENCES,
+        ...this.toPlain(found!.notifications),
+        ...this.definedOnly(dto),
+      };
 
-      // const merged: NotificationPreferences = { ...current };
-
-      // if (dto.newsAndUpdates !== undefined)
-      //   merged.newsAndUpdates = dto.newsAndUpdates;
-      // if (dto.remindersAndEvents !== undefined)
-      //   merged.remindersAndEvents = dto.remindersAndEvents;
-      // if (dto.promotionsAndOffers !== undefined)
-      //   merged.promotionsAndOffers = dto.promotionsAndOffers;
-      // if (dto.emailNotifications !== undefined)
-      //   merged.emailNotifications = dto.emailNotifications;
-      // if (dto.pushNotifications !== undefined)
-      //   merged.pushNotifications = dto.pushNotifications;
-      // if (dto.smsNotifications !== undefined)
-      //   merged.smsNotifications = dto.smsNotifications;
-      // if (dto.leaveAndAttendance !== undefined)
-      //   merged.leaveAndAttendance = dto.leaveAndAttendance;
-      // if (dto.deadlineNotification !== undefined)
-      //   merged.deadlineNotification = dto.deadlineNotification;
-
-      const updated = await this.organizationRepository.updateOrg(
+      await this.organizationRepository.updateOrg(
         { _id: organizationId },
-        { notifications: dto },
+        { notifications: merged },
       );
 
       this.logger.log(
@@ -1937,7 +1952,17 @@ export class SettingsDomainOrganisationService {
         });
       }
 
-      const customParties = [...(found!.customResponsibleParties ?? []), name];
+      const existing = found!.customResponsibleParties ?? [];
+      if (
+        existing.some((party) => party.toLowerCase() === name.toLowerCase())
+      ) {
+        AppResponse.error({
+          message: `Responsible party "${name}" already exists`,
+          status: HttpStatus.CONFLICT,
+        });
+      }
+
+      const customParties = [...existing, name];
 
       await this.organizationRepository.updateById(organizationId, {
         customResponsibleParties: customParties,
@@ -2881,16 +2906,72 @@ export class SettingsDomainOrganisationService {
         });
       }
 
+      const department = await this.organizationDepartmentRepository.findByCode(
+        organizationId,
+        code,
+      );
+      if (!department) {
+        AppResponse.error({
+          message: 'Department not found',
+          status: HttpStatus.NOT_FOUND,
+        });
+      }
+
+      const { parentCode, ...fields } = updateDepartmentDto;
+      const update: Partial<OrganizationDepartment> = this.definedOnly(fields);
+
+      if (fields.name !== undefined || parentCode) {
+        const id = String(department!._id);
+        const others = (
+          (await this.organizationDepartmentRepository.findByOrganization(
+            organizationId,
+          )) ?? []
+        ).filter((other) => String(other._id) !== id);
+
+        if (fields.name !== undefined) {
+          const name = fields.name.trim();
+          if (
+            others.some(
+              (other) => other.name.toLowerCase() === name.toLowerCase(),
+            )
+          ) {
+            AppResponse.error({
+              message: `A department named "${name}" already exists`,
+              status: HttpStatus.BAD_REQUEST,
+            });
+          }
+          update.name = name;
+        }
+
+        if (parentCode) {
+          const key = parentCode.trim().toLowerCase();
+          const parent = others.find(
+            (other) =>
+              other.code.toLowerCase() === key ||
+              other.name.toLowerCase() === key,
+          );
+          if (!parent) {
+            this.logger.warn(
+              `Unresolvable parent code "${parentCode}" for department ${code} — clearing parent`,
+            );
+          }
+          update.parentDepartmentId = parent ? String(parent._id) : null;
+        }
+      }
+      if (parentCode !== undefined && !parentCode) {
+        update.parentDepartmentId = null;
+      }
+
       await this.organizationDepartmentRepository.updateOrgDept(
         {
           organizationId,
           code,
         },
-        updateDepartmentDto,
+        update,
       );
 
       this.logger.log(`Updated department ${code} for org ${organizationId}`);
-      return 'Updated departmen';
+      return 'Updated department';
     } catch (error: any) {
       error.location = `SettingsDomainOrganisationService.${this.updateDepartments.name}`;
       AppResponse.error(error);

@@ -146,6 +146,7 @@ describe('OnboardingService', () => {
       employeeRepository.findById.mockResolvedValue(
         buildEmployee({
           employeeId: 'FHR2024',
+          employeeUniqueId: 'UNIQUE1',
           avatarUrl: 'https://example.com/avatar.png',
           employmentDate: new Date(2026, 0, 1),
           jobTitleCode: 'eng',
@@ -160,13 +161,15 @@ describe('OnboardingService', () => {
 
       const result: any = await service.getEmployeeOnboarding(ORG_ID, dto);
 
-      expect(result.employeeId).toBe(EMPLOYEE_ID);
       expect(result.employee).toEqual({
-        employeeId: EMPLOYEE_ID,
+        _id: EMPLOYEE_ID,
+        employeeUniqueId: 'UNIQUE1',
+        employeeId: 'FHR2024',
         employeeName: 'John Doe',
         email: 'john.doe@example.com',
         avatarUrl: 'https://example.com/avatar.png',
         employmentId: 'FHR2024',
+        employmentDate: new Date(2026, 0, 1),
         role: 'Engineer',
         startDate: '2026-01-01',
       });
@@ -483,9 +486,7 @@ describe('OnboardingService', () => {
 
       const result: any = await service.listEmployeeOnboarding(ORG_ID);
 
-      expect(result.total).toBe(2);
-      expect(result.page).toBe(1);
-      expect(result.limit).toBe(10);
+      expect(result.count).toBe(2);
       expect(result.data).toHaveLength(2);
       expect(result.data[0].employeeName).toBe('Alice Smith');
       expect(result.data[0].email).toBe('alice@example.com');
@@ -577,9 +578,9 @@ describe('OnboardingService', () => {
         endDate: '2026-01-03',
       });
 
-      expect(result.total).toBe(1);
+      expect(result.count).toBe(1);
       expect(result.data).toHaveLength(1);
-      expect(result.data[0].employeeId).toBe('emp-2');
+      expect(result.data[0]._id).toBe('emp-2');
     });
 
     it('paginates results using batch and limit', async () => {
@@ -598,12 +599,10 @@ describe('OnboardingService', () => {
         limit: 2,
       });
 
-      expect(result.total).toBe(5);
-      expect(result.page).toBe(2);
-      expect(result.limit).toBe(2);
+      expect(result.count).toBe(5);
       expect(result.data).toHaveLength(2);
-      expect(result.data[0].employeeId).toBe('emp-3');
-      expect(result.data[1].employeeId).toBe('emp-4');
+      expect(result.data[0]._id).toBe('emp-3');
+      expect(result.data[1]._id).toBe('emp-4');
     });
 
     it('marks onboarding as overdue when an incomplete step is past its due date', async () => {

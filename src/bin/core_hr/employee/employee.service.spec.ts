@@ -23,6 +23,12 @@ const ADMIN_ID = '64f1b2c3d4e5f678901234ad';
 
 type AnyPromiseFn = (...args: any[]) => Promise<any>;
 
+/** A record as Mongoose returns it: readable, and convertible with toObject. */
+const asDocument = (data: Record<string, any>) => ({
+  ...data,
+  toObject: () => data,
+});
+
 const mockGetWorkflow = jest.fn<AnyPromiseFn>();
 const mockAuditRecord = jest.fn<AnyPromiseFn>();
 
@@ -42,7 +48,7 @@ describe('EmployeeService', () => {
     paginatedQuery: jest.Mock<AnyPromiseFn>;
   };
   let emailService: { brevoEmailDispatcher: jest.Mock<AnyPromiseFn> };
-  let employeeUtility: { generateUniqueId: jest.Mock };
+  let employeeUtility: { generateUniqueId: jest.Mock; encrypt: jest.Mock };
   let configService: { get: jest.Mock<(key: string) => string> };
   let organizationRepository: {
     findOrg: jest.Mock<AnyPromiseFn>;
@@ -80,6 +86,7 @@ describe('EmployeeService', () => {
     };
     employeeUtility = {
       generateUniqueId: jest.fn(() => 'UNIQUEID123'),
+      encrypt: jest.fn((value: unknown) => `encrypted-${String(value)}`),
     };
     configService = {
       get: jest.fn((key: string) => {
@@ -371,25 +378,21 @@ describe('EmployeeService', () => {
     });
 
     it('resolves supervisor into an { id, name, avatar } object', async () => {
-      employeeRepository.findById
-        .mockResolvedValueOnce({
+      employeeRepository.findById.mockResolvedValue(
+        asDocument({
           _id: INVITE_ID,
           firstName: 'Jane',
           lastName: 'Smith',
-          supervisor: '64f1b2c3d4e5f678901234ac',
-          toObject: () => ({
-            _id: INVITE_ID,
-            firstName: 'Jane',
-            lastName: 'Smith',
-            supervisor: '64f1b2c3d4e5f678901234ac',
-          }),
-        })
-        .mockResolvedValueOnce({
-          _id: '64f1b2c3d4e5f678901234ac',
-          firstName: 'Mike',
-          lastName: 'Ross',
-          avatarUrl: 'https://avatar.example.com/mike.png',
-        });
+          supervisorId: '64f1b2c3d4e5f678901234ac',
+        }),
+      );
+      userRepository.findUser.mockResolvedValue({
+        _id: '64f1b2c3d4e5f678901234ac',
+        firstName: 'Mike',
+        lastName: 'Ross',
+        email: 'mike@example.com',
+        avatarUrl: 'https://avatar.example.com/mike.png',
+      });
 
       const result: any = await service.getEmployee(INVITE_ID);
 
@@ -397,6 +400,7 @@ describe('EmployeeService', () => {
         id: '64f1b2c3d4e5f678901234ac',
         name: 'Mike Ross',
         avatar: 'https://avatar.example.com/mike.png',
+        avatarUrl: 'https://avatar.example.com/mike.png',
       });
     });
 
@@ -453,29 +457,28 @@ describe('EmployeeService', () => {
     it('resolves each employee supervisor into an { id, name, avatar } object', async () => {
       employeeRepository.paginatedQuery.mockResolvedValue({
         items: [
-          toDoc({
+          asDocument({
             _id: INVITE_ID,
             firstName: 'Jane',
             lastName: 'Smith',
-            supervisor: '64f1b2c3d4e5f678901234ac',
+            supervisorId: '64f1b2c3d4e5f678901234ac',
           }),
-          toDoc({
+          asDocument({
             _id: 'other-id',
             firstName: 'Lonely',
             lastName: 'Root',
-            supervisor: null,
+            supervisorId: null,
           }),
         ],
         total: 2,
       });
-      employeeRepository.findById
-        .mockResolvedValueOnce({
-          _id: '64f1b2c3d4e5f678901234ac',
-          firstName: 'Mike',
-          lastName: 'Ross',
-          avatarUrl: 'https://avatar.example.com/mike.png',
-        })
-        .mockResolvedValueOnce(null);
+      userRepository.findUser.mockResolvedValue({
+        _id: '64f1b2c3d4e5f678901234ac',
+        firstName: 'Mike',
+        lastName: 'Ross',
+        email: 'mike@example.com',
+        avatarUrl: 'https://avatar.example.com/mike.png',
+      });
 
       const result: any = await service.listEmployees({
         organizationId: ORG_ID,
@@ -485,6 +488,7 @@ describe('EmployeeService', () => {
         id: '64f1b2c3d4e5f678901234ac',
         name: 'Mike Ross',
         avatar: 'https://avatar.example.com/mike.png',
+        avatarUrl: 'https://avatar.example.com/mike.png',
       });
       expect(result.data[1].supervisor).toBeNull();
       expect(result.count).toBe(2);
@@ -540,7 +544,7 @@ describe('EmployeeService', () => {
     });
 
     it('merges nested profile sections and replaces contacts', async () => {
-      employeeRepository.findById.mockResolvedValue({
+      employeeRepository.findOne.mockResolvedValue(asDocument({
         _id: INVITE_ID,
         status: EmployeeStatus.ACTIVE,
         personalDetails: {
@@ -560,7 +564,7 @@ describe('EmployeeService', () => {
           taxDetails: { tin: 'TIN-1' },
         },
         contacts: [{ type: 'guarantor', fullName: 'Old Contact' }],
-      });
+      }));
       employeeRepository.updateById.mockResolvedValue({ _id: INVITE_ID });
 
       await service.updateEmployeeDetails(
@@ -621,11 +625,11 @@ describe('EmployeeService', () => {
     });
 
     it('only updates scalar fields when no profile section is supplied', async () => {
-      employeeRepository.findById.mockResolvedValue({
+      employeeRepository.findOne.mockResolvedValue(asDocument({
         _id: INVITE_ID,
         status: EmployeeStatus.ACTIVE,
         personalDetails: { phone: '08012345678' },
-      });
+      }));
       employeeRepository.updateById.mockResolvedValue({ _id: INVITE_ID });
 
       await service.updateEmployeeDetails(
@@ -640,12 +644,12 @@ describe('EmployeeService', () => {
     });
 
     it('updates finance information and replaces documents', async () => {
-      employeeRepository.findById.mockResolvedValue({
+      employeeRepository.findOne.mockResolvedValue(asDocument({
         _id: INVITE_ID,
         status: EmployeeStatus.ACTIVE,
         financeInformation: null,
         documents: [],
-      });
+      }));
       employeeRepository.updateById.mockResolvedValue({ _id: INVITE_ID });
 
       await service.updateEmployeeDetails(
@@ -779,32 +783,29 @@ describe('EmployeeService', () => {
   });
 
   describe('inviteEmployees', () => {
-    it('creates sparse employee accounts and sends invite emails', async () => {
-      employeeRepository.findByEmail.mockResolvedValue(null);
-      employeeRepository.create.mockResolvedValue({
+    const organization = { _id: ORG_ID, slug: 'acme', name: 'Acme Inc' };
+
+    it('sets the link expiry, moves a draft to pending and emails the invite', async () => {
+      employeeRepository.findByEmail.mockResolvedValue({
         _id: INVITE_ID,
         email: 'john@example.com',
-        organizationId: 'org123',
-        status: EmployeeStatus.DRAFT,
-        inviteExpiresAt: new Date(Date.now() + 3600000),
       });
-      organizationRepository.findOrg.mockResolvedValue({
-        _id: ORG_ID,
-        slug: 'acme',
-        name: 'Acme Inc',
-      });
+      organizationRepository.findOrg.mockResolvedValue(organization);
 
       const result: any = await service.inviteEmployees(
         ['John@Example.com'],
         'org123',
       );
 
-      expect(employeeRepository.create).toHaveBeenCalledWith({
-        email: 'john@example.com',
-        organizationId: 'org123',
-        status: EmployeeStatus.DRAFT,
-        inviteExpiresAt: expect.any(Date),
-      });
+      expect(employeeRepository.updateEmployee).toHaveBeenCalledWith(
+        { email: 'john@example.com' },
+        { inviteExpiresAt: expect.any(Date) },
+      );
+      // Filtered on draft, so someone who already joined keeps their status.
+      expect(employeeRepository.updateEmployee).toHaveBeenCalledWith(
+        { email: 'john@example.com', status: EmployeeStatus.DRAFT },
+        { status: EmployeeStatus.PENDING },
+      );
       expect(emailService.brevoEmailDispatcher).toHaveBeenCalledWith(
         expect.objectContaining({
           to: 'john@example.com',
@@ -813,50 +814,40 @@ describe('EmployeeService', () => {
         }),
       );
       expect(result).toEqual({
-        invited: [{ email: 'john@example.com', inviteId: INVITE_ID }],
+        invited: [{ email: 'john@example.com' }],
         skipped: [],
         failed: [],
       });
     });
 
-    it('deduplicates invitee emails and skips existing accounts', async () => {
-      employeeRepository.findByEmail
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce({ email: 'jane@example.com' });
-      employeeRepository.create.mockResolvedValue({
-        _id: INVITE_ID,
-        email: 'john@example.com',
-        organizationId: 'org123',
-      });
+    it('emails each address once when it is listed twice', async () => {
+      organizationRepository.findOrg.mockResolvedValue(organization);
 
       const result: any = await service.inviteEmployees(
-        ['john@example.com', 'john@example.com', 'jane@example.com'],
+        ['john@example.com', ' John@example.com ', 'jane@example.com'],
         'org123',
       );
 
-      expect(employeeRepository.create).toHaveBeenCalledTimes(1);
-      expect(result.skipped).toEqual([{ email: 'jane@example.com' }]);
+      expect(emailService.brevoEmailDispatcher).toHaveBeenCalledTimes(2);
+      expect(result.invited).toEqual([
+        { email: 'john@example.com' },
+        { email: 'jane@example.com' },
+      ]);
     });
 
-    it('reports emails that fail to create or dispatch', async () => {
-      employeeRepository.findByEmail
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce(null);
-      employeeRepository.create.mockResolvedValueOnce({
-        _id: INVITE_ID,
-        email: 'john@example.com',
-      });
+    it('reports emails that fail to dispatch without stopping the rest', async () => {
+      organizationRepository.findOrg.mockResolvedValue(organization);
       emailService.brevoEmailDispatcher
-        .mockResolvedValueOnce(undefined)
-        .mockRejectedValueOnce(new Error('SMTP down'));
+        .mockRejectedValueOnce(new Error('SMTP down'))
+        .mockResolvedValueOnce(undefined);
 
       const result: any = await service.inviteEmployees(
-        ['john@example.com', 'jane@example.com'],
+        ['jane@example.com', 'john@example.com'],
         'org123',
       );
 
-      expect(result.invited).toHaveLength(1);
       expect(result.failed).toEqual([{ email: 'jane@example.com' }]);
+      expect(result.invited).toEqual([{ email: 'john@example.com' }]);
     });
 
     it('throws 400 when the organization ID is missing', async () => {
@@ -1337,16 +1328,11 @@ describe('EmployeeService', () => {
         _id: ORG_ID,
         slug: 'acme',
       });
-      employeeRepository.updateById.mockResolvedValue({
-        _id: INVITE_ID,
-        email: 'john@example.com',
-        hasJoinedOrg: true,
-      });
 
       const result: any = await service.employeeSetPassword(dto as any);
 
-      const [, update] = employeeRepository.updateById.mock.calls[0] as [
-        string,
+      const [, update] = employeeRepository.updateEmployee.mock.calls[0] as [
+        Record<string, any>,
         Record<string, any>,
       ];
       expect(result).toEqual({
@@ -1385,8 +1371,8 @@ describe('EmployeeService', () => {
           resetToken: null,
         }),
       );
-      const [, employeeUpdate] = employeeRepository.updateById.mock
-        .calls[0] as [string, Record<string, any>];
+      const [, employeeUpdate] = employeeRepository.updateEmployee.mock
+        .calls[0] as [Record<string, any>, Record<string, any>];
       const [, adminUpdate] = userRepository.updateUser.mock.calls[0] as [
         Record<string, any>,
         Record<string, any>,
@@ -1429,8 +1415,8 @@ describe('EmployeeService', () => {
 
       await service.employeeSetPassword(dto as any);
 
-      const [, update] = employeeRepository.updateById.mock.calls[0] as [
-        string,
+      const [, update] = employeeRepository.updateEmployee.mock.calls[0] as [
+        Record<string, any>,
         Record<string, any>,
       ];
       expect(update.onboarding.startedAt).toEqual(startedAt);
@@ -1678,34 +1664,38 @@ describe('EmployeeService', () => {
         expect(employeeRepository.updateById).toHaveBeenCalledWith(
           INVITE_ID,
           expect.objectContaining({
-            'personalDetails.phone': '08012345678',
-            'personalDetails.dateOfBirth': expect.any(Date),
-            'personalDetails.sex': 'male',
+            personalDetails: {
+              phone: '08012345678',
+              dateOfBirth: new Date('1990-05-20'),
+              sex: 'male',
+            },
             'onboarding.completedSteps': ['basic_information'],
             'onboarding.startedAt': expect.any(Date),
           }),
         );
       });
 
-      it('normalizes blank values and only writes provided fields', async () => {
-        employeeRepository.findByEmail.mockResolvedValue(employee());
-        employeeRepository.updateById.mockResolvedValue(employee());
+      it('normalizes blank values and keeps the saved fields that were not sent', async () => {
+        employeeRepository.findByEmail.mockResolvedValue(
+          asDocument(
+            employee({
+              personalDetails: { phone: '08012345678' },
+              homeAddress: { address: '1 Main St', country: 'Nigeria' },
+            }),
+          ),
+        );
 
         await service.saveOnboardingBasicInformation(EMAIL, {
           homeAddress: { country: '' },
         } as any);
 
-        expect(employeeRepository.updateById).toHaveBeenCalledWith(
-          INVITE_ID,
-          expect.objectContaining({
-            'homeAddress.country': null,
-          }),
-        );
-        expect(
-          (employeeRepository.updateById.mock.calls[0][1] as any)[
-            'personalDetails.phone'
-          ],
-        ).toBeUndefined();
+        const update = employeeRepository.updateById.mock.calls[0][1] as any;
+        expect(update.homeAddress).toEqual({
+          address: '1 Main St',
+          country: null,
+        });
+        expect(update).not.toHaveProperty('personalDetails');
+        expect(update).not.toHaveProperty('academicInfo');
       });
     });
 
@@ -1732,9 +1722,6 @@ describe('EmployeeService', () => {
                 type: 'emergency_contact',
                 fullName: 'Jane Doe',
                 phone: '09011111111',
-                relationship: null,
-                email: null,
-                address: null,
               },
             ],
             'onboarding.completedSteps': ['associated_contacts'],
@@ -1754,14 +1741,13 @@ describe('EmployeeService', () => {
             },
           }),
         );
-        employeeRepository.updateById.mockResolvedValue(employee());
 
         await service.saveOnboardingFinanceInformation(EMAIL, {
           bankDetails: { bank: 'First bank', accountNumber: '0123456789' },
         } as any);
 
-        expect(employeeRepository.updateById).toHaveBeenCalledWith(
-          INVITE_ID,
+        expect(employeeRepository.updateEmployee).toHaveBeenCalledWith(
+          { _id: INVITE_ID },
           expect.objectContaining({
             financeInformation: expect.objectContaining({
               bankDetails: expect.objectContaining({
@@ -1790,14 +1776,13 @@ describe('EmployeeService', () => {
             },
           }),
         );
-        employeeRepository.updateById.mockResolvedValue(employee());
 
         await service.saveOnboardingFinanceInformation(EMAIL, {
           bankDetails: { bank: 'Zenith' },
         } as any);
 
-        expect(employeeRepository.updateById).toHaveBeenCalledWith(
-          INVITE_ID,
+        expect(employeeRepository.updateEmployee).toHaveBeenCalledWith(
+          { _id: INVITE_ID },
           expect.objectContaining({
             financeInformation: expect.objectContaining({
               bankDetails: expect.objectContaining({

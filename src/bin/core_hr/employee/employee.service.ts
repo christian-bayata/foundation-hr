@@ -39,6 +39,7 @@ import {
   EmployeeDocument,
   EmployeeUploadedDocument,
   FinanceInformation,
+  PersonalDetails,
 } from './entity/employee.schema';
 import {
   ListEmployeeFilters,
@@ -1487,15 +1488,34 @@ export class EmployeeService {
   ): Promise<unknown> {
     try {
       const employee = await this.resolveOnboardingEmployee(email);
-      const { documents: submittedDocuments, ...onboardingBasicInformation } =
-        onboardingBasicInformationDto;
+      const {
+        documents: submittedDocuments,
+        personalDetails,
+        homeAddress,
+        academicInfo,
+        ...rest
+      } = onboardingBasicInformationDto;
+      const saved = this.toPlainEmployee(employee);
+      // Merged into what is saved, so a partial save keeps the other fields.
+      const sections = {
+        personalDetails: this.buildSectionUpdate(
+          saved.personalDetails,
+          personalDetails as Partial<PersonalDetails> | undefined,
+          ['dateOfBirth'],
+        ),
+        homeAddress: this.buildSectionUpdate(saved.homeAddress, homeAddress),
+        academicInfo: this.buildSectionUpdate(saved.academicInfo, academicInfo),
+      };
       const documents = await this.resolveOnboardingDocuments(
         employee,
         submittedDocuments,
       );
 
       await this.employeeRepository.updateById(employee._id.toString(), {
-        ...onboardingBasicInformation,
+        ...rest,
+        ...Object.fromEntries(
+          Object.entries(sections).filter(([, value]) => value !== undefined),
+        ),
         ...(documents !== undefined ? { documents } : {}),
         ...this.buildOnboardingUpdate(
           employee,
@@ -1596,17 +1616,15 @@ export class EmployeeService {
   }
 
   /**
-   * @Responsibility: Save the employee's uploaded onboarding documents. Each
-   * document's type is matched against the organization's required personal
-   * identification documents so the persisted name always comes from the
-   * admin-configured label.
+   * @Responsibility: Save the employee's uploaded onboarding documents. The
+   * list sent replaces the saved one, with the names and types as sent.
    *
    * @param email - Authenticated user email
    * @param dto - documents array to persist
    * @returns The saved documents
    *
-   * @throws {404} Employee or organization not found
-   * @throws {400} Document type is not configured for onboarding
+   * @throws {404} Employee not found
+   * @throws {400} No documents list was sent
    */
   async saveOnboardingDocuments(
     email: string,
@@ -1614,10 +1632,18 @@ export class EmployeeService {
     user?: ICurrentUser,
   ): Promise<unknown> {
     try {
+      // Without this an empty body would erase every saved document.
+      if (!onboardingDocumentsDto.documents) {
+        AppResponse.error({
+          message: 'Documents are required.',
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
+
       const employee = await this.resolveOnboardingEmployee(email);
       const documents = await this.resolveOnboardingDocuments(
         employee,
-        onboardingDocumentsDto.documents ?? [],
+        onboardingDocumentsDto.documents,
       );
 
       await this.employeeRepository.updateById(employee._id.toString(), {
@@ -1656,9 +1682,17 @@ export class EmployeeService {
   ): Promise<unknown> {
     try {
       const employee = await this.resolveOnboardingEmployee(email);
+      const { contacts, ...rest } = onboardingContactsDto;
 
       await this.employeeRepository.updateById(employee._id.toString(), {
-        ...onboardingContactsDto,
+        ...rest,
+        ...(contacts
+          ? {
+              contacts: contacts.map((contact) =>
+                this.buildContactUpdate(contact),
+              ),
+            }
+          : {}),
         ...this.buildOnboardingUpdate(
           employee,
           OnboardingStep.ASSOCIATED_CONTACTS,
@@ -1701,11 +1735,25 @@ export class EmployeeService {
   ): Promise<unknown> {
     try {
       const employee = await this.resolveOnboardingEmployee(email);
+      const { bankDetails, pensionDetails, taxDetails, ...rest } =
+        onboardingFinanceInformationDto;
 
       await this.employeeRepository.updateEmployee(
         { _id: employee._id.toString() },
         {
-          ...onboardingFinanceInformationDto,
+          ...rest,
+          ...(bankDetails || pensionDetails || taxDetails
+            ? {
+                financeInformation: this.buildFinanceInformationUpdate(
+                  this.toPlainEmployee(employee).financeInformation,
+                  {
+                    bankDetails,
+                    pensionDetails,
+                    taxDetails,
+                  } as Partial<FinanceInformation>,
+                ),
+              }
+            : {}),
           ...this.buildOnboardingUpdate(
             employee,
             OnboardingStep.FINANCE_INFORMATION,
@@ -1824,6 +1872,16 @@ export class EmployeeService {
   }
 
   /**
+   * @Responsibility: Read an employee record as a plain object, so its nested
+   * sections can be spread into an update.
+   */
+  private toPlainEmployee(employee: EmployeeDocument): EmployeeDocument {
+    return typeof (employee as any).toObject === 'function'
+      ? (employee.toObject() as EmployeeDocument)
+      : employee;
+  }
+
+  /**
    * @Responsibility: Mark a single completion requirement on the system
    * "Self-enrolment" onboarding step as completed. When the last incomplete
    * requirement is marked, the step itself is marked completed.
@@ -1885,17 +1943,12 @@ export class EmployeeService {
   }
 
   /**
-   * @Responsibility: Resolve uploaded onboarding documents against the
-   * organization's admin-configured personal identification documents. The
-   * submitted type must match a configured document id, and the persisted name
-   * is always taken from that document's label.
+   * @Responsibility: Normalise uploaded onboarding documents for saving. They
+   * are not checked against the organization's configured document types.
    *
    * @param employee - The onboarding employee
    * @param documents - Submitted documents, or undefined to leave them unchanged
    * @returns Normalised documents, or undefined when none were submitted
-   *
-   * @throws {404} Organization not found
-   * @throws {400} Document type is not configured for onboarding
    */
   private async resolveOnboardingDocuments(
     employee: EmployeeDocument,

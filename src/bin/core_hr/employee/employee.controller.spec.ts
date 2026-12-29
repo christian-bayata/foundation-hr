@@ -46,7 +46,7 @@ describe('EmployeeController (integration)', () => {
     paginatedQuery: jest.Mock<AnyPromiseFn>;
   };
   let emailService: { brevoEmailDispatcher: jest.Mock<AnyPromiseFn> };
-  let employeeUtility: { generateUniqueId: jest.Mock };
+  let employeeUtility: { generateUniqueId: jest.Mock; encrypt: jest.Mock };
   let organizationRepository: {
     findOrg: jest.Mock<AnyPromiseFn>;
     findBySlug: jest.Mock<AnyPromiseFn>;
@@ -82,6 +82,7 @@ describe('EmployeeController (integration)', () => {
     };
     employeeUtility = {
       generateUniqueId: jest.fn(() => 'UNIQUEID123'),
+      encrypt: jest.fn((value: unknown) => `encrypted-${String(value)}`),
     };
     organizationRepository = {
       findOrg: jest.fn<AnyPromiseFn>(),
@@ -454,28 +455,24 @@ describe('EmployeeController (integration)', () => {
     });
 
     it('returns the supervisor as an object { id, name, avatar }', async () => {
-      employeeRepository.findById
-        .mockResolvedValueOnce({
-          _id: INVITE_ID,
-          email: 'jane@example.com',
-          firstName: 'Jane',
-          lastName: 'Smith',
-          supervisor: '64f1b2c3d4e5f678901234ac',
-          toObject: () => ({
-            _id: INVITE_ID,
-            email: 'jane@example.com',
-            firstName: 'Jane',
-            lastName: 'Smith',
-            supervisor: '64f1b2c3d4e5f678901234ac',
-          }),
-        })
-        .mockResolvedValueOnce({
-          _id: '64f1b2c3d4e5f678901234ac',
-          email: 'mike@example.com',
-          firstName: 'Mike',
-          lastName: 'Ross',
-          avatarUrl: 'https://avatar.example.com/mike.png',
-        });
+      const employee = {
+        _id: INVITE_ID,
+        email: 'jane@example.com',
+        firstName: 'Jane',
+        lastName: 'Smith',
+        supervisorId: '64f1b2c3d4e5f678901234ac',
+      };
+      employeeRepository.findById.mockResolvedValue({
+        ...employee,
+        toObject: () => employee,
+      });
+      userRepository.findUser.mockResolvedValue({
+        _id: '64f1b2c3d4e5f678901234ac',
+        firstName: 'Mike',
+        lastName: 'Ross',
+        email: 'mike@example.com',
+        avatarUrl: 'https://avatar.example.com/mike.png',
+      });
 
       const res = await request(app.getHttpServer()).get(
         `/employees/retrieve/${INVITE_ID}`,
@@ -486,6 +483,7 @@ describe('EmployeeController (integration)', () => {
         id: '64f1b2c3d4e5f678901234ac',
         name: 'Mike Ross',
         avatar: 'https://avatar.example.com/mike.png',
+        avatarUrl: 'https://avatar.example.com/mike.png',
       });
     });
 
@@ -513,33 +511,34 @@ describe('EmployeeController (integration)', () => {
             _id: INVITE_ID,
             firstName: 'Jane',
             lastName: 'Smith',
-            supervisor: '64f1b2c3d4e5f678901234ac',
+            supervisorId: '64f1b2c3d4e5f678901234ac',
             toObject: () => ({
               _id: INVITE_ID,
               firstName: 'Jane',
               lastName: 'Smith',
-              supervisor: '64f1b2c3d4e5f678901234ac',
+              supervisorId: '64f1b2c3d4e5f678901234ac',
             }),
           },
           {
             _id: 'other-id',
             firstName: 'Lonely',
             lastName: 'Root',
-            supervisor: null,
+            supervisorId: null,
             toObject: () => ({
               _id: 'other-id',
               firstName: 'Lonely',
               lastName: 'Root',
-              supervisor: null,
+              supervisorId: null,
             }),
           },
         ],
         total: 2,
       });
-      employeeRepository.findById.mockResolvedValue({
+      userRepository.findUser.mockResolvedValue({
         _id: '64f1b2c3d4e5f678901234ac',
         firstName: 'Mike',
         lastName: 'Ross',
+        email: 'mike@example.com',
         avatarUrl: 'https://avatar.example.com/mike.png',
       });
 
@@ -552,6 +551,7 @@ describe('EmployeeController (integration)', () => {
         id: '64f1b2c3d4e5f678901234ac',
         name: 'Mike Ross',
         avatar: 'https://avatar.example.com/mike.png',
+        avatarUrl: 'https://avatar.example.com/mike.png',
       });
       expect(res.body.data.data[1].supervisor).toBeNull();
       expect(res.body.data.count).toBe(2);
@@ -658,13 +658,11 @@ describe('EmployeeController (integration)', () => {
   });
 
   describe('POST /employees/invite', () => {
-    it('creates sparse employee accounts and sends invite emails', async () => {
-      employeeRepository.findByEmail.mockResolvedValue(null);
-      employeeRepository.create.mockResolvedValue({
-        _id: INVITE_ID,
-        email: 'jane@example.com',
-        organizationId: 'org123',
-        status: EmployeeStatus.DRAFT,
+    it('emails the invite and reports who was invited', async () => {
+      organizationRepository.findOrg.mockResolvedValue({
+        _id: ORG_ID,
+        slug: 'acme',
+        name: 'Acme Inc',
       });
 
       const res = await request(app.getHttpServer())
@@ -672,21 +670,24 @@ describe('EmployeeController (integration)', () => {
         .send({ invitees: ['Jane@Example.com'] });
 
       expect(res.status).toBe(200);
-      expect(employeeRepository.create).toHaveBeenCalledWith({
-        email: 'jane@example.com',
-        organizationId: 'org123',
-        status: EmployeeStatus.DRAFT,
-        inviteExpiresAt: expect.any(Date),
-      });
-      expect(emailService.brevoEmailDispatcher).toHaveBeenCalled();
-      expect(res.body.data.invited).toEqual([
-        { email: 'jane@example.com', inviteId: INVITE_ID },
-      ]);
+      expect(employeeRepository.updateEmployee).toHaveBeenCalledWith(
+        { email: 'jane@example.com' },
+        { inviteExpiresAt: expect.any(Date) },
+      );
+      expect(emailService.brevoEmailDispatcher).toHaveBeenCalledWith(
+        expect.objectContaining({ to: 'jane@example.com' }),
+      );
+      expect(res.body.data.invited).toEqual([{ email: 'jane@example.com' }]);
     });
 
-    it('skips emails that already have an employee account', async () => {
+    it('resends the invite to an existing account without creating another', async () => {
       employeeRepository.findByEmail.mockResolvedValue({
         email: 'jane@example.com',
+      });
+      organizationRepository.findOrg.mockResolvedValue({
+        _id: ORG_ID,
+        slug: 'acme',
+        name: 'Acme Inc',
       });
 
       const res = await request(app.getHttpServer())
@@ -695,8 +696,8 @@ describe('EmployeeController (integration)', () => {
 
       expect(res.status).toBe(200);
       expect(employeeRepository.create).not.toHaveBeenCalled();
-      expect(emailService.brevoEmailDispatcher).not.toHaveBeenCalled();
-      expect(res.body.data.skipped).toEqual([{ email: 'jane@example.com' }]);
+      expect(emailService.brevoEmailDispatcher).toHaveBeenCalledTimes(1);
+      expect(res.body.data.invited).toEqual([{ email: 'jane@example.com' }]);
     });
 
     it('rejects an invalid email', async () => {
@@ -789,11 +790,6 @@ describe('EmployeeController (integration)', () => {
         _id: INVITE_ORG_ID,
         slug: 'acme',
       });
-      employeeRepository.updateById.mockResolvedValue({
-        _id: INVITE_ID,
-        email: 'jane@example.com',
-        hasJoinedOrg: true,
-      });
 
       const res = await request(app.getHttpServer())
         .post('/employees/invite/set-password?orgSlug=acme')
@@ -812,8 +808,8 @@ describe('EmployeeController (integration)', () => {
         'jane@example.com',
       );
       expect(organizationRepository.findBySlug).toHaveBeenCalledWith('acme');
-      expect(employeeRepository.updateById).toHaveBeenCalledWith(
-        INVITE_ID,
+      expect(employeeRepository.updateEmployee).toHaveBeenCalledWith(
+        { _id: INVITE_ID },
         expect.objectContaining({
           hasJoinedOrg: true,
           password: expect.any(String),
@@ -983,28 +979,12 @@ describe('EmployeeController (integration)', () => {
       );
     });
 
-    it('POST /employees/onboarding/documents resolves names from organization settings', async () => {
+    it('POST /employees/onboarding/documents saves the documents with the names sent', async () => {
       employeeRepository.findByEmail.mockResolvedValue({
         _id: INVITE_ID,
         email: EMAIL,
         organizationId: ORG_ID,
         hasJoinedOrg: true,
-      });
-      organizationRepository.findOrg.mockResolvedValue({
-        onboarding: {
-          personalIdentificationDocuments: [
-            {
-              id: 'nin',
-              label: 'National ID',
-              selected: true,
-              optional: false,
-            },
-          ],
-        },
-      });
-      employeeRepository.updateById.mockResolvedValue({
-        _id: INVITE_ID,
-        documents: [],
       });
 
       const res = await request(app.getHttpServer())
@@ -1012,7 +992,7 @@ describe('EmployeeController (integration)', () => {
         .send({
           documents: [
             {
-              name: 'Ignored client name',
+              name: 'National ID',
               uploadedBy: 'admin@example.com',
               type: 'nin',
               uploadDate: '2026-11-06T00:00:00.000Z',
@@ -1035,24 +1015,12 @@ describe('EmployeeController (integration)', () => {
       });
     });
 
-    it('POST /employees/onboarding/documents rejects an unconfigured document type', async () => {
+    it('POST /employees/onboarding/documents accepts a type the organization has not configured', async () => {
       employeeRepository.findByEmail.mockResolvedValue({
         _id: INVITE_ID,
         email: EMAIL,
         organizationId: ORG_ID,
         hasJoinedOrg: true,
-      });
-      organizationRepository.findOrg.mockResolvedValue({
-        onboarding: {
-          personalIdentificationDocuments: [
-            {
-              id: 'nin',
-              label: 'National ID',
-              selected: true,
-              optional: false,
-            },
-          ],
-        },
       });
 
       const res = await request(app.getHttpServer())
@@ -1060,16 +1028,22 @@ describe('EmployeeController (integration)', () => {
         .send({
           documents: [
             {
+              name: 'Reference letter',
               uploadedBy: 'admin@example.com',
-              type: 'unknown',
+              type: 'other',
               uploadDate: '2026-11-06T00:00:00.000Z',
-              url: 'https://files.example.com/unknown.pdf',
+              url: 'https://files.example.com/reference.pdf',
             },
           ],
         });
 
-      expect(res.status).toBe(400);
-      expect(employeeRepository.updateById).not.toHaveBeenCalled();
+      expect(res.status).toBe(200);
+      expect(employeeRepository.updateById).toHaveBeenCalledWith(
+        INVITE_ID,
+        expect.objectContaining({
+          documents: [expect.objectContaining({ type: 'other' })],
+        }),
+      );
     });
 
     it('POST /employees/onboarding/documents rejects missing document fields', async () => {
@@ -1108,8 +1082,7 @@ describe('EmployeeController (integration)', () => {
       expect(employeeRepository.updateById).toHaveBeenCalledWith(
         INVITE_ID,
         expect.objectContaining({
-          'personalDetails.phone': '08012345678',
-          'personalDetails.sex': 'female',
+          personalDetails: { phone: '08012345678', sex: 'female' },
         }),
       );
     });
@@ -1177,20 +1150,19 @@ describe('EmployeeController (integration)', () => {
           completedSteps: ['basic_information', 'associated_contacts'],
         },
       });
-      employeeRepository.updateById.mockResolvedValue({
-        _id: INVITE_ID,
-        status: EmployeeStatus.ACTIVE,
-      });
 
       const res = await request(app.getHttpServer())
         .post('/employees/onboarding/finance-information')
         .send({ bankDetails: { bank: 'Kuda', accountNumber: '12345' } });
 
       expect(res.status).toBe(200);
-      expect(employeeRepository.updateById).toHaveBeenCalledWith(
-        INVITE_ID,
+      expect(employeeRepository.updateEmployee).toHaveBeenCalledWith(
+        { _id: INVITE_ID },
         expect.objectContaining({
           status: EmployeeStatus.ACTIVE,
+          financeInformation: {
+            bankDetails: { bank: 'Kuda', accountNumber: '12345' },
+          },
         }),
       );
     });

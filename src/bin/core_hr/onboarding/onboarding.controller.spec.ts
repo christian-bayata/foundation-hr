@@ -123,7 +123,11 @@ describe('OnboardingController (integration)', () => {
       expect(response.body.data).toEqual(updated);
       expect(
         onboardingService.updateEmployeeOnboardingStep,
-      ).toHaveBeenCalledWith(ORG_ID, EMPLOYEE_ID, STEP_ID, payload);
+      ).toHaveBeenCalledWith(ORG_ID, EMPLOYEE_ID, STEP_ID, payload, {
+        organizationId: ORG_ID,
+        userId: 'usr123',
+        email: 'admin@example.com',
+      });
     });
   });
 
@@ -214,6 +218,11 @@ describe('OnboardingController (integration)', () => {
       expect(onboardingService.cancelEmployeeOnboarding).toHaveBeenCalledWith(
         ORG_ID,
         { employeeId: EMPLOYEE_ID, reason: 'Employee resigned' },
+        {
+          organizationId: ORG_ID,
+          userId: 'usr123',
+          email: 'admin@example.com',
+        },
       );
     });
 
@@ -247,6 +256,11 @@ describe('OnboardingController (integration)', () => {
       expect(onboardingService.nudgeEmployeeOnboarding).toHaveBeenCalledWith(
         ORG_ID,
         { employeeId: EMPLOYEE_ID },
+        {
+          organizationId: ORG_ID,
+          userId: 'usr123',
+          email: 'admin@example.com',
+        },
       );
     });
 

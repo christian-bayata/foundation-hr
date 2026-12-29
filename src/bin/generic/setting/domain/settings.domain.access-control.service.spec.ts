@@ -599,25 +599,24 @@ describe('SettingsDomainAccessControlService company admin', () => {
       expect(userRoleRepository.findByFilters).not.toHaveBeenCalled();
     });
 
-    it('resolves the job title filter to job title codes and the matching employees', async () => {
-      jobTitleRepository.findByOrganization.mockResolvedValue([
-        { code: 'HR', name: 'Human resource' },
-      ]);
+    it('resolves the job title code filter to the matching employees', async () => {
+      jobTitleRepository.findByCode.mockResolvedValue({
+        code: 'HR',
+        name: 'Human resource',
+      });
       employeeRepository.findEmailsByOrganizationJobTitleCodes.mockResolvedValue(
         ['olusayo@foundation.com'],
       );
       inviteeUserRepository.findByEmails.mockResolvedValue([jobi]);
 
-      await service.listCompanyAdmins(ORG_ID, { job_title: 'Human resource' });
+      await service.listCompanyAdmins(ORG_ID, { job_title: 'HR' });
 
-      expect(jobTitleRepository.findByOrganization).toHaveBeenCalledWith(
-        ORG_ID,
-        '',
-        'Human resource',
-      );
+      expect(jobTitleRepository.findByCode).toHaveBeenCalledWith(ORG_ID, 'HR');
+      expect(
+        employeeRepository.findEmailsByOrganizationJobTitleCodes,
+      ).toHaveBeenCalledWith(ORG_ID, 'HR');
       expect(userRoleRepository.findByFilters).toHaveBeenCalledWith(
         expect.objectContaining({
-          jobTitleCodes: ['HR'],
           jobTitleUserIds: ['64f1b2c3d4e5f6789010a001'],
         }),
       );
@@ -765,8 +764,8 @@ describe('SettingsDomainAccessControlService company admin', () => {
 
       const result = await service.listCompanyAdmins(ORG_ID, {});
 
-      expect(result.data[0].addedById).toEqual({
-        userId: ACTOR_ID,
+      expect(result.data[0].addedBy).toEqual({
+        id: ACTOR_ID,
         name: 'Chidi Obi',
       });
     });
@@ -778,7 +777,7 @@ describe('SettingsDomainAccessControlService company admin', () => {
 
       const result = await service.listCompanyAdmins(ORG_ID, {});
 
-      expect(result.data[0].addedById).toBeNull();
+      expect(result.data[0].addedBy).toBeNull();
     });
 
     it('survives a user that no longer resolves', async () => {
@@ -821,98 +820,77 @@ describe('SettingsDomainAccessControlService company admin', () => {
   });
 
   describe('updateCompanyAdminRole', () => {
+    const id = String(oid('64f1b2c3d4e5f6789010a0a1'));
+
     beforeEach(() => {
-      roleRepository.findByOrganizationAndParentSystemRoles.mockResolvedValue([
-        role(),
-        ownerRole(),
-      ]);
-      givenUsers(inviteeUserRepository, [user()]);
-      userRoleRepository.findByFilters.mockResolvedValue([assignment()]);
+      userRoleRepository.findByIdAndOrganization.mockImplementation(
+        async (requestedId: string) =>
+          requestedId === id ? assignment() : null,
+      );
     });
 
-    it('persists the new role and returns the updated row', async () => {
-      const finance = role({
-        _id: oid('64f1b2c3d4e5f6789010d001'),
-        name: 'Owner',
-        parentSystemRole: SystemRole.COMPANY_OWNER,
+    it('updates the admin within the organization', async () => {
+      await expect(
+        service.updateCompanyAdminRole(ORG_ID, id, {
+          status: AdminStatus.ACTIVE,
+          systemSettings: false,
+        }),
+      ).resolves.toBe('user role updated');
+
+      expect(userRoleRepository.updateUserRole).toHaveBeenCalledWith(
+        { _id: id, organizationId: ORG_ID },
+        expect.objectContaining({
+          status: AdminStatus.ACTIVE,
+          systemSettings: false,
+        }),
+      );
+    });
+
+    it('never changes the role itself, which has its own endpoint', async () => {
+      await service.updateCompanyAdminRole(ORG_ID, id, {
+        roleId: OWNER_ROLE_ID,
       });
-      roleRepository.findById.mockResolvedValue(finance);
-      userRoleRepository.updateById.mockResolvedValue(
-        assignment({ roleId: finance }),
-      );
 
-      const row = await service.updateCompanyAdminRole(
-        ORG_ID,
-        String(oid('64f1b2c3d4e5f6789010a0a1')),
-        {
-          roleId: String(finance._id),
-        },
-      );
-
-      expect(userRoleRepository.updateById).toHaveBeenCalledWith(
-        String(oid('64f1b2c3d4e5f6789010a0a1')),
-        { roleId: finance._id },
-      );
-      expect(row.role?.name).toBe('Owner');
-    });
-
-    it('is a no-op when the admin already holds the requested role', async () => {
-      roleRepository.findById.mockResolvedValue(role());
-
-      const row = await service.updateCompanyAdminRole(
-        ORG_ID,
-        String(oid('64f1b2c3d4e5f6789010a0a1')),
-        {
-          roleId: HR_ROLE_ID,
-        },
-      );
-
-      expect(userRoleRepository.updateById).not.toHaveBeenCalled();
-      expect(row.role?.name).toBe('HR Admin');
+      expect(
+        userRoleRepository.updateUserRole.mock.calls[0][1],
+      ).not.toHaveProperty('roleId');
     });
 
     it('rejects with 404 when the assignment is not in the organization', async () => {
       await expect(
         service.updateCompanyAdminRole(ORG_ID, '64f1b2c3d4e5f67890dead01', {
-          roleId: HR_ROLE_ID,
+          status: AdminStatus.ACTIVE,
         }),
       ).rejects.toMatchObject({ status: 404 });
+      expect(userRoleRepository.updateUserRole).not.toHaveBeenCalled();
     });
 
-    it('rejects with 403 when the target is the organization owner', async () => {
-      userRoleRepository.findByFilters.mockResolvedValue([
+    it.each([
+      { status: AdminStatus.SUSPENDED },
+      { status: AdminStatus.INACTIVE },
+      { systemSettings: false },
+    ])('rejects with 403 when %j would lock out the owner', async (change) => {
+      userRoleRepository.findByIdAndOrganization.mockResolvedValue(
         assignment({ roleId: ownerRole() }),
-      ]);
-
-      await expect(
-        service.updateCompanyAdminRole(
-          ORG_ID,
-          String(oid('64f1b2c3d4e5f6789010a0a1')),
-          {
-            roleId: HR_ROLE_ID,
-          },
-        ),
-      ).rejects.toMatchObject({ status: 403 });
-      expect(userRoleRepository.updateById).not.toHaveBeenCalled();
-    });
-
-    it('rejects with 400 when the new role is outside the admin tier', async () => {
-      roleRepository.findById.mockResolvedValue(
-        role({
-          name: 'Finance',
-          parentSystemRole: SystemRole.FINANCE,
-        }),
       );
 
       await expect(
-        service.updateCompanyAdminRole(
-          ORG_ID,
-          String(oid('64f1b2c3d4e5f6789010a0a1')),
-          {
-            roleId: HR_ROLE_ID,
-          },
-        ),
-      ).rejects.toMatchObject({ status: 400 });
+        service.updateCompanyAdminRole(ORG_ID, id, change),
+      ).rejects.toMatchObject({ status: 403 });
+      expect(userRoleRepository.updateUserRole).not.toHaveBeenCalled();
+    });
+
+    it('still accepts an owner update that keeps their access', async () => {
+      userRoleRepository.findByIdAndOrganization.mockResolvedValue(
+        assignment({ roleId: ownerRole() }),
+      );
+
+      await expect(
+        service.updateCompanyAdminRole(ORG_ID, id, {
+          status: AdminStatus.ACTIVE,
+          systemSettings: true,
+        }),
+      ).resolves.toBe('user role updated');
     });
   });
 
@@ -921,96 +899,57 @@ describe('SettingsDomainAccessControlService company admin', () => {
     const SELF_ID = '64f1b2c3d4e5f6789010a001';
 
     beforeEach(() => {
-      givenUsers(inviteeUserRepository, [user()]);
       userRoleRepository.findByIdAndOrganization.mockImplementation(
         async (requestedId: string) =>
           requestedId === id ? assignment() : null,
       );
-      userRoleRepository.updateById.mockImplementation(
-        async (_id: string, data: any) => assignment(data),
+    });
+
+    it.each([
+      ['activate', AdminStatus.ACTIVE],
+      ['de_activate', AdminStatus.SUSPENDED],
+      ['suspend', AdminStatus.SUSPENDED],
+    ])('%s sets the status to %s', async (flag, status) => {
+      await expect(
+        service.activateUserRole(ORG_ID, ACTOR_ID, id, flag),
+      ).resolves.toBe('User role action status updated');
+
+      expect(userRoleRepository.updateUserRole).toHaveBeenCalledWith(
+        { _id: id },
+        { status },
       );
     });
 
-    describe('activateUserRole', () => {
-      it('sets the status to ACTIVE and stamps the activation time', async () => {
-        const row = await service.activateUserRole(ORG_ID, id, ACTOR_ID);
-
-        expect(userRoleRepository.updateById).toHaveBeenCalledWith(
-          id,
-          expect.objectContaining({
-            status: AdminStatus.ACTIVE,
-            activatedAt: expect.any(Date),
-          }),
-        );
-        expect(row.status).toBe(AdminStatus.ACTIVE);
-      });
-    });
-
-    describe('deactivateUserRole', () => {
-      it('sets the status to INACTIVE and preserves the activation time', async () => {
-        userRoleRepository.findByIdAndOrganization.mockResolvedValue(
-          assignment({ activatedAt: new Date('2023-10-12T08:30:00.000Z') }),
-        );
-
-        const row = await service.deactivateUserRole(ORG_ID, id, ACTOR_ID);
-
-        expect(userRoleRepository.updateById).toHaveBeenCalledWith(id, {
-          status: AdminStatus.INACTIVE,
-          activatedAt: new Date('2023-10-12T08:30:00.000Z'),
-        });
-        expect(row.status).toBe(AdminStatus.INACTIVE);
-      });
-    });
-
-    describe('suspendUserRole', () => {
-      it('sets the status to SUSPENDED and preserves the activation time', async () => {
-        userRoleRepository.findByIdAndOrganization.mockResolvedValue(
-          assignment({ activatedAt: new Date('2023-10-12T08:30:00.000Z') }),
-        );
-
-        const row = await service.suspendUserRole(ORG_ID, id, ACTOR_ID);
-
-        expect(userRoleRepository.updateById).toHaveBeenCalledWith(id, {
-          status: AdminStatus.SUSPENDED,
-          activatedAt: new Date('2023-10-12T08:30:00.000Z'),
-        });
-        expect(row.status).toBe(AdminStatus.SUSPENDED);
-      });
+    it('rejects an unknown flag', async () => {
+      await expect(
+        service.activateUserRole(ORG_ID, ACTOR_ID, id, 'delete'),
+      ).rejects.toMatchObject({ status: 400 });
+      expect(userRoleRepository.updateUserRole).not.toHaveBeenCalled();
     });
 
     it('reaches a user role outside the admin tier', async () => {
-      const employeeRoleId = String(oid('64f1b2c3d4e5f6789010a0b1'));
-      const employeeAssignment = assignment({
-        _id: oid(employeeRoleId),
-        roleId: role({
-          _id: oid(employeeRoleId),
-          name: 'Employee',
-          parentSystemRole: SystemRole.EMPLOYEE,
-        }),
-      });
       userRoleRepository.findByIdAndOrganization.mockResolvedValue(
-        employeeAssignment,
-      );
-      // The update must not drop the non admin-tier role the row was found under.
-      userRoleRepository.updateById.mockImplementation(
-        async (_id: string, data: any) => ({ ...employeeAssignment, ...data }),
-      );
-
-      const row = await service.activateUserRole(
-        ORG_ID,
-        employeeRoleId,
-        ACTOR_ID,
+        assignment({
+          roleId: role({
+            name: 'Employee',
+            parentSystemRole: SystemRole.EMPLOYEE,
+          }),
+        }),
       );
 
-      expect(row.role?.name).toBe('Employee');
-      expect(row.status).toBe(AdminStatus.ACTIVE);
+      await service.activateUserRole(ORG_ID, ACTOR_ID, id, 'activate');
+
+      expect(userRoleRepository.updateUserRole).toHaveBeenCalledWith(
+        { _id: id },
+        { status: AdminStatus.ACTIVE },
+      );
     });
 
     it('rejects with 403 when the admin targets their own role', async () => {
       await expect(
-        service.deactivateUserRole(ORG_ID, id, SELF_ID),
+        service.activateUserRole(ORG_ID, SELF_ID, id, 'de_activate'),
       ).rejects.toMatchObject({ status: 403 });
-      expect(userRoleRepository.updateById).not.toHaveBeenCalled();
+      expect(userRoleRepository.updateUserRole).not.toHaveBeenCalled();
     });
 
     it('rejects with 403 when the target is the organization owner', async () => {
@@ -1019,25 +958,22 @@ describe('SettingsDomainAccessControlService company admin', () => {
       );
 
       await expect(
-        service.suspendUserRole(ORG_ID, id, ACTOR_ID),
+        service.activateUserRole(ORG_ID, ACTOR_ID, id, 'suspend'),
       ).rejects.toMatchObject({ status: 403 });
-      expect(userRoleRepository.updateById).not.toHaveBeenCalled();
+      expect(userRoleRepository.updateUserRole).not.toHaveBeenCalled();
     });
 
-    it('rejects with 404 when the assignment does not exist', async () => {
-      await expect(
-        service.activateUserRole(ORG_ID, '64f1b2c3d4e5f67890dead01', ACTOR_ID),
-      ).rejects.toMatchObject({ status: 404 });
-      expect(userRoleRepository.updateById).not.toHaveBeenCalled();
-    });
+    it('looks the assignment up within the organization and rejects with 404 when it is not there', async () => {
+      const missing = '64f1b2c3d4e5f67890dead01';
 
-    it('rejects with 404 when the assignment belongs to another organization', async () => {
-      // The repository scopes by organizationId, so a cross-tenant id resolves to null
-      // rather than leaking the other tenant's assignment.
-      expect(userRoleRepository.findByIdAndOrganization).toBeDefined();
       await expect(
-        service.suspendUserRole(ORG_ID, '64f1b2c3d4e5f67890dead01', ACTOR_ID),
+        service.activateUserRole(ORG_ID, ACTOR_ID, missing, 'activate'),
       ).rejects.toMatchObject({ status: 404 });
+      expect(userRoleRepository.findByIdAndOrganization).toHaveBeenCalledWith(
+        missing,
+        ORG_ID,
+      );
+      expect(userRoleRepository.updateUserRole).not.toHaveBeenCalled();
     });
   });
 

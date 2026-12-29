@@ -489,7 +489,7 @@ describe('RequestService', () => {
       employeeRepository.findById.mockImplementation(async (id: string) =>
         id === managerId
           ? manager
-          : buildEmployee({ departmentCode: 'ENG', supervisor: managerId }),
+          : buildEmployee({ departmentCode: 'ENG', lineManagerId: managerId }),
       );
       jobTitleRepository.findByOrganization.mockResolvedValue([
         { code: 'eng', name: 'Engineer' },
@@ -611,8 +611,6 @@ describe('RequestService', () => {
           }),
         ],
         count: 1,
-        batch: 2,
-        limit: 5,
       });
     });
   });
