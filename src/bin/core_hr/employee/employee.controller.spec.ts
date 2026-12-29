@@ -1087,6 +1087,41 @@ describe('EmployeeController (integration)', () => {
       );
     });
 
+    it.each([
+      ['basic-information', { personalDetails: { phone: '080' } }],
+      ['associated-contacts', { contacts: [{ type: 'guarantor' }] }],
+      ['finance-information', { bankDetails: { bank: 'Kuda' } }],
+      ['documents', { documents: [] }],
+    ])(
+      'POST /employees/onboarding/%s ignores fields an employee may not set',
+      async (path, body) => {
+        employeeRepository.findByEmail.mockResolvedValue({
+          _id: INVITE_ID,
+          email: EMAIL,
+          hasJoinedOrg: true,
+        });
+
+        const res = await request(app.getHttpServer())
+          .post(`/employees/onboarding/${path}`)
+          .send({
+            ...body,
+            salary: 999999,
+            status: 'suspended',
+            organizationId: 'other',
+            $set: { salary: 999999 },
+          });
+
+        expect(res.status).toBe(200);
+        const [, update] = [
+          ...employeeRepository.updateById.mock.calls,
+          ...employeeRepository.updateEmployee.mock.calls,
+        ][0] as [unknown, Record<string, any>];
+        for (const field of ['salary', 'status', 'organizationId', '$set']) {
+          expect(update).not.toHaveProperty(field);
+        }
+      },
+    );
+
     it('POST /employees/onboarding/basic-information rejects an invalid sex', async () => {
       const res = await request(app.getHttpServer())
         .post('/employees/onboarding/basic-information')

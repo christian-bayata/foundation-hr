@@ -1493,7 +1493,6 @@ export class EmployeeService {
         personalDetails,
         homeAddress,
         academicInfo,
-        ...rest
       } = onboardingBasicInformationDto;
       const saved = this.toPlainEmployee(employee);
       // Merged into what is saved, so a partial save keeps the other fields.
@@ -1512,7 +1511,8 @@ export class EmployeeService {
       );
 
       await this.employeeRepository.updateById(employee._id.toString(), {
-        ...rest,
+        // Only the known sections: spreading the body would let an employee set
+        // their own salary, status or organization.
         ...Object.fromEntries(
           Object.entries(sections).filter(([, value]) => value !== undefined),
         ),
@@ -1682,10 +1682,9 @@ export class EmployeeService {
   ): Promise<unknown> {
     try {
       const employee = await this.resolveOnboardingEmployee(email);
-      const { contacts, ...rest } = onboardingContactsDto;
+      const { contacts } = onboardingContactsDto;
 
       await this.employeeRepository.updateById(employee._id.toString(), {
-        ...rest,
         ...(contacts
           ? {
               contacts: contacts.map((contact) =>
@@ -1735,13 +1734,12 @@ export class EmployeeService {
   ): Promise<unknown> {
     try {
       const employee = await this.resolveOnboardingEmployee(email);
-      const { bankDetails, pensionDetails, taxDetails, ...rest } =
+      const { bankDetails, pensionDetails, taxDetails } =
         onboardingFinanceInformationDto;
 
       await this.employeeRepository.updateEmployee(
         { _id: employee._id.toString() },
         {
-          ...rest,
           ...(bankDetails || pensionDetails || taxDetails
             ? {
                 financeInformation: this.buildFinanceInformationUpdate(
