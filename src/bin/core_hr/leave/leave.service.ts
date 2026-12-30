@@ -28,7 +28,10 @@ import {
   UpdateLeaveRequestDto,
 } from './dto/leave.dto';
 import { LeaveBalanceDocument } from './entity/leave-balance.schema';
-import { LeaveRequestDocument } from './entity/leave-request.schema';
+import {
+  LeaveReliefSnapshot,
+  LeaveRequestDocument,
+} from './entity/leave-request.schema';
 import {
   LeaveRequestStatus,
   LeaveRequestViewStatus,
@@ -550,6 +553,7 @@ export class LeaveService {
         'Status',
         'Reviewer',
         'Reviewed date',
+        'Relief staff',
       ];
 
       const rows = requests.map((request) => [
@@ -566,6 +570,7 @@ export class LeaveService {
         request.status,
         request.reviewedBy?.name ?? request.reviewedBy?.email ?? '',
         this.formatDateTime(request.reviewedAt) ?? '',
+        request.reliefEmployee?.name ?? '',
       ]);
 
       const content = [header, ...rows]
@@ -640,6 +645,11 @@ export class LeaveService {
       const settings = await this.getLeaveSettings(organizationId);
       this.assertEligible(employee, settings);
       const category = this.findCategoryOrFail(settings, dto.leaveCategoryId);
+      const reliefEmployee = await this.findReliefEmployee(
+        organizationId,
+        employeeId,
+        dto.reliefStaffId,
+      );
       const { start, end } = this.assertDateRange(dto.startDate, dto.endDate);
       const durationDays = await this.resolveDurationDays(
         organizationId,
@@ -674,7 +684,7 @@ export class LeaveService {
         startDate: start,
         endDate: end,
         durationDays,
-        reliefStaff: this.normaliseOptionalString(dto.reliefStaff),
+        reliefEmployee,
         note: this.normaliseOptionalString(dto.note),
         attachmentUrls: dto.attachmentUrls ?? [],
         status: autoApproved
@@ -721,6 +731,11 @@ export class LeaveService {
         settings,
       );
       const category = this.findCategoryOrFail(settings, dto.leaveCategoryId);
+      const reliefEmployee = await this.findReliefEmployee(
+        organizationId,
+        employeeId,
+        dto.reliefStaffId,
+      );
       const { start, end } = this.assertDateRange(dto.startDate, dto.endDate);
       const durationDays = await this.resolveDurationDays(
         organizationId,
@@ -748,7 +763,7 @@ export class LeaveService {
           startDate: start,
           endDate: end,
           durationDays,
-          reliefStaff: this.normaliseOptionalString(dto.reliefStaff),
+          reliefEmployee,
           note: this.normaliseOptionalString(dto.note),
           attachmentUrls: dto.attachmentUrls ?? [],
         },
@@ -1004,7 +1019,7 @@ export class LeaveService {
       conditions.push({
         $or: [
           { 'leaveCategory.label': { $regex: search, $options: 'i' } },
-          { reliefStaff: { $regex: search, $options: 'i' } },
+          { 'reliefEmployee.name': { $regex: search, $options: 'i' } },
           { note: { $regex: search, $options: 'i' } },
         ],
       });
@@ -1359,6 +1374,69 @@ export class LeaveService {
     }
 
     return user.employeeId as string;
+  }
+
+  /** The colleague covering the leave, as they are now; null when none was chosen. */
+  private async findReliefEmployee(
+    organizationId: string,
+    requesterId: string,
+    reliefStaffId?: string | null,
+  ): Promise<LeaveReliefSnapshot | null> {
+    if (!reliefStaffId) return null;
+
+    if (reliefStaffId.toLowerCase() === requesterId.toLowerCase()) {
+      AppResponse.error({
+        message: 'You cannot be your own relief staff.',
+        status: HttpStatus.BAD_REQUEST,
+      });
+    }
+
+    const relief = await this.employeeRepository.findById(reliefStaffId);
+    if (!relief || String(relief.organizationId) !== organizationId) {
+      AppResponse.error({
+        message: 'Relief staff not found.',
+        status: HttpStatus.NOT_FOUND,
+      });
+    }
+
+    const employee = relief as EmployeeDocument;
+    // Someone on leave today is still employed and may be back in time.
+    if (
+      employee.status !== EmployeeStatus.ACTIVE &&
+      employee.status !== EmployeeStatus.ON_LEAVE
+    ) {
+      AppResponse.error({
+        message: 'Relief staff must be an active employee.',
+        status: HttpStatus.BAD_REQUEST,
+      });
+    }
+
+    return {
+      id: String(employee._id),
+      name: this.getEmployeeName(employee),
+      firstName: employee.firstName ?? null,
+      lastName: employee.lastName ?? null,
+      email: employee.email ?? null,
+      avatarUrl: employee.avatarUrl ?? null,
+      employeeId: employee.employeeId ?? null,
+      departmentCode: employee.departmentCode ?? null,
+      jobTitleCode: employee.jobTitleCode ?? null,
+    };
+  }
+
+  private toReliefStaffView(relief?: LeaveReliefSnapshot | null) {
+    return relief
+      ? {
+          _id: relief.id,
+          firstName: relief.firstName ?? null,
+          lastName: relief.lastName ?? null,
+          email: relief.email ?? null,
+          avatarUrl: relief.avatarUrl ?? null,
+          employeeId: relief.employeeId ?? null,
+          departmentCode: relief.departmentCode ?? null,
+          jobTitleCode: relief.jobTitleCode ?? null,
+        }
+      : null;
   }
 
   private async buildEmployeeSnapshot(
@@ -1739,7 +1817,7 @@ export class LeaveService {
       startDate: this.formatDate(request.startDate),
       endDate: this.formatDate(request.endDate),
       durationDays: request.durationDays,
-      reliefStaff: request.reliefStaff ?? null,
+      reliefStaff: this.toReliefStaffView(request.reliefEmployee),
       note: request.note ?? null,
       attachmentUrls: request.attachmentUrls ?? [],
       requestedAt: this.formatDateTime(

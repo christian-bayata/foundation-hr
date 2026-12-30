@@ -32,6 +32,37 @@ export class LeaveEmployeeSnapshot {
 }
 
 @Schema({ _id: false })
+export class LeaveReliefSnapshot {
+  @Prop({ type: String, required: true })
+  id: string;
+
+  // The whole name, for search and the export.
+  @Prop({ type: String, required: true })
+  name: string;
+
+  @Prop({ type: String, default: null })
+  firstName: string | null;
+
+  @Prop({ type: String, default: null })
+  lastName: string | null;
+
+  @Prop({ type: String, default: null })
+  email: string | null;
+
+  @Prop({ type: String, default: null })
+  avatarUrl: string | null;
+
+  @Prop({ type: String, default: null })
+  employeeId: string | null;
+
+  @Prop({ type: String, default: null })
+  departmentCode: string | null;
+
+  @Prop({ type: String, default: null })
+  jobTitleCode: string | null;
+}
+
+@Schema({ _id: false })
 export class LeaveCategorySnapshot {
   @Prop({ type: String, required: true })
   id: string;
@@ -78,8 +109,10 @@ export class LeaveRequest {
   @Prop({ type: Number, required: true, min: 0.5 })
   durationDays: number;
 
-  @Prop({ type: String, default: null })
-  reliefStaff: string | null;
+  // Requests from before the dropdown hold a typed name in `reliefStaff`. It is
+  // not read any more: those requests have no relief employee.
+  @Prop({ type: LeaveReliefSnapshot, default: null })
+  reliefEmployee: LeaveReliefSnapshot | null;
 
   @Prop({ type: String, default: null })
   note: string | null;

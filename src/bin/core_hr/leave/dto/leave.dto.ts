@@ -1,10 +1,11 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
   IsDateString,
   IsEnum,
   IsInt,
+  IsMongoId,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -142,10 +143,11 @@ export class CreateLeaveRequestDto {
   @Min(0.5, { message: 'Duration must be at least 0.5 days.' })
   durationDays: number;
 
+  // An empty dropdown sends "", which means nobody was chosen.
+  @Transform(({ value }: { value: unknown }) => (value === '' ? null : value))
   @IsOptional()
-  @IsString({ message: 'Relief staff must be a string.' })
-  @MaxLength(120, { message: 'Relief staff must be at most 120 characters.' })
-  reliefStaff?: string;
+  @IsMongoId({ message: 'Relief staff id must be a valid employee id.' })
+  reliefStaffId?: string | null;
 
   @IsOptional()
   @IsString({ message: 'Note must be a string.' })

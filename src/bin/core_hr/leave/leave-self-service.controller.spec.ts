@@ -47,7 +47,7 @@ describe('LeaveSelfServiceController (integration)', () => {
     startDate: '2026-03-02',
     endDate: '2026-03-04',
     durationDays: 2,
-    reliefStaff: 'Sophia Martin',
+    reliefStaffId: '64f1b2c3d4e5f678901234bb',
     note: 'Vacation',
   };
 
@@ -105,6 +105,23 @@ describe('LeaveSelfServiceController (integration)', () => {
         user,
         createPayload,
       );
+    });
+
+    it('rejects a typed name as the relief staff id', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/leave/requests/add')
+        .send({ ...createPayload, reliefStaffId: 'Sophia Martin' });
+
+      expect(response.status).toBe(400);
+      expect(leaveService.createRequest).not.toHaveBeenCalled();
+    });
+
+    it('accepts an empty relief staff dropdown', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/leave/requests/add')
+        .send({ ...createPayload, reliefStaffId: '' });
+
+      expect(response.status).toBe(201);
     });
 
     it('rejects an invalid duration', async () => {

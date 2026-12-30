@@ -34,12 +34,25 @@ const employee = {
   departmentCode: 'eng',
 };
 
+const relief = {
+  _id: OTHER_EMPLOYEE_ID,
+  organizationId: ORG_ID,
+  employeeId: 'EMP-001',
+  firstName: 'Sophia',
+  lastName: 'Martin',
+  email: 'sophia@example.com',
+  avatarUrl: 'https://x/sophia.png',
+  jobTitleCode: 'se',
+  departmentCode: 'eng',
+  status: 'active',
+};
+
 const createDto = {
   leaveCategoryId: 'annual_leave',
   startDate: '2026-03-02',
   endDate: '2026-03-03',
   durationDays: 2,
-  reliefStaff: 'Sophia Martin',
+  reliefStaffId: OTHER_EMPLOYEE_ID,
   note: 'Vacation',
 };
 
@@ -62,7 +75,7 @@ const buildRequest = (overrides: Record<string, any> = {}) => ({
   startDate: new Date(2026, 2, 2),
   endDate: new Date(2026, 2, 4),
   durationDays: 2,
-  reliefStaff: null,
+  reliefEmployee: null,
   note: 'Vacation',
   attachmentUrls: [],
   status: LeaveRequestStatus.PENDING,
@@ -99,6 +112,7 @@ describe('LeaveService (employee self-service)', () => {
   let jobTitleRepository: { findByOrganization: jest.Mock<AnyPromiseFn> };
   let notificationService: { dispatch: jest.Mock<AnyPromiseFn> };
   let service: LeaveService;
+  let people: Record<string, any>;
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -140,7 +154,10 @@ describe('LeaveService (employee self-service)', () => {
       leaveManagement: { leaveCategories: categories },
       leaveEntitlement: { leaveBalance: 15 },
     });
-    employeeRepository.findById.mockResolvedValue(employee);
+    people = { [EMPLOYEE_ID]: employee, [OTHER_EMPLOYEE_ID]: relief };
+    employeeRepository.findById.mockImplementation(
+      async (id: string) => people[id] ?? null,
+    );
     organizationDepartmentRepository.findByOrganization.mockResolvedValue([
       { code: 'eng', name: 'Engineering' },
     ]);
@@ -225,7 +242,10 @@ describe('LeaveService (employee self-service)', () => {
           leaveCategoryId: 'annual_leave',
           status: LeaveRequestStatus.PENDING,
           durationDays: 2,
-          reliefStaff: 'Sophia Martin',
+          reliefEmployee: expect.objectContaining({
+            id: OTHER_EMPLOYEE_ID,
+            name: 'Sophia Martin',
+          }),
           note: 'Vacation',
         }),
       );
@@ -234,6 +254,48 @@ describe('LeaveService (employee self-service)', () => {
         status: 'pending',
         leaveType: 'Annual leave',
       });
+      expect(result.reliefStaff).toEqual({
+        _id: OTHER_EMPLOYEE_ID,
+        firstName: 'Sophia',
+        lastName: 'Martin',
+        email: 'sophia@example.com',
+        avatarUrl: 'https://x/sophia.png',
+        employeeId: 'EMP-001',
+        departmentCode: 'eng',
+        jobTitleCode: 'se',
+      });
+    });
+
+    it.each([
+      ['does not exist', () => delete people[OTHER_EMPLOYEE_ID], 'not found'],
+      [
+        'works for another company',
+        () =>
+          (people[OTHER_EMPLOYEE_ID] = { ...relief, organizationId: 'other' }),
+        'not found',
+      ],
+      [
+        'has left',
+        () =>
+          (people[OTHER_EMPLOYEE_ID] = { ...relief, status: 'terminated' }),
+        'must be an active employee',
+      ],
+    ])('refuses relief staff who %s', async (_name, change, message) => {
+      change();
+
+      await expect(
+        service.createRequest(ORG_ID, user, createDto),
+      ).rejects.toThrow(message);
+      expect(leaveRequestRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses the person asking as their own relief staff', async () => {
+      await expect(
+        service.createRequest(ORG_ID, user, {
+          ...createDto,
+          reliefStaffId: EMPLOYEE_ID,
+        }),
+      ).rejects.toThrow('your own relief staff');
     });
 
     it('rejects a request when other leave types have used up the shared balance', async () => {
@@ -255,6 +317,18 @@ describe('LeaveService (employee self-service)', () => {
   });
 
   describe('retrieveMyRequest', () => {
+    it('returns null for relief staff typed in before the dropdown', async () => {
+      leaveRequestRepository.findById.mockResolvedValue(
+        buildRequest({ reliefStaff: 'Old Name', reliefEmployee: undefined }),
+      );
+
+      const result = await service.retrieveMyRequest(ORG_ID, user, {
+        leaveRequestId: LEAVE_REQUEST_ID,
+      });
+
+      expect(result.reliefStaff).toBeNull();
+    });
+
     it('does not expose another employee request', async () => {
       leaveRequestRepository.findById.mockResolvedValue(
         buildRequest({ employeeId: OTHER_EMPLOYEE_ID }),
@@ -297,6 +371,7 @@ describe('LeaveService (employee self-service)', () => {
         expect.objectContaining({
           durationDays: 2,
           note: 'Updated vacation',
+          reliefEmployee: expect.objectContaining({ id: OTHER_EMPLOYEE_ID }),
         }),
       );
       expect(result.note).toBe('Updated vacation');

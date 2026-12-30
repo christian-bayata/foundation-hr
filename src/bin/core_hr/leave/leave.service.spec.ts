@@ -59,7 +59,7 @@ const buildLeaveRequest = (overrides: Record<string, any> = {}) => ({
   startDate: approvedStart,
   endDate: approvedEnd,
   durationDays: 3,
-  reliefStaff: null,
+  reliefEmployee: null as any,
   note: 'Family trip',
   attachmentUrls: [],
   status: LeaveRequestStatus.PENDING,
@@ -647,6 +647,7 @@ describe('LeaveService', () => {
         buildLeaveRequest({
           status: LeaveRequestStatus.APPROVED,
           note: 'Needs "rest", please',
+          reliefEmployee: { id: EMPLOYEE_TWO_ID, name: 'Sophia Martin' },
           reviewedBy: {
             userId: user.userId,
             email: user.email,
@@ -662,11 +663,12 @@ describe('LeaveService', () => {
 
       expect(result.filename).toMatch(/^leave-requests-\d{4}-\d{2}-\d{2}\.csv$/);
       expect(result.content.split('\r\n')[0]).toBe(
-        'Employee,Employee ID,Email,Department,Leave type,Duration,Start date,End date,Note,Requested on,Status,Reviewer,Reviewed date',
+        'Employee,Employee ID,Email,Department,Leave type,Duration,Start date,End date,Note,Requested on,Status,Reviewer,Reviewed date,Relief staff',
       );
       expect(result.content).toContain('John Doe,E-0001,john.doe@example.com');
       expect(result.content).toContain('"Needs ""rest"", please"');
       expect(result.content).toContain('Admin User');
+      expect(result.content).toMatch(/,Sophia Martin$/);
       expect(leaveRequestRepository.findAll).toHaveBeenCalledWith(
         {
           $and: [
