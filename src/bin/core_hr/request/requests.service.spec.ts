@@ -74,6 +74,7 @@ describe('RequestsService', () => {
   let assignments: { userId: string; roleId: string }[];
   let visibleTo: string[];
   let emailsOn: boolean;
+  let notifyRequester: string;
   let config: any;
   let signatories: string[];
   let storeDocs: boolean;
@@ -123,6 +124,7 @@ describe('RequestsService', () => {
     ];
     visibleTo = ['approvers', 'employee'];
     emailsOn = true;
+    notifyRequester = 'every';
     signatories = ['hr'];
     storeDocs = true;
     filed = [];
@@ -221,7 +223,7 @@ describe('RequestsService', () => {
               signatoryRoleIds: signatories,
             },
           ],
-          reminderPolicy: { slaWorkingDays: 3, notifyRequester: 'every' },
+          reminderPolicy: { slaWorkingDays: 3, notifyRequester },
           visibilityPolicy: { restrictedVisibleTo: visibleTo, logViews: true },
           templatesConfig: { storeIssuedDocs: storeDocs },
         }),
@@ -851,6 +853,116 @@ describe('RequestsService', () => {
       await expect(
         service.retrieve(ORG, admin('hradmin') as any, id),
       ).resolves.toMatchObject({ id });
+    });
+  });
+
+  describe('emails', () => {
+    const sent = () =>
+      email.mock.calls.map(([mail]: any) => `${mail.to}: ${mail.subject}`);
+    const raise = async () => {
+      config.direction = 'from_employee';
+      config.raiserRoleIds = ['staff'];
+      config.documentTemplateId = null;
+      return (await service.selfSend(
+        ORG,
+        ess as any,
+        {
+          requestType: config.type,
+          values: [{ key: 'purpose', value: 'Visa' }],
+          attachments: [],
+        } as any,
+      )) as any;
+    };
+
+    it('asks each approver in turn, then tells the employee it is approved', async () => {
+      const { id } = await raise();
+      expect(sent()).toEqual(['boss@x.com: Ada Obi: employment letter']);
+      expect(email.mock.calls[0][0].text).toContain('After you: finance');
+
+      email.mockClear();
+      await service.approve(ORG, admin('boss') as any, id);
+      expect(sent()).toEqual(['money@x.com: Ada Obi: employment letter']);
+      expect(email.mock.calls[0][0].text).not.toContain('After you');
+
+      email.mockClear();
+      await service.approve(ORG, admin('money') as any, id);
+      expect(sent()).toEqual(['sub@x.com: Approved: employment letter']);
+      expect(email.mock.calls[0][0].text).toContain(
+        'Approved by: boss and money',
+      );
+    });
+
+    it('waits for the employee before asking an approver', async () => {
+      const { id }: any = await send();
+      expect(email).not.toHaveBeenCalled();
+
+      await service.selfAccept(ORG, ess as any, id);
+      expect(sent()).toEqual([
+        'boss@x.com: hradmin: employment letter for Ada Obi',
+      ]);
+    });
+
+    it('tells the admin who sent it that a signature is still needed', async () => {
+      const { id }: any = await send();
+      await service.selfAccept(ORG, ess as any, id);
+      await service.approve(ORG, admin('boss') as any, id);
+      email.mockClear();
+
+      await service.approve(ORG, admin('money') as any, id);
+
+      expect(sent()).toEqual([
+        'hradmin@x.com: Approved: employment letter for Ada Obi',
+      ]);
+      expect(email.mock.calls[0][0].text).toContain(
+        'It is waiting to be signed',
+      );
+    });
+
+    it('gives the reason when it is declined', async () => {
+      const { id } = await raise();
+      email.mockClear();
+
+      await service.decline(
+        ORG,
+        admin('boss') as any,
+        id,
+        'Not eligible',
+        'Not this year',
+      );
+
+      expect(sent()).toEqual([
+        'sub@x.com: About your request: employment letter',
+      ]);
+      expect(email.mock.calls[0][0].text).toContain('Not this year');
+    });
+
+    it('does not tell the person who asked when the policy says never', async () => {
+      notifyRequester = 'never';
+      const { id } = await raise();
+      await service.approve(ORG, admin('boss') as any, id);
+      email.mockClear();
+
+      await service.approve(ORG, admin('money') as any, id);
+
+      expect(email).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing when the organization turned emails off', async () => {
+      emailsOn = false;
+      const { id } = await raise();
+      await service.approve(ORG, admin('boss') as any, id);
+      await service.approve(ORG, admin('money') as any, id);
+
+      expect(email).not.toHaveBeenCalled();
+    });
+
+    it('keeps the approval when an email fails', async () => {
+      const { id } = await raise();
+      email.mockRejectedValue(new Error('down'));
+
+      const result: any = await service.approve(ORG, admin('boss') as any, id);
+
+      expect(statuses(result)).toEqual(['approved', 'current']);
     });
   });
 

@@ -2,7 +2,8 @@ import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { QueryFilter, Types } from 'mongoose';
 import type { CurrentUser as ICurrentUser } from '../../../common';
 import { AppResponse } from '../../../common/response/app-response';
-import { buildEmail, buildMessage } from '../../../email/email';
+import { buildEmail, buildMessage, lowerFirst } from '../../../email/email';
+import type { BuiltEmail } from '../../../email/email.types';
 import { EmailService } from '../../../email/email.service';
 import { JobTitleRepository } from '../organization/repository/job-title.repository';
 import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
@@ -344,6 +345,11 @@ export class RequestsService {
     await this.moveOn(record, { now, raiserActor: null, issuedFile });
     await this.persist(record);
     await this.fileIssuedLetter(record);
+    if (record.status === RequestStatus.IN_REVIEW) {
+      await this.emailNextApprovers(record);
+    } else {
+      await this.emailDecision(record, actor);
+    }
     return this.detail(record, actor, 'admin');
   }
 
@@ -445,6 +451,7 @@ export class RequestsService {
       message,
     });
     await this.persist(record);
+    await this.emailDecision(record, actor);
     return this.detail(record, actor, 'admin');
   }
 
@@ -678,6 +685,7 @@ export class RequestsService {
     });
     await this.persist(record);
     await this.fileIssuedLetter(record);
+    await this.emailNextApprovers(record);
     return this.detail(record, actor, 'ess');
   }
 
@@ -1199,6 +1207,7 @@ export class RequestsService {
       launching: true,
     });
     await this.persist(record);
+    await this.emailNextApprovers(record);
   }
 
   /**
@@ -2260,12 +2269,160 @@ export class RequestsService {
       resolution: NotificationResolution.PENDING,
     });
 
+    await this.emailPeople(
+      record,
+      { userIds: userIds.filter((item) => item !== byUserId), emails },
+      (person, company) => this.reminderEmail(record, person, company),
+    );
+    return target;
+  }
+
+  /** Tells whoever holds the current step that it is their turn to answer. */
+  private async emailNextApprovers(
+    record: RequestRecordDocument,
+  ): Promise<void> {
+    const current = this.currentApprover(record);
+    if (record.status !== RequestStatus.IN_REVIEW || !current) return;
+    await this.safely(record, async () => {
+      // A later step nobody can act on is skipped, so it is not named here.
+      let next: string | null = null;
+      for (const step of this.approvers(record)) {
+        if (step.status !== ApproverStatus.PENDING) continue;
+        if ((await this.holders(record, step.roleId)).length > 0) {
+          next = step.roleName;
+          break;
+        }
+      }
+      await this.emailPeople(
+        record,
+        { userIds: await this.holders(record, current.roleId) },
+        (person, company) =>
+          buildEmail(
+            'RQ-01',
+            {
+              employee: record.raisedBy?.name ?? 'Your team',
+              request: this.requestName(record),
+              request_id: record.requestNumber,
+              due_date: record.dueAt,
+              next_approver: next,
+            },
+            { firstName: person.firstName, company, canTurnOff: true },
+          ),
+      );
+    });
+  }
+
+  /** Tells the person who asked that the last approver said yes, or one said no. */
+  private async emailDecision(
+    record: RequestRecordDocument,
+    decidedBy: RequestActor,
+  ): Promise<void> {
+    const raiserId = record.raisedBy?.userId;
+    const own = record.raisedByEmployee
+      ? decidedBy.employeeId === raiserId
+      : decidedBy.userId === raiserId;
+    if (!raiserId || own) return;
+    await this.safely(record, async () => {
+      const settings = await this.settingsRepository.ensure(
+        record.organizationId,
+      );
+      if (settings.reminderPolicy?.notifyRequester === 'never') return;
+
+      await this.emailPeople(
+        record,
+        record.raisedByEmployee
+          ? { emails: this.employeeEmails(record) }
+          : { userIds: [raiserId] },
+        (person, company) => {
+          const options = {
+            firstName: person.firstName,
+            company,
+            canTurnOff: true,
+          };
+          const name = this.requestName(record);
+          if (record.status === RequestStatus.DECLINED) {
+            const step = this.approvers(record).find(
+              (item) => item.status === ApproverStatus.DECLINED,
+            );
+            return buildEmail(
+              'RQ-07',
+              {
+                request: `your request: ${lowerFirst(name)}`,
+                request_short: name,
+                approver: step?.actedBy?.name ?? step?.roleName ?? null,
+                reason: step?.note ?? null,
+                retry_text: null,
+              },
+              options,
+            );
+          }
+          const names = this.approvers(record)
+            .filter((item) => item.status === ApproverStatus.APPROVED)
+            .map((item) => item.actedBy?.name ?? item.roleName);
+          const signing = record.status === RequestStatus.AWAITING_SIGNATURES;
+          return buildEmail(
+            'RQ-06',
+            {
+              request: name,
+              approver:
+                new Intl.ListFormat('en-GB').format([...new Set(names)]) ||
+                null,
+              what_next: signing
+                ? 'It is waiting to be signed.'
+                : record.issuedFile
+                  ? 'Your document is ready.'
+                  : null,
+              what_next_short: signing
+                ? 'It is waiting to be signed'
+                : record.issuedFile
+                  ? 'Your document is ready'
+                  : null,
+            },
+            options,
+          );
+        },
+      );
+    });
+  }
+
+  /** "Employment letter", or "Employment letter for Ada Obi" when HR sent it. */
+  private requestName(record: RequestRecordDocument): string {
+    const about = record.raisedByEmployee
+      ? null
+      : record.employee?.employeeName;
+    return about ? `${this.label(record)} for ${about}` : this.label(record);
+  }
+
+  /** The request is already saved, so a failed email must not fail the call. */
+  private async safely(
+    record: RequestRecordDocument,
+    work: () => Promise<void>,
+  ): Promise<void> {
+    try {
+      await work();
+    } catch (error) {
+      this.logger.error(
+        `Could not send the emails for request ${String(record._id)}`,
+        error as Error,
+      );
+    }
+  }
+
+  /** Emails those of these people who want it, when the organization sends emails. */
+  private async emailPeople(
+    record: RequestRecordDocument,
+    to: { userIds?: string[]; emails?: string[] },
+    build: (
+      person: { firstName?: string | null; isEmployee: boolean },
+      company: string | null,
+    ) => BuiltEmail,
+  ): Promise<void> {
     if (await this.notificationService.emailsEnabled(record.organizationId)) {
       const wanted = await this.notificationService.emailAllowed(
         NotificationType.REQUEST_NUDGED,
         {
-          adminUserIds: userIds.filter((item) => item !== byUserId),
-          employeeEmails: emails,
+          adminUserIds: to.userIds ?? [],
+          employeeEmails: to.emails ?? [],
         },
       );
       const company = await this.notificationService.companyName(
@@ -2301,16 +2458,15 @@ export class RequestsService {
           await this.emailService.emailDispatcher({
             to: recipient.email,
             from: 'Foundation HR <no-reply@foundationhr.com>',
-            ...this.reminderEmail(record, recipient, company),
+            ...build(recipient, company),
           });
         } catch (error) {
           this.logger.error(
-            `Could not email a reminder for request ${String(record._id)}`,
+            `Could not send an email for request ${String(record._id)}`,
             error as Error,
           );
         }
       }
     }
-    return target;
   }
 }

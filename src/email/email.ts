@@ -66,6 +66,10 @@ export function duration(minutes: number): string {
   return `${count} ${unit}${count === 1 ? '' : 's'}`;
 }
 
+/** "Money back" to "money back", but "ID card" stays as it is. */
+export const lowerFirst = (text: string): string =>
+  /^.\p{Lu}/u.test(text) ? text : text.charAt(0).toLowerCase() + text.slice(1);
+
 function valueOf(values: Values, name: string): string | null {
   const given = values[name];
   if (given instanceof Date) return writeDate(given, true);
@@ -77,9 +81,7 @@ function valueOf(values: Values, name: string): string | null {
   const full = values[base];
   if (full instanceof Date) return writeDate(full, false);
   const text = valueOf(values, base);
-  return text && form === 'lower'
-    ? text.charAt(0).toLowerCase() + text.slice(1)
-    : text;
+  return text && form === 'lower' ? lowerFirst(text) : text;
 }
 
 /** Fills in the fields; null when one of them has no value. */
