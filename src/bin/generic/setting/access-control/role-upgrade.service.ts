@@ -74,6 +74,7 @@ export class RoleUpgradeService implements OnApplicationBootstrap {
     const system = (key: SystemRole) =>
       roles.find((role) => role.isSystemRole && role.parentSystemRole === key);
     const lineManager = system(SystemRole.DEPT_MANAGER);
+    if (lineManager) await this.addMissingModules(organizationId, lineManager);
 
     if (!system(SystemRole.HEAD_OF_DEPARTMENT)) {
       await this.freeName(organizationId, roles, HOD_NAME);
@@ -91,6 +92,31 @@ export class RoleUpgradeService implements OnApplicationBootstrap {
         `Renamed Dept Manager to Line Manager: ${organizationId}`,
       );
     }
+  }
+
+  /**
+   * Line Managers get every module by default, like HODs. Roles created before
+   * a module existed have no entry for it.
+   */
+  private async addMissingModules(
+    organizationId: string,
+    role: RoleDocument,
+  ): Promise<void> {
+    const saved = role.modulePermissions as unknown as
+      Map<string, { view: boolean; edit: boolean }> | undefined;
+    const missing = Object.values(PermissionModule).filter(
+      (module) => !saved?.get(module),
+    );
+    if (missing.length === 0) return;
+    await this.roles.updateRole(
+      { _id: role._id, organizationId },
+      {
+        modulePermissions: new Map([
+          ...(saved ?? []),
+          ...missing.map((module) => [module, { view: true, edit: true }]),
+        ] as [string, { view: boolean; edit: boolean }][]) as any,
+      },
+    );
   }
 
   /**

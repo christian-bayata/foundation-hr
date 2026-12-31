@@ -100,7 +100,15 @@ export const createEmployeeSchema = Joi.object({
     }),
   salary: Joi.number().optional().allow('', null),
   salaryCurrency: Joi.string().trim().optional().allow('', null),
-  personalEmail: Joi.string().trim().optional().allow('', null),
+  // For records only: never used to sign in or to send anything.
+  personalEmail: Joi.string()
+    .trim()
+    .email({ tlds: { allow: false } })
+    .optional()
+    .allow('', null)
+    .messages({
+      'string.email': 'Personal email must be a valid email address.',
+    }),
   // Checked in the service, where the stored value is known.
   contractDetails: Joi.object().unknown(true).optional(),
   req: Joi.any(),

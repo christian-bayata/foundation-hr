@@ -202,8 +202,6 @@ describe('EmployeeController (integration)', () => {
           'firstName',
           'jobTitleCode',
           'lastName',
-          'lineManager',
-          'lineManagerId',
           'location',
           'middleName',
           'status',
@@ -266,8 +264,18 @@ describe('EmployeeController (integration)', () => {
     beforeEach(() => {
       mockGetWorkflow.mockResolvedValue({
         onboarding: [
-          { id: 's1', stepName: 'Adding and inviting new employee', isSystem: true, completionRequirements: [{ step: 'Invite' }] },
-          { id: 's2', stepName: 'Self-enrolment', isSystem: true, completionRequirements: [] },
+          {
+            id: 's1',
+            stepName: 'Adding and inviting new employee',
+            isSystem: true,
+            completionRequirements: [{ step: 'Invite' }],
+          },
+          {
+            id: 's2',
+            stepName: 'Self-enrolment',
+            isSystem: true,
+            completionRequirements: [],
+          },
         ],
       });
       mockAuditRecord.mockResolvedValue(undefined);
@@ -277,7 +285,9 @@ describe('EmployeeController (integration)', () => {
         _id: `id-${doc.email}`,
         ...doc,
       }));
-      employeeRepository.findById.mockImplementation(async (id: any) => ({ _id: id }));
+      employeeRepository.findById.mockImplementation(async (id: any) => ({
+        _id: id,
+      }));
       employeeRepository.updateById.mockResolvedValue({});
       employeeRepository.updateEmployee.mockResolvedValue({});
       employeeRepository.findByEmail.mockResolvedValue({
@@ -285,7 +295,10 @@ describe('EmployeeController (integration)', () => {
           { isCompleted: false, completionRequirements: [{ step: 'Invite' }] },
         ],
       });
-      organizationRepository.findOrg.mockResolvedValue({ slug: 'acme', name: 'Acme' });
+      organizationRepository.findOrg.mockResolvedValue({
+        slug: 'acme',
+        name: 'Acme',
+      });
     });
 
     it('creates, initialises onboarding and invites in one request', async () => {
@@ -332,7 +345,10 @@ describe('EmployeeController (integration)', () => {
         .send({ employees: [base, contractor] });
 
       expect(res.status).toBe(200);
-      expect(res.body.data.results.map((r: any) => r.success)).toEqual([true, true]);
+      expect(res.body.data.results.map((r: any) => r.success)).toEqual([
+        true,
+        true,
+      ]);
       expect(employeeRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           employeeType: 'contractor',
@@ -404,7 +420,9 @@ describe('EmployeeController (integration)', () => {
     });
 
     it('keeps the employee and onboarding when the invite fails', async () => {
-      emailService.brevoEmailDispatcher.mockRejectedValue(new Error('smtp down'));
+      emailService.brevoEmailDispatcher.mockRejectedValue(
+        new Error('smtp down'),
+      );
 
       const res = await request(app.getHttpServer())
         .post('/employees/create')

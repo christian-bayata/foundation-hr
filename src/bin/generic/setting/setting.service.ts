@@ -19,7 +19,10 @@ import { UpdateLocationsDto } from './organisation/dto/update-locations.dto';
 import { UpdateHierarchyDto } from './organisation/dto/organization-hierarchy.dto';
 import { UpdateBrandingDto } from './organisation/dto/update-branding.dto';
 import { UpdateBillingDto } from './organisation/dto/update-billing.dto';
-import type { ReplacedHead } from './access-control/head-of-department.service';
+import type {
+  NewLineManager,
+  ReplacedHead,
+} from './access-control/head-of-department.service';
 import { UpdateDepartmentDto } from './organisation/dto/update-departments.dto';
 import { AddPolicyDto } from './organisation/dto/add-policy.dto';
 import { UpdatePolicyDto } from './organisation/dto/update-policy.dto';
@@ -228,6 +231,7 @@ export class SettingService {
     roleId: string,
     userIds: string[],
     replacedHeads?: ReplacedHead[],
+    newLineManagers?: NewLineManager[],
   ): Promise<CompanyAdminRow[]> {
     return this.accessControlDomainService.moveAdminsToRole(
       organizationId,
@@ -235,6 +239,7 @@ export class SettingService {
       roleId,
       userIds,
       replacedHeads,
+      newLineManagers,
     );
   }
 

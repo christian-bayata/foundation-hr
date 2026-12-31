@@ -1,5 +1,6 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
-import { Types } from 'mongoose';
+import { InjectConnection } from '@nestjs/mongoose';
+import { Connection, Types } from 'mongoose';
 import { AppResponse } from '../../../../common/response/app-response';
 import { EmployeeRepository } from '../../../core_hr/employee/repository/employee.repository';
 import { OrganizationDepartmentRepository } from '../../../core_hr/organization/repository/organization-department.repository';
@@ -8,7 +9,7 @@ import { PermissionModule } from '../../auth/enum/module.enum';
 import { SystemRole } from '../../auth/enum/role.enum';
 import { RoleDocument } from './entity/role.schema';
 import { UserRoleDocument } from './entity/user-role.schema';
-import { grantsAccess } from './enum/admin-status.enum';
+import { AdminStatus, grantsAccess } from './enum/admin-status.enum';
 import { InviteeUserRepository } from './repository/invitee-user.repository';
 import { RoleRepository } from './repository/role.repository';
 import { UserRoleRepository } from './repository/user-role.repository';
@@ -21,11 +22,19 @@ export const HOD_ERROR = {
   PREVIOUS_ROLE_REQUIRED: 'PREVIOUS_HOD_ROLE_REQUIRED',
   /** An HOD is changing department: send `newRoleId`. */
   NEW_ROLE_REQUIRED: 'HOD_NEW_ROLE_REQUIRED',
+  /** Someone becoming HOD has direct reports: say who takes them over. */
+  NEW_LINE_MANAGER_REQUIRED: 'NEW_LINE_MANAGER_REQUIRED',
 } as const;
 
 export interface ReplacedHead {
   userId: string;
   newRoleId: string;
+}
+
+/** Who takes over the direct reports of someone becoming HOD. */
+export interface NewLineManager {
+  userId: string;
+  newLineManagerId: string;
 }
 
 interface DepartmentRef {
@@ -49,6 +58,8 @@ export interface HeadPlan {
     previousId: string | null;
   }[];
   replacements: { userId: string; role: RoleDocument }[];
+  /** Direct reports that move to a new line manager. */
+  handovers: { fromId: string; to: { userId: string; email: string } }[];
 }
 
 export interface DepartmentMovePlan {
@@ -61,6 +72,17 @@ const SUPERVISING: (SystemRole | null)[] = [
   SystemRole.DEPT_MANAGER,
   SystemRole.HEAD_OF_DEPARTMENT,
 ];
+
+/** What a database without transactions answers to a read and to a write. */
+const NO_TRANSACTIONS =
+  /^Transaction numbers are only allowed|does not support retryable writes/;
+
+/** Only the built-in role makes someone HOD, not a custom role based on it. */
+export const isHeadRole = (
+  role?: Pick<RoleDocument, 'isSystemRole' | 'parentSystemRole'> | null,
+): boolean =>
+  role?.isSystemRole === true &&
+  role.parentSystemRole === SystemRole.HEAD_OF_DEPARTMENT;
 
 const roleOf = (assignment: UserRoleDocument) =>
   assignment.roleId as unknown as RoleDocument | null;
@@ -84,16 +106,32 @@ export class HeadOfDepartmentService {
     private readonly employees: EmployeeRepository,
     @Inject(OrganizationRepository)
     private readonly organizations: OrganizationRepository,
+    @InjectConnection() private readonly connection: Connection,
   ) {}
 
-  /** Only the built-in role makes someone HOD, not a custom role based on it. */
-  isHeadRole(
-    role?: Pick<RoleDocument, 'isSystemRole' | 'parentSystemRole'> | null,
-  ): boolean {
-    return (
-      role?.isSystemRole === true &&
-      role.parentSystemRole === SystemRole.HEAD_OF_DEPARTMENT
-    );
+  isHeadRole(role?: Parameters<typeof isHeadRole>[0]): boolean {
+    return isHeadRole(role);
+  }
+
+  /**
+   * Runs the writes in one transaction, so a failure part way saves nothing.
+   * `work` may run again after a conflict. A single local database has no
+   * transactions; there the writes simply run.
+   */
+  async atomically<T>(work: () => Promise<T>): Promise<T> {
+    let result: T;
+    try {
+      await this.connection.transaction(async () => {
+        result = await work();
+      });
+    } catch (error: any) {
+      // Raised by the first operation, so nothing has been written yet.
+      if (NO_TRANSACTIONS.test(error?.message ?? '')) {
+        return work();
+      }
+      throw error;
+    }
+    return result!;
   }
 
   async headRole(organizationId: string): Promise<RoleDocument> {
@@ -152,7 +190,8 @@ export class HeadOfDepartmentService {
   /**
    * Checks that everyone can become HOD of the department they are in.
    *
-   * @throws {400} Someone has no department, or two share one
+   * @throws {400} Someone has no department, two share one, or someone with
+   * direct reports has no valid new line manager
    * @throws {403} The actor would change their own role
    * @throws {409} A department has an HOD and no new role was given for them
    */
@@ -161,6 +200,7 @@ export class HeadOfDepartmentService {
     people: HeadCandidate[],
     replacedHeads: ReplacedHead[] = [],
     actorId?: string,
+    newLineManagers: NewLineManager[] = [],
   ): Promise<HeadPlan> {
     const byDepartment = new Map<string, HeadCandidate>();
     for (const person of people) {
@@ -222,7 +262,85 @@ export class HeadOfDepartmentService {
         role: await this.newRole(organizationId, roleFor(previousId!)!),
       });
     }
-    return { appointments, replacements };
+    const handovers = await this.planHandovers(
+      organizationId,
+      people,
+      newLineManagers,
+    );
+    return { appointments, replacements, handovers };
+  }
+
+  /**
+   * An HOD can't be anyone's line manager, so whoever reports to someone
+   * becoming one needs a new line manager.
+   */
+  private async planHandovers(
+    organizationId: string,
+    people: HeadCandidate[],
+    newLineManagers: NewLineManager[],
+  ): Promise<HeadPlan['handovers']> {
+    const userIds = people.flatMap((person) => person.userId ?? []);
+    const counts = await this.employees.countReports(userIds, organizationId);
+    const handovers: HeadPlan['handovers'] = [];
+    const missing: {
+      userId: string;
+      name: string;
+      directReportsCount: number;
+    }[] = [];
+
+    for (const { userId, name } of people) {
+      const count = userId ? (counts.get(userId) ?? 0) : 0;
+      if (!userId || count === 0) continue;
+      const toId = newLineManagers.find(
+        (item) => item.userId === userId,
+      )?.newLineManagerId;
+      if (toId) {
+        if (userIds.includes(toId)) {
+          this.fail(
+            "The new line manager is becoming HOD too, so they can't take over direct reports",
+          );
+        }
+        handovers.push({
+          fromId: userId,
+          to: await this.activeLineManager(organizationId, toId),
+        });
+      } else if (!(await this.holdsHeadRole(organizationId, userId))) {
+        missing.push({ userId, name, directReportsCount: count });
+      }
+    }
+
+    if (missing.length > 0) {
+      AppResponse.error({
+        message: `${missing
+          .map(
+            (item) =>
+              `${item.name} has ${item.directReportsCount} direct report${item.directReportsCount === 1 ? '' : 's'}`,
+          )
+          .join('. ')}. Choose a new line manager for them first.`,
+        status: HttpStatus.BAD_REQUEST,
+        code: HOD_ERROR.NEW_LINE_MANAGER_REQUIRED,
+        data: { people: missing },
+      });
+    }
+    return handovers;
+  }
+
+  private async activeLineManager(
+    organizationId: string,
+    userId: string,
+  ): Promise<{ userId: string; email: string }> {
+    const [user] = Types.ObjectId.isValid(userId)
+      ? await this.users.findByIds([userId])
+      : [];
+    const active = (await this.held(organizationId, userId)).some(
+      (assignment) =>
+        assignment.status === AdminStatus.ACTIVE &&
+        roleOf(assignment)?.parentSystemRole === SystemRole.DEPT_MANAGER,
+    );
+    if (!user || !active) {
+      this.fail('The new line manager must be an active Line Manager');
+    }
+    return { userId, email: user!.email };
   }
 
   /**
@@ -263,6 +381,9 @@ export class HeadOfDepartmentService {
         userId!,
         String(department._id),
       );
+    }
+    for (const { fromId, to } of plan.handovers) {
+      await this.employees.moveReports(fromId, to, organizationId);
     }
     for (const { userId, role } of plan.replacements) {
       await this.setRole(organizationId, userId, role);
@@ -316,8 +437,8 @@ export class HeadOfDepartmentService {
       isCompanyAdmin: true,
     });
 
-    // People can report to a Line Manager or an HOD, so moving between the two
-    // keeps their reports.
+    // Someone becoming HOD has already handed their reports over, and an HOD
+    // from before that rule keeps theirs when they become a Line Manager.
     const keepsReports =
       SUPERVISING.includes(role.parentSystemRole) &&
       changed.every((assignment) =>
@@ -333,7 +454,7 @@ export class HeadOfDepartmentService {
    * Changes or removes the HOD of one department.
    *
    * @throws {400} The person is not in the department, or the old HOD's new
-   * role is missing
+   * role or the direct reports' new line manager is missing
    */
   async changeHead(
     organizationId: string,
@@ -341,6 +462,7 @@ export class HeadOfDepartmentService {
     headId: string | null,
     previousHeadNewRoleId: string | undefined,
     actorId?: string,
+    newLineManagerId?: string,
   ): Promise<() => Promise<void>> {
     const previous = await this.currentHead(organizationId, department);
     if (previous === headId) {
@@ -398,6 +520,7 @@ export class HeadOfDepartmentService {
       [candidate!],
       previous ? [{ userId: previous, newRoleId: previousHeadNewRoleId! }] : [],
       actorId,
+      newLineManagerId ? [{ userId: headId, newLineManagerId }] : [],
     );
     return async () => {
       await this.applyHeads(organizationId, plan);

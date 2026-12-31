@@ -12,6 +12,7 @@ import { EmployeeRepository } from '../../../core_hr/employee/repository/employe
 import { AuthUtility } from '../../auth/auth.utility';
 import { EmailService } from '../../../../email/email.service';
 import { AdminStatus } from '../access-control/enum/admin-status.enum';
+import { getConnectionToken } from '@nestjs/mongoose';
 import { HeadOfDepartmentService } from '../access-control/head-of-department.service';
 import { OrganizationDepartmentRepository } from '../../../core_hr/organization/repository/organization-department.repository';
 import { SettingsDomainAccessControlService } from './settings.domain.access-control.service';
@@ -131,6 +132,7 @@ describe('SettingsDomainAccessControlService company admin', () => {
       findEmailsByOrganizationJobTitleCodes: jest.fn(),
       findByOrganizationEmails: jest.fn(),
       findOne: jest.fn(),
+      countReports: jest.fn<AnyPromiseFn>().mockResolvedValue(new Map()),
     };
     departmentRepository = {
       findByCode: jest.fn<AnyPromiseFn>().mockResolvedValue(null),
@@ -168,6 +170,10 @@ describe('SettingsDomainAccessControlService company admin', () => {
         { provide: JobTitleRepository, useValue: jobTitleRepository },
         { provide: EmployeeRepository, useValue: employeeRepository },
         HeadOfDepartmentService,
+        {
+          provide: getConnectionToken(),
+          useValue: { transaction: (work: () => Promise<void>) => work() },
+        },
         {
           provide: OrganizationDepartmentRepository,
           useValue: departmentRepository,

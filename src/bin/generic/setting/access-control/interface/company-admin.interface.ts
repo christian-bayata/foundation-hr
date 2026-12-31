@@ -63,6 +63,8 @@ export interface CompanyAdminRow {
   status: AdminStatus;
   role: CompanyAdminRoleView | null;
   jobTitle: string | null;
+  /** People with this admin as `supervisorId`, pending invites included. */
+  directReportsCount: number;
   isBillingContact: boolean;
   isAuthorizedRepresentative: boolean;
   systemSettings: boolean;

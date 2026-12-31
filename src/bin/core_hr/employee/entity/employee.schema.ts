@@ -22,9 +22,7 @@ import {
   RefreshTokenEntry,
   TwoFactorSettings,
 } from '../../../generic/auth/interface/auth.interface';
-import {
-  DueDate,
-} from '../../../generic/setting/employee-profiles/enum/employee-profile.enum';
+import { DueDate } from '../../../generic/setting/employee-profiles/enum/employee-profile.enum';
 
 export type EmployeeDocument = Employee & Document;
 
@@ -163,6 +161,9 @@ export const PensionDetailsSchema =
 export class TaxDetails {
   @Prop({ type: String, trim: true, default: null })
   tin: string | null;
+
+  @Prop({ type: String, trim: true, default: null })
+  taxJurisdiction: string | null;
 
   @Prop({ type: String, trim: true, default: null })
   stateOfResidence: string | null;
@@ -307,7 +308,11 @@ export class ContractDetails {
   @Prop({ type: Date, required: true })
   contractDate: Date;
 
-  @Prop({ type: String, enum: Object.values(ContractInvoicing), required: true })
+  @Prop({
+    type: String,
+    enum: Object.values(ContractInvoicing),
+    required: true,
+  })
   invoicing: ContractInvoicing;
 
   @Prop({ type: String, enum: Object.values(ContractOption), required: true })
@@ -332,7 +337,8 @@ export class ContractDetails {
   contractFeeCurrency: string;
 }
 
-export const ContractDetailsSchema = SchemaFactory.createForClass(ContractDetails);
+export const ContractDetailsSchema =
+  SchemaFactory.createForClass(ContractDetails);
 
 export type ContractDetailsInput = Partial<
   Omit<ContractDetails, 'contractDate' | 'finalContract'>
@@ -488,8 +494,9 @@ export class Employee {
   @Prop({ type: PersonalDetailsSchema, default: null })
   personalDetails: PersonalDetails | null;
 
-  @Prop({ type: String, default: null })
-  personalEmail: HomeAddress | null;
+  /** For records only; everything the app sends goes to `email`. */
+  @Prop({ type: String, trim: true, default: null })
+  personalEmail: string | null;
 
   @Prop({ type: HomeAddressSchema, default: null })
   homeAddress: HomeAddress | null;

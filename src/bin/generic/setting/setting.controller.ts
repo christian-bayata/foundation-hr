@@ -144,6 +144,7 @@ export class SettingController {
       roleId,
       moveAdminsToRoleDto.userIds,
       moveAdminsToRoleDto.replacedHeads,
+      moveAdminsToRoleDto.newLineManagers,
     );
     return AppResponse.success('Role updated successfully', 200, data);
   }

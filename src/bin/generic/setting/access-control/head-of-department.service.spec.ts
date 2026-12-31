@@ -35,10 +35,14 @@ const roleById = (roleId: unknown) =>
 
 describe('HeadOfDepartmentService', () => {
   let service: HeadOfDepartmentService;
+  let transaction: (work: () => Promise<void>) => Promise<void>;
   let held: Record<string, string>;
+  let suspended: string[];
   let departments: any[];
   let users: any[];
   let supervisorCleared: string[];
+  let reports: Record<string, number>;
+  let handedOver: [string, string][];
 
   const head = (code: string) =>
     departments.find((item) => item.code === code).headOfDepartmentId;
@@ -47,12 +51,14 @@ describe('HeadOfDepartmentService', () => {
     userIds: string[],
     replacedHeads: any[] = [],
     actorId = HR,
+    newLineManagers: any[] = [],
   ) => {
     const plan = await service.planHeads(
       ORG,
       await service.candidates(ORG, userIds),
       replacedHeads,
       actorId,
+      newLineManagers,
     );
     await service.applyHeads(ORG, plan);
     for (const userId of userIds) {
@@ -61,6 +67,8 @@ describe('HeadOfDepartmentService', () => {
   };
 
   beforeEach(() => {
+    suspended = [];
+    transaction = (work) => work();
     held = {
       [ADA]: LINE_ROLE,
       [BEN]: LINE_ROLE,
@@ -69,6 +77,8 @@ describe('HeadOfDepartmentService', () => {
       [TEMI]: OWNER_ROLE,
     };
     supervisorCleared = [];
+    reports = {};
+    handedOver = [];
     departments = [
       { _id: 'd1', code: 'ENG', name: 'Engineering', headOfDepartmentId: null },
       { _id: 'd2', code: 'SAL', name: 'Sales', headOfDepartmentId: null },
@@ -112,7 +122,14 @@ describe('HeadOfDepartmentService', () => {
       {
         findByUserAndOrganization: async (userId: string) =>
           held[userId]
-            ? [{ _id: userId, userId, roleId: roleById(held[userId]) }]
+            ? [
+                {
+                  _id: userId,
+                  userId,
+                  status: suspended.includes(userId) ? 'suspended' : 'active',
+                  roleId: roleById(held[userId]),
+                },
+              ]
             : [],
         updateById: async (userId: string, data: any) => {
           held[userId] = String(data.roleId);
@@ -134,8 +151,13 @@ describe('HeadOfDepartmentService', () => {
         clearSupervisor: async (userId: string) => {
           supervisorCleared.push(userId);
         },
+        countReports: async () => new Map(Object.entries(reports)),
+        moveReports: async (from: string, to: { userId: string }) => {
+          handedOver.push([from, to.userId]);
+        },
       } as any,
       { isOwner: async (_o: string, userId: string) => userId === TEMI } as any,
+      { transaction: (work: () => Promise<void>) => transaction(work) } as any,
     );
   });
 
@@ -219,11 +241,104 @@ describe('HeadOfDepartmentService', () => {
     expect([head('ENG'), head('SAL')]).toEqual([BEN, null]);
   });
 
+  describe('direct reports of someone becoming HOD', () => {
+    const to = (newLineManagerId: string) => [
+      { userId: ADA, newLineManagerId },
+    ];
+
+    beforeEach(() => {
+      reports = { [ADA]: 2 };
+    });
+
+    it('go to the new line manager', async () => {
+      await appoint([ADA], [], HR, to(CLEO));
+
+      expect(handedOver).toEqual([[ADA, CLEO]]);
+      expect(supervisorCleared).toEqual([]);
+      expect(head('ENG')).toBe(ADA);
+    });
+
+    it('stop the change when nobody was chosen', async () => {
+      await expect(appoint([ADA])).rejects.toMatchObject({
+        status: 400,
+        code: 'NEW_LINE_MANAGER_REQUIRED',
+        data: {
+          people: [{ userId: ADA, name: 'Ada Obi', directReportsCount: 2 }],
+        },
+      });
+      expect([head('ENG'), held[ADA]]).toEqual([null, LINE_ROLE]);
+    });
+
+    it.each([
+      ['another role', HR],
+      ['an unknown person', id(99)],
+      ['the same person', ADA],
+    ])('refuse %s as line manager', async (_label, userId) => {
+      await expect(appoint([ADA], [], HR, to(userId))).rejects.toMatchObject({
+        status: 400,
+      });
+      expect(head('ENG')).toBeNull();
+    });
+
+    it('refuse a suspended line manager, or one becoming HOD too', async () => {
+      await expect(
+        appoint([ADA, CLEO], [], HR, to(CLEO)),
+      ).rejects.toMatchObject({ status: 400 });
+      suspended = [CLEO];
+      await expect(appoint([ADA], [], HR, to(CLEO))).rejects.toMatchObject({
+        status: 400,
+      });
+      expect(handedOver).toEqual([]);
+    });
+  });
+
+  it('runs the writes without a transaction only where there are none', async () => {
+    for (const message of [
+      'Transaction numbers are only allowed on a replica set member or mongos',
+      'This MongoDB deployment does not support retryable writes. Please add retryWrites=false to your connection string.',
+    ]) {
+      transaction = async () => {
+        throw new Error(message);
+      };
+      await expect(service.atomically(async () => 'done')).resolves.toBe(
+        'done',
+      );
+    }
+
+    transaction = async () => {
+      throw new Error('write failed');
+    };
+    await expect(service.atomically(async () => 'done')).rejects.toThrow(
+      'write failed',
+    );
+  });
+
   describe('changeHead', () => {
-    const change = async (to: string | null, newRole?: string, actor = HR) =>
+    const change = async (
+      to: string | null,
+      newRole?: string,
+      actor = HR,
+      newLineManagerId?: string,
+    ) =>
       (
-        await service.changeHead(ORG, { ...departments[0] }, to, newRole, actor)
+        await service.changeHead(
+          ORG,
+          { ...departments[0] },
+          to,
+          newRole,
+          actor,
+          newLineManagerId,
+        )
       )();
+
+    it('hands over the direct reports of the new HOD', async () => {
+      reports = { [ADA]: 1 };
+      await expect(change(ADA)).rejects.toMatchObject({
+        code: 'NEW_LINE_MANAGER_REQUIRED',
+      });
+      await change(ADA, undefined, HR, CLEO);
+      expect([head('ENG'), handedOver]).toEqual([ADA, [[ADA, CLEO]]]);
+    });
 
     it('sets, replaces and removes the HOD', async () => {
       await change(ADA);

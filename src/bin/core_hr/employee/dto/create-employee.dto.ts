@@ -8,6 +8,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { ReplacedHeadDto } from '../../../generic/setting/access-control/dto/assign-role.dto';
@@ -92,9 +93,10 @@ export class CreateEmployeeDto {
   @IsString()
   jobTitleCode?: string;
 
-  @IsOptional()
-  @IsString()
-  personalEmail?: string;
+  /** For records only. Null or an empty string clears it. */
+  @ValidateIf((dto) => ![undefined, null, ''].includes(dto.personalEmail))
+  @IsEmail({}, { message: 'Personal email must be a valid email address.' })
+  personalEmail?: string | null;
 
   @IsOptional()
   @IsMongoId({ message: 'Line manager id must be a valid MongoDB ID.' })

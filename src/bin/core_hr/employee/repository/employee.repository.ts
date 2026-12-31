@@ -354,6 +354,53 @@ export class EmployeeRepository {
   }
 
   /**
+   * @Responsibility: Repo to count the people who report to each supervisor.
+   * Invited people may not have an organization until they accept.
+   *
+   * @returns The count by supervisor id; supervisors without reports are absent
+   */
+  async countReports(
+    supervisorIds: string[],
+    organizationId: string,
+  ): Promise<Map<string, number>> {
+    const counts = await this.employeeModel.aggregate<{
+      _id: string;
+      count: number;
+    }>([
+      {
+        $match: {
+          supervisorId: { $in: supervisorIds },
+          organizationId: { $in: [organizationId, null] },
+        },
+      },
+      { $group: { _id: '$supervisorId', count: { $sum: 1 } } },
+    ]);
+    return new Map(counts.map((item) => [item._id, item.count]));
+  }
+
+  /**
+   * @Responsibility: Repo to hand everyone who reports to one supervisor to
+   * another. The new supervisor, if among them, ends up with no supervisor.
+   */
+  async moveReports(
+    fromId: string,
+    to: { userId: string; email: string },
+    organizationId: string,
+  ): Promise<void> {
+    const reports = {
+      supervisorId: fromId,
+      organizationId: { $in: [organizationId, null] },
+    };
+    await this.employeeModel.updateMany(
+      { ...reports, email: to.email },
+      { $set: { supervisorId: null } },
+    );
+    await this.employeeModel.updateMany(reports, {
+      $set: { supervisorId: to.userId },
+    });
+  }
+
+  /**
    * @Responsibility: Repo to build a Mongo filter query from list filters, combining
    * free-text search across name/email/employeeId with exact-match filters
    */

@@ -37,12 +37,6 @@ export interface ListEmployeeFilters {
   onLeaveIds?: string[];
 }
 
-export interface LineManagerSummary {
-  firstName: string | null;
-  lastName: string | null;
-  email: string;
-}
-
 export interface EmployeeDirectoryEntry {
   _id: string;
   firstName: string | null;
@@ -60,8 +54,6 @@ export interface EmployeeDirectoryEntry {
     avatar: string | null;
     avatarUrl: string | null;
   } | null;
-  lineManagerId: string | null;
-  lineManager: LineManagerSummary | null;
   location: string | null;
   status: string;
 }

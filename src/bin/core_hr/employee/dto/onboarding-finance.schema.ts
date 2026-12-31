@@ -26,6 +26,7 @@ const pensionDetailsSchema = Joi.object({
 
 const taxDetailsSchema = Joi.object({
   tin: Joi.string().trim().allow('', null),
+  taxJurisdiction: Joi.string().trim().allow('', null),
   stateOfResidence: Joi.string().trim().allow('', null),
 });
 

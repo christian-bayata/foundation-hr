@@ -20,6 +20,7 @@ import { UserType } from '../../auth/enum/user.enum';
 import {
   HeadOfDepartmentService,
   HeadPlan,
+  NewLineManager,
   ReplacedHead,
 } from '../access-control/head-of-department.service';
 import {
@@ -1311,6 +1312,10 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
           email: user.email,
         },
         role,
+        directReportsCount:
+          (
+            await this.employeeRepository.countReports([userId], organizationId)
+          ).get(userId) ?? 0,
         jobTitleName,
         employeeId: employee ? String(employee._id) : null,
         avatarUrl: user.avatarUrl ?? employee?.avatarUrl ?? null,
@@ -1485,9 +1490,11 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
    * @param roleId - The role to move the admins into
    * @param userIds - The admins' user ids
    * @param replacedHeads - The new role of each HOD being replaced
+   * @param newLineManagers - Who takes over each new HOD's direct reports
    * @returns {Promise<CompanyAdminRow[]>} The updated admin rows
    *
-   * @throws {400} HOD: someone has no department, or two share one
+   * @throws {400} HOD: someone has no department, two share one, or someone's
+   * direct reports have no valid new line manager
    * @throws {403} The role is Owner, or an owner or the actor is being moved
    * @throws {409} HOD: a department has one and `replacedHeads` leaves them out
    * @throws {404} Role not found, or a user is not a company admin
@@ -1498,6 +1505,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
     roleId: string,
     userIds: string[],
     replacedHeads: ReplacedHead[] = [],
+    newLineManagers: NewLineManager[] = [],
   ): Promise<CompanyAdminRow[]> {
     try {
       const role = Types.ObjectId.isValid(roleId)
@@ -1524,6 +1532,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
             await this.heads.candidates(organizationId, ids),
             replacedHeads,
             actorId,
+            newLineManagers,
           )
         : null;
       if (ids.includes(actorId)) {
@@ -1560,16 +1569,19 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
         }),
       );
 
-      if (headPlan) await this.heads.applyHeads(organizationId, headPlan);
-      const updated: UserRoleDocument[] = [];
-      for (const userId of ids) {
-        const assignment = await this.heads.setRole(
-          organizationId,
-          userId,
-          role!,
-        );
-        if (assignment) updated.push(assignment);
-      }
+      const updated = await this.heads.atomically(async () => {
+        if (headPlan) await this.heads.applyHeads(organizationId, headPlan);
+        const moved: UserRoleDocument[] = [];
+        for (const userId of ids) {
+          const assignment = await this.heads.setRole(
+            organizationId,
+            userId,
+            role!,
+          );
+          if (assignment) moved.push(assignment);
+        }
+        return moved;
+      });
 
       this.logger.log(
         `Moved ${updated.length} admin(s) to role "${role!.name}" in org ${organizationId}`,
@@ -1913,11 +1925,15 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
       ),
     ];
 
-    const [users, actors] = await Promise.all([
+    const [users, actors, reports] = await Promise.all([
       this.inviteeUserRepository.findByIds(
         assignments.map((assignment) => assignment.userId),
       ),
       this.inviteeUserRepository.findByIds(actorIds),
+      this.employeeRepository.countReports(
+        assignments.map((assignment) => assignment.userId),
+        organizationIds[0]!,
+      ),
     ]);
 
     const userById = new Map(users.map((user) => [String(user._id), user]));
@@ -1991,6 +2007,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
             }
           : null,
         role: roleFor(assignment),
+        directReportsCount: reports.get(assignment.userId) ?? 0,
         employeeId: employee ? String(employee._id) : null,
         avatarUrl: user?.avatarUrl ?? employee?.avatarUrl ?? null,
         jobTitleName: jobTitleCode
@@ -2049,6 +2066,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
         email: string;
       } | null;
       role: RoleDocument | null;
+      directReportsCount: number;
       jobTitleName: string | null;
       employeeId: string | null;
       avatarUrl?: string | null;
@@ -2098,6 +2116,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
           }
         : null,
       jobTitle: resolved.jobTitleName,
+      directReportsCount: resolved.directReportsCount,
       isBillingContact: assignment.isBillingContact ?? false,
       isAuthorizedRepresentative:
         assignment.isAuthorizedRepresentative ?? false,

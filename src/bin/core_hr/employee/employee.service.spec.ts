@@ -63,7 +63,11 @@ describe('EmployeeService', () => {
     findOnLeaveEmployeeIds: jest.fn<AnyPromiseFn>(async () => []),
   };
 
+  let userRoleRepository: Record<string, jest.Mock<any>>;
   beforeEach(async () => {
+    userRoleRepository = {
+      findByUserAndOrganization: jest.fn<any>().mockResolvedValue([]),
+    };
     jest.clearAllMocks();
 
     employeeRepository = {
@@ -129,7 +133,7 @@ describe('EmployeeService', () => {
         },
         {
           provide: UserRoleRepository,
-          useValue: { findByUserAndOrganization: async () => [] },
+          useValue: userRoleRepository,
         },
         { provide: NotificationService, useValue: notificationService },
         {
@@ -283,7 +287,6 @@ describe('EmployeeService', () => {
       expect(result).toEqual({
         _id: INVITE_ID,
         supervisor: null,
-        lineManager: null,
         lastPromotionDate: null,
       });
     });
@@ -301,34 +304,16 @@ describe('EmployeeService', () => {
       expect(result).not.toHaveProperty('resetToken');
     });
 
-    it('returns the line manager name and email', async () => {
-      const MANAGER_ID = '64f1b2c3d4e5f678901234ad';
-      employeeRepository.findById.mockImplementation((id: string) =>
-        Promise.resolve(
-          id === MANAGER_ID
-            ? {
-                _id: MANAGER_ID,
-                firstName: 'Ada',
-                lastName: 'Obi',
-                email: 'ada@example.com',
-                salary: 900000,
-                organizationId: 'org123',
-              }
-            : {
-                _id: INVITE_ID,
-                lineManagerId: MANAGER_ID,
-                organizationId: 'org123',
-              },
-        ),
-      );
+    it('leaves out the unused line manager fields', async () => {
+      employeeRepository.findById.mockResolvedValue({
+        _id: INVITE_ID,
+        lineManagerId: '64f1b2c3d4e5f678901234ad',
+      });
 
       const result: any = await service.getEmployee(INVITE_ID);
 
-      expect(result.lineManager).toEqual({
-        firstName: 'Ada',
-        lastName: 'Obi',
-        email: 'ada@example.com',
-      });
+      expect(result).not.toHaveProperty('lineManagerId');
+      expect(result).not.toHaveProperty('lineManager');
     });
 
     it('resolves the supervisor from the admin user record', async () => {
@@ -353,20 +338,6 @@ describe('EmployeeService', () => {
         avatar: null,
         avatarUrl: null,
       });
-    });
-
-    it('hides a line manager from another organization', async () => {
-      employeeRepository.findById.mockImplementation((id: string) =>
-        Promise.resolve(
-          id === INVITE_ID
-            ? { _id: id, lineManagerId: 'other', organizationId: 'org123' }
-            : { _id: id, email: 'x@other.com', organizationId: 'org999' },
-        ),
-      );
-
-      const result: any = await service.getEmployee(INVITE_ID);
-
-      expect(result.lineManager).toBeNull();
     });
 
     it('throws 404 when not found', async () => {
@@ -533,38 +504,88 @@ describe('EmployeeService', () => {
         { salaryCurrency: 'USD' },
       ]) {
         await expect(
-          service.updateEmployeeDetails(INVITE_ID, change as any, {
-            userId: ADMIN_ID,
-            adminUserId: ADMIN_ID,
-            email: 'a@b.com',
-          } as any),
+          service.updateEmployeeDetails(
+            INVITE_ID,
+            change as any,
+            {
+              userId: ADMIN_ID,
+              adminUserId: ADMIN_ID,
+              email: 'a@b.com',
+            } as any,
+          ),
         ).rejects.toMatchObject({ status: 400 });
       }
       expect(employeeRepository.updateById).not.toHaveBeenCalled();
     });
 
+    it("refuses an HOD as someone's line manager", async () => {
+      employeeRepository.findOne.mockResolvedValue(
+        asDocument({ _id: INVITE_ID, organizationId: 'org123' }),
+      );
+      userRoleRepository.findByUserAndOrganization.mockResolvedValue([
+        {
+          status: 'active',
+          roleId: {
+            isSystemRole: true,
+            parentSystemRole: 'head_of_department',
+          },
+        },
+      ]);
+
+      await expect(
+        service.updateEmployeeDetails(
+          INVITE_ID,
+          { supervisorId: '64f1b2c3d4e5f678901234ad' } as any,
+          { userId: 'a', adminUserId: 'a', organizationId: 'org123' } as any,
+        ),
+      ).rejects.toMatchObject({ status: 400 });
+      expect(employeeRepository.updateById).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['ada@example.com', 'ada@example.com'],
+      [null, null],
+      ['', null],
+    ])('saves personal email %p as %p', async (personalEmail, saved) => {
+      employeeRepository.findOne.mockResolvedValue(
+        asDocument({ _id: INVITE_ID }),
+      );
+
+      await service.updateEmployeeDetails(
+        INVITE_ID,
+        { personalEmail } as any,
+        user,
+      );
+
+      expect(employeeRepository.updateById).toHaveBeenCalledWith(INVITE_ID, {
+        personalEmail: saved,
+      });
+    });
+
     it('merges nested profile sections and replaces contacts', async () => {
-      employeeRepository.findOne.mockResolvedValue(asDocument({
-        _id: INVITE_ID,
-        status: EmployeeStatus.ACTIVE,
-        personalDetails: {
-          phone: '08012345678',
-          dateOfBirth: null,
-          nationality: 'Nigerian',
-        },
-        homeAddress: {
-          address: '1 Marina Road',
-          country: 'Ghana',
-          state: 'Accra',
-        },
-        academicInfo: null,
-        financeInformation: {
-          bankDetails: { bank: 'GTBank', accountNumber: '123' },
-          pensionDetails: null,
-          taxDetails: { tin: 'TIN-1' },
-        },
-        contacts: [{ type: 'guarantor', fullName: 'Old Contact' }],
-      }));
+      employeeRepository.findOne.mockResolvedValue(
+        asDocument({
+          _id: INVITE_ID,
+          status: EmployeeStatus.ACTIVE,
+          personalDetails: {
+            phone: '08012345678',
+            dateOfBirth: null,
+            nationality: 'Nigerian',
+          },
+          homeAddress: {
+            address: '1 Marina Road',
+            country: 'Ghana',
+            state: 'Accra',
+          },
+          academicInfo: null,
+          financeInformation: {
+            bankDetails: { bank: 'GTBank', accountNumber: '123' },
+            pensionDetails: null,
+            taxDetails: { tin: 'TIN-1' },
+          },
+          contacts: [{ type: 'guarantor', fullName: 'Old Contact' }],
+        }),
+      );
       employeeRepository.updateById.mockResolvedValue({ _id: INVITE_ID });
 
       await service.updateEmployeeDetails(
@@ -580,7 +601,7 @@ describe('EmployeeService', () => {
           academicInfo: { institution: 'University of Lagos' },
           financeInformation: {
             bankDetails: { accountNumber: '456' },
-            taxDetails: { stateOfResidence: 'Lagos' },
+            taxDetails: { stateOfResidence: 'Lagos', taxJurisdiction: 'State' },
           },
           contacts: [
             {
@@ -613,7 +634,11 @@ describe('EmployeeService', () => {
       expect(update.financeInformation).toEqual({
         bankDetails: { bank: 'GTBank', accountNumber: '456' },
         pensionDetails: null,
-        taxDetails: { tin: 'TIN-1', stateOfResidence: 'Lagos' },
+        taxDetails: {
+          tin: 'TIN-1',
+          stateOfResidence: 'Lagos',
+          taxJurisdiction: 'State',
+        },
       });
       expect(update.contacts).toEqual([
         {
@@ -625,11 +650,13 @@ describe('EmployeeService', () => {
     });
 
     it('only updates scalar fields when no profile section is supplied', async () => {
-      employeeRepository.findOne.mockResolvedValue(asDocument({
-        _id: INVITE_ID,
-        status: EmployeeStatus.ACTIVE,
-        personalDetails: { phone: '08012345678' },
-      }));
+      employeeRepository.findOne.mockResolvedValue(
+        asDocument({
+          _id: INVITE_ID,
+          status: EmployeeStatus.ACTIVE,
+          personalDetails: { phone: '08012345678' },
+        }),
+      );
       employeeRepository.updateById.mockResolvedValue({ _id: INVITE_ID });
 
       await service.updateEmployeeDetails(
@@ -644,12 +671,14 @@ describe('EmployeeService', () => {
     });
 
     it('updates finance information and replaces documents', async () => {
-      employeeRepository.findOne.mockResolvedValue(asDocument({
-        _id: INVITE_ID,
-        status: EmployeeStatus.ACTIVE,
-        financeInformation: null,
-        documents: [],
-      }));
+      employeeRepository.findOne.mockResolvedValue(
+        asDocument({
+          _id: INVITE_ID,
+          status: EmployeeStatus.ACTIVE,
+          financeInformation: null,
+          documents: [],
+        }),
+      );
       employeeRepository.updateById.mockResolvedValue({ _id: INVITE_ID });
 
       await service.updateEmployeeDetails(
@@ -778,7 +807,9 @@ describe('EmployeeService', () => {
 
     it('throws when the employee does not exist', async () => {
       employeeRepository.findById.mockResolvedValue(null);
-      await expect(service.initializeOnboarding('emp1', 'org1')).rejects.toThrow();
+      await expect(
+        service.initializeOnboarding('emp1', 'org1'),
+      ).rejects.toThrow();
     });
   });
 
@@ -1956,7 +1987,7 @@ describe('EmployeeService', () => {
 
       expect(employeeRepository.findByOrganization).toHaveBeenCalledWith(
         ORG_ID,
-        '_id firstName lastName employeeUniqueId avatarUrl departmentCode jobTitleCode supervisorId lineManagerId',
+        '_id firstName lastName employeeUniqueId avatarUrl departmentCode jobTitleCode supervisorId',
         [EmployeeStatus.PENDING],
       );
       expect(result.map((e: any) => [e._id, e.supervisorId])).toEqual([
@@ -2058,7 +2089,10 @@ describe('EmployeeService', () => {
     });
 
     it('keeps pending employees out of the directory unless asked for', async () => {
-      employeeRepository.paginatedQuery.mockResolvedValue({ items: [], total: 0 });
+      employeeRepository.paginatedQuery.mockResolvedValue({
+        items: [],
+        total: 0,
+      });
 
       await service.listEmployeeDirectory({ organizationId: 'org' });
       expect(employeeRepository.paginatedQuery.mock.calls[0][0]).toMatchObject({
@@ -2076,7 +2110,10 @@ describe('EmployeeService', () => {
     });
 
     it('lists pending employees on the company list when filtered', async () => {
-      employeeRepository.paginatedQuery.mockResolvedValue({ items: [], total: 0 });
+      employeeRepository.paginatedQuery.mockResolvedValue({
+        items: [],
+        total: 0,
+      });
 
       await service.listEmployees({
         organizationId: 'org',

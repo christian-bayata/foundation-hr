@@ -2,6 +2,7 @@ import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { MssScopeMiddleware } from './common/mss/mss-scope.middleware';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { MongooseModule } from '@nestjs/mongoose';
+import mongoose from 'mongoose';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { AppController } from './app.controller';
@@ -23,6 +24,10 @@ import { FileUploadModule } from './file-upload/file-upload.module';
 import { EventModule } from './event/event.module';
 import { HttpExceptionFilter } from './common';
 import { PerformanceModule } from './bin/performance_mgt/performance.module';
+
+// Everything done inside `connection.transaction()` joins that transaction
+// without passing a session to each repository call.
+mongoose.set('transactionAsyncLocalStorage', true);
 
 // export const { ObserveModule, ObserveInstrument } = createObserveModule();
 

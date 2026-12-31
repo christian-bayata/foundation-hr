@@ -58,6 +58,10 @@ export class TaxDetailsDto {
 
   @IsOptional()
   @IsString()
+  taxJurisdiction?: string | null;
+
+  @IsOptional()
+  @IsString()
   stateOfResidence?: string;
 }
 

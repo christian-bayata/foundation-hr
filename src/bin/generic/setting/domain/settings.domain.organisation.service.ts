@@ -2913,7 +2913,8 @@ export class SettingsDomainOrganisationService {
       }
 
       // Picked field by field: the request body is not whitelisted.
-      const { headOfDepartmentId, previousHeadNewRoleId } = updateDepartmentDto;
+      const { headOfDepartmentId, previousHeadNewRoleId, newLineManagerId } =
+        updateDepartmentDto;
       const fields = { name: updateDepartmentDto.name };
       const parentCode =
         updateDepartmentDto.parentDepartmentId !== undefined
@@ -2965,26 +2966,27 @@ export class SettingsDomainOrganisationService {
       }
 
       // Everything is checked by now, so a refusal changes nothing.
-      if (headOfDepartmentId !== undefined) {
-        const applyHead = await this.heads.changeHead(
-          organizationId,
-          department!,
-          headOfDepartmentId || null,
-          previousHeadNewRoleId,
-          actorId,
-        );
-        await applyHead();
-      }
-
-      if (Object.keys(update).length > 0) {
-        await this.organizationDepartmentRepository.updateOrgDept(
-          {
-            organizationId,
-            code,
-          },
-          update,
-        );
-      }
+      const applyHead =
+        headOfDepartmentId !== undefined
+          ? await this.heads.changeHead(
+              organizationId,
+              department!,
+              headOfDepartmentId || null,
+              previousHeadNewRoleId,
+              actorId,
+              newLineManagerId,
+            )
+          : null;
+      const save = async () => {
+        if (applyHead) await applyHead();
+        if (Object.keys(update).length > 0) {
+          await this.organizationDepartmentRepository.updateOrgDept(
+            { organizationId, code },
+            update,
+          );
+        }
+      };
+      await (applyHead ? this.heads.atomically(save) : save());
 
       this.logger.log(`Updated department ${code} for org ${organizationId}`);
       return 'Updated department';

@@ -43,7 +43,6 @@ import {
   ListEmployeeFilters,
   ListEmployeeQuery,
   EmployeeDirectoryEntry,
-  LineManagerSummary,
   PaginatedResult,
 } from './interface/employee.interface';
 import { EmployeeUtility } from './repository/employee.utility';
@@ -82,6 +81,7 @@ import { SettingsDomainOrganisationService } from '../../generic/setting/domain/
 import { AuditLogService } from '../../generic/audit-log/audit-log.service';
 import { clientIp } from '../../generic/audit-log/audit-log.middleware';
 import { PermissionModule } from '../../generic/auth/enum/module.enum';
+import { isHeadRole } from '../../generic/setting/access-control/head-of-department.service';
 import { createEmployeeSchema } from './dto/create-employee.schema';
 import type { IRequest } from '../../../common';
 
@@ -103,6 +103,7 @@ const LIST_HIDDEN_FIELDS = [
   'academicInfo',
   'salary',
   'salaryCurrency',
+  'lineManagerId',
 ];
 
 /** The fields the employee directory can be sorted on. */
@@ -377,6 +378,7 @@ export class EmployeeService {
       const {
         refreshTokens: _refreshTokens,
         resetToken: _resetToken,
+        lineManagerId: _lineManagerId,
         ...profile
       } = (employee.toObject ? employee.toObject() : { ...employee }) as Record<
         string,
@@ -392,7 +394,6 @@ export class EmployeeService {
           onLeave,
         ),
         supervisor: await this.resolveSupervisor(employee),
-        lineManager: await this.resolveLineManager(employee),
         lastPromotionDate: await this.employeeChangeService.lastPromotionDate(
           String(employee._id),
         ),
@@ -469,9 +470,7 @@ export class EmployeeService {
    * @param employee - The employee whose supervisor to resolve
    * @returns {Promise<{ id: string; name: string; avatar: string | null; avatarUrl: string | null } | null>}
    */
-  private async resolveSupervisor(
-    employee: EmployeeDocument,
-  ): Promise<{
+  private async resolveSupervisor(employee: EmployeeDocument): Promise<{
     id: string;
     name: string;
     avatar: string | null;
@@ -502,9 +501,10 @@ export class EmployeeService {
 
   /**
    * @Responsibility: Check that a supervisor being assigned is an admin of the
-   * organization (holds an active role there), so Line Managers, HODs and other
-   * admins can all supervise. A blank value clears the assignment.
+   * organization (holds an active role there) and not an HOD. A blank value
+   * clears the assignment.
    *
+   * @throws {400} They are an HOD
    * @throws {404} Supervisor not found
    */
   private async assertSupervisor(
@@ -519,6 +519,16 @@ export class EmployeeService {
           organizationId,
         )
       : [];
+    if (
+      assignments.some(({ roleId }) =>
+        isHeadRole(roleId as unknown as RoleDocument | null),
+      )
+    ) {
+      AppResponse.error({
+        message: "An HOD can't be anyone's line manager",
+        status: HttpStatus.BAD_REQUEST,
+      });
+    }
     const isAdmin = assignments.filter(grantsAccess).length > 0;
 
     if (!isAdmin) {
@@ -527,35 +537,6 @@ export class EmployeeService {
         status: HttpStatus.NOT_FOUND,
       });
     }
-  }
-
-  /**
-   * @Responsibility: The name and email of an employee's line manager. Null
-   * when none is assigned or the record is missing or in another organization.
-   */
-  private async resolveLineManager(
-    employee: EmployeeDocument,
-  ): Promise<LineManagerSummary | null> {
-    if (!employee.lineManagerId) return null;
-
-    const manager = await this.employeeRepository.findById(
-      employee.lineManagerId,
-    );
-    // A draft gets its organization only when the invite is accepted; its line
-    // manager was already checked against the admin's organization.
-    if (
-      !manager ||
-      (employee.organizationId &&
-        manager.organizationId !== employee.organizationId)
-    ) {
-      return null;
-    }
-
-    return {
-      firstName: manager.firstName ?? null,
-      lastName: manager.lastName ?? null,
-      email: manager.email,
-    };
   }
 
   /**
@@ -590,7 +571,7 @@ export class EmployeeService {
 
   /**
    * @Responsibility: Enrich a single employee document returned by the list
-   * endpoint with its supervisor and line manager.
+   * endpoint with its supervisor.
    * Returns null supervisor when none is assigned or not found.
    *
    * @param employee - The employee document to enrich
@@ -603,7 +584,6 @@ export class EmployeeService {
     return {
       ...obj,
       supervisor: await this.resolveSupervisor(employee),
-      lineManager: await this.resolveLineManager(employee),
     };
   }
 
@@ -1478,11 +1458,7 @@ export class EmployeeService {
     try {
       const employee = await this.resolveOnboardingEmployee(email);
 
-      return {
-        ...this.buildOnboardingPayload(employee),
-        lineManagerId: employee.lineManagerId ?? null,
-        lineManager: await this.resolveLineManager(employee),
-      };
+      return this.buildOnboardingPayload(employee);
     } catch (error: any) {
       error.location = `EmployeeServices.${this.getOnboarding.name} method`;
       AppResponse.error(error);
@@ -1653,11 +1629,7 @@ export class EmployeeService {
         update,
       );
 
-      return {
-        ...this.buildOnboardingPayload(saved ?? employee),
-        lineManagerId: employee.lineManagerId ?? null,
-        lineManager: await this.resolveLineManager(employee),
-      };
+      return this.buildOnboardingPayload(saved ?? employee);
     } catch (error: any) {
       error.location = `EmployeeServices.${this.updateOwnPersonalInfo.name} method`;
       AppResponse.error(error);
@@ -2114,6 +2086,7 @@ export class EmployeeService {
       lastName: employee.lastName ?? null,
       middleName: employee.middleName ?? null,
       email: employee.email,
+      personalEmail: employee.personalEmail ?? null,
       employeeType: employee.employeeType ?? null,
       employmentDate: employee.employmentDate ?? null,
       personalDetails: employee.personalDetails ?? null,
@@ -2294,6 +2267,7 @@ export class EmployeeService {
     pickString('lastName', dto.lastName);
     pickString('middleName', dto.middleName);
     pickString('employeeId', dto.employeeId);
+    pickString('personalEmail', dto.personalEmail);
     pickString('contractDuration', dto.contractDuration);
     pickString('jobType', dto.jobType);
     pickString('workMode', dto.workMode);
@@ -2675,8 +2649,6 @@ export class EmployeeService {
         jobTitleCode: employee.jobTitleCode ?? null,
         supervisorId: employee.supervisorId ?? null,
         supervisor: employee.supervisor ?? null,
-        lineManagerId: employee.lineManagerId ?? null,
-        lineManager: employee.lineManager ?? null,
         location: employee.location ?? null,
         status: employee.status,
       })),
@@ -2698,7 +2670,7 @@ export class EmployeeService {
       const employees = await MssContext.filterEmployees(
         await this.employeeRepository.findByOrganization(
           organizationId,
-          '_id firstName lastName employeeUniqueId avatarUrl departmentCode jobTitleCode supervisorId lineManagerId',
+          '_id firstName lastName employeeUniqueId avatarUrl departmentCode jobTitleCode supervisorId',
           [EmployeeStatus.PENDING],
         ),
       );
@@ -2714,7 +2686,6 @@ export class EmployeeService {
           departmentCode: obj.departmentCode ?? null,
           jobTitleCode: obj.jobTitleCode ?? null,
           supervisorId: obj.supervisorId ?? null,
-          lineManagerId: obj.lineManagerId ?? null,
         };
       });
     } catch (error: any) {

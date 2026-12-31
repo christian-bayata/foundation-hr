@@ -48,6 +48,15 @@ export class ReplacedHeadDto {
   newRoleId: string;
 }
 
+/** Who takes over the direct reports of someone becoming HOD. */
+export class NewLineManagerDto {
+  @IsMongoId({ message: 'User ID must be a valid MongoDB ID.' })
+  userId: string;
+
+  @IsMongoId({ message: 'New line manager ID must be a valid MongoDB ID.' })
+  newLineManagerId: string;
+}
+
 export class MoveAdminsToRoleDto {
   @IsArray({ message: 'User IDs must be an array.' })
   @ArrayNotEmpty({ message: 'At least one user ID is required.' })
@@ -63,4 +72,11 @@ export class MoveAdminsToRoleDto {
   @ValidateNested({ each: true })
   @Type(() => ReplacedHeadDto)
   replacedHeads?: ReplacedHeadDto[];
+
+  /** Needed for each new HOD who has direct reports. */
+  @IsOptional()
+  @IsArray({ message: 'New line managers must be an array.' })
+  @ValidateNested({ each: true })
+  @Type(() => NewLineManagerDto)
+  newLineManagers?: NewLineManagerDto[];
 }

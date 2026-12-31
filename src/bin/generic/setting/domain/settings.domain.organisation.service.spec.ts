@@ -135,6 +135,7 @@ describe('SettingsDomainOrganisationService', () => {
       findByIds: jest.fn<AnyPromiseFn>().mockResolvedValue([]),
     };
     heads = {
+      atomically: jest.fn<any>((work: () => Promise<unknown>) => work()),
       changeHead: jest.fn<AnyPromiseFn>().mockResolvedValue(async () => {}),
       currentHead: jest.fn<AnyPromiseFn>().mockResolvedValue(null),
     };
@@ -956,6 +957,7 @@ describe('SettingsDomainOrganisationService', () => {
         DIRECTOR_ID,
         undefined,
         undefined,
+        undefined,
       );
       expect(
         organizationDepartmentRepository.updateOrgDept,
@@ -996,6 +998,7 @@ describe('SettingsDomainOrganisationService', () => {
         ORG_ID,
         expect.objectContaining({ headOfDepartmentId: DIRECTOR_ID }),
         null,
+        undefined,
         undefined,
         undefined,
       );

@@ -28,6 +28,11 @@ export class UpdateDepartmentDto {
   @IsOptional()
   previousHeadNewRoleId?: string;
 
+  /** Who takes over the new HOD's direct reports, if they have any. */
+  @IsMongoId({ message: 'New line manager ID must be a valid MongoDB ID.' })
+  @IsOptional()
+  newLineManagerId?: string;
+
   /** The parent department's id. */
   @IsString()
   @IsOptional()
