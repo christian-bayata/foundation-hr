@@ -1213,7 +1213,10 @@ describe('SettingsDomainAccessControlService company admin', () => {
         }),
       ]);
 
-      const hrUser = user({ _id: oid('64f1b2c3d4e5f6789010a001') });
+      const hrUser = user({
+        _id: oid('64f1b2c3d4e5f6789010a001'),
+        avatarUrl: 'https://cdn/own.png',
+      });
       const ownerUser = user({
         _id: oid('64f1b2c3d4e5f6789010a002'),
         firstName: 'Ada',
@@ -1242,6 +1245,7 @@ describe('SettingsDomainAccessControlService company admin', () => {
           firstName: 'Jobi',
           lastName: 'Olusayo',
           email: 'olusayo@foundation.com',
+          avatarUrl: 'https://cdn/own.png',
         },
       ]);
       expect(result[1].users).toEqual([
@@ -1250,8 +1254,29 @@ describe('SettingsDomainAccessControlService company admin', () => {
           firstName: 'Ada',
           lastName: 'Obi',
           email: 'ada@foundation.com',
+          avatarUrl: null,
         },
       ]);
+    });
+
+    it("falls back to the employee record's picture", async () => {
+      roleRepository.findByOrganization.mockResolvedValue([roleDoc()]);
+      const hrUser = user({ _id: oid('64f1b2c3d4e5f6789010a001') });
+      userRoleRepository.findByOrganization.mockResolvedValue([
+        assignment({ roleId: oid(HR_ROLE_ID), userId: String(hrUser._id) }),
+      ]);
+      inviteeUserRepository.findByIds.mockResolvedValue([hrUser]);
+      employeeRepository.findByOrganizationEmails.mockResolvedValue([
+        { email: hrUser.email, avatarUrl: 'https://cdn/employee.png' },
+      ]);
+
+      const result = await service.getRolesByOrganization(ORG_ID);
+
+      expect(employeeRepository.findByOrganizationEmails).toHaveBeenCalledWith(
+        [hrUser.email],
+        [ORG_ID],
+      );
+      expect(result[0].users[0].avatarUrl).toBe('https://cdn/employee.png');
     });
 
     it('returns an empty users array for a role with no assignments', async () => {
@@ -1308,8 +1333,16 @@ describe('SettingsDomainAccessControlService company admin', () => {
       employeeRepository.findByOrganization.mockResolvedValue([
         { _id: 'e1', email: 'owner@foundation.com', status: 'active' },
         { _id: 'e2', email: 'admin@foundation.com', status: 'active' },
-        { _id: 'e3', email: 'staff@foundation.com', status: 'draft' },
+        {
+          _id: 'e3',
+          email: 'staff@foundation.com',
+          status: 'draft',
+          avatarUrl: 'https://cdn/staff.png',
+        },
         { _id: 'e4', email: 'gone@foundation.com', status: 'terminated' },
+      ]);
+      employeeRepository.findByOrganizationEmails.mockResolvedValue([
+        { email: 'admin@foundation.com', avatarUrl: 'https://cdn/admin.png' },
       ]);
 
       const result = await service.getRolesByOrganization(ORG_ID);
@@ -1317,6 +1350,10 @@ describe('SettingsDomainAccessControlService company admin', () => {
       expect(result[1].users.map((u) => u.userId)).toEqual([
         String(admin._id),
         'e3',
+      ]);
+      expect(result[1].users.map((u) => u.avatarUrl)).toEqual([
+        'https://cdn/admin.png',
+        'https://cdn/staff.png',
       ]);
     });
   });

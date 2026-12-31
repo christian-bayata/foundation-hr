@@ -10,6 +10,8 @@ export interface RoleUserView {
   firstName: string;
   lastName: string;
   email: string;
+  /** Their own picture, falling back to their employee record's. */
+  avatarUrl: string | null;
 }
 
 /**

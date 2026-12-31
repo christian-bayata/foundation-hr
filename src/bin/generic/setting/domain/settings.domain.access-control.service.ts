@@ -457,6 +457,22 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
       const users = await this.inviteeUserRepository.findByIds(userIds);
       const userById = new Map(users.map((user) => [String(user._id), user]));
 
+      // Same picture as the company admin listing: the user's own, falling back
+      // to their employee record's.
+      const employees = await this.employeeRepository.findByOrganizationEmails(
+        users.map((user) => user.email),
+        [organizationId],
+      );
+      const employeeByEmail = new Map(
+        employees.map((employee) => [employee.email, employee]),
+      );
+      const avatarByUserId = new Map(
+        users.map((user) => [
+          String(user._id),
+          user.avatarUrl ?? employeeByEmail.get(user.email)?.avatarUrl ?? null,
+        ]),
+      );
+
       const usersByRole = new Map<string, RoleUserView[]>();
       for (const assignment of assignments) {
         const user = userById.get(assignment.userId);
@@ -469,6 +485,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
           firstName: user.firstName,
           lastName: user.lastName,
           email: user.email,
+          avatarUrl: avatarByUserId.get(String(user._id)) ?? null,
         });
         usersByRole.set(roleId, roleUsers);
       }
@@ -481,6 +498,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
             roles,
             assignments,
             userById,
+            avatarByUserId,
           )
         : [];
 
@@ -505,6 +523,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
    * @param roles - The organization's roles
    * @param assignments - The organization's role assignments
    * @param userById - The users behind those assignments
+   * @param avatarByUserId - The picture of each of those users
    * @returns {Promise<RoleUserView[]>}
    */
   private async listNonOwnerMembers(
@@ -512,11 +531,12 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
     roles: RoleDocument[],
     assignments: UserRoleDocument[],
     userById: Map<string, { email: string } & Record<string, any>>,
+    avatarByUserId: Map<string, string | null>,
   ): Promise<RoleUserView[]> {
     const [employees, organization] = await Promise.all([
       this.employeeRepository.findByOrganization(
         organizationId,
-        'firstName lastName email status',
+        'firstName lastName email status avatarUrl',
       ),
       this.organizationRepository.findOrg({ _id: organizationId }, 'ownerId'),
     ]);
@@ -539,7 +559,11 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
       owners.map((owner) => owner.email.toLowerCase()),
     );
     const members: RoleUserView[] = [];
-    const add = (id: string, person: Record<string, any>) => {
+    const add = (
+      id: string,
+      person: Record<string, any>,
+      avatarUrl: string | null,
+    ) => {
       const email = String(person.email).toLowerCase();
       if (listedEmails.has(email)) return;
       listedEmails.add(email);
@@ -548,15 +572,16 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
         firstName: person.firstName ?? '',
         lastName: person.lastName ?? '',
         email: person.email,
+        avatarUrl,
       });
     };
 
     for (const [id, user] of userById) {
-      if (!ownerIds.has(id)) add(id, user);
+      if (!ownerIds.has(id)) add(id, user, avatarByUserId.get(id) ?? null);
     }
     for (const employee of employees) {
       if (employee.status !== EmployeeStatus.TERMINATED) {
-        add(String(employee._id), employee);
+        add(String(employee._id), employee, employee.avatarUrl ?? null);
       }
     }
 
