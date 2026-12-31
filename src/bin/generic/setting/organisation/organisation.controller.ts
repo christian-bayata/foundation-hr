@@ -351,6 +351,7 @@ export class OrganisationController {
       user.organizationId!,
       code,
       dto,
+      user.userId,
     );
     return AppResponse.success('Departments updated successfully', 200, data);
   }

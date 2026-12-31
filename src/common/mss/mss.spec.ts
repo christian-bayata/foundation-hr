@@ -22,6 +22,8 @@ const build = (opts: {
   owner?: boolean;
   roles: { infoAccess: string; status?: string }[];
   reports?: string[];
+  own?: { _id: string; departmentCode: string | null } | null;
+  members?: { _id: string; supervisorId?: string }[];
 }) => {
   const models: Record<string, any> = {
     Organization: { exists: async () => (opts.owner ? { _id: 'o' } : null) },
@@ -35,7 +37,17 @@ const build = (opts: {
         ),
     },
     Employee: {
-      find: () => chain((opts.reports ?? []).map((id) => ({ _id: id }))),
+      find: (where: any) =>
+        chain<any>(
+          where.departmentCode
+            ? (opts.members ?? [])
+            : (opts.reports ?? []).map((id) => ({ _id: id })),
+        ),
+      findOne: () => chain(opts.own ?? null),
+    },
+    User: {
+      findById: () => chain({ email: 'hod@x.co' }),
+      find: () => chain([{ _id: 'colleague-admin' }]),
     },
   };
   return new MssScopeMiddleware({
@@ -115,6 +127,47 @@ describe('MSS scope', () => {
     });
     await inContext(mw, async () => {
       expect(await MssContext.employeeIds()).toEqual(['e1']);
+    });
+  });
+
+  it('limits an HOD to their own department', async () => {
+    const mw = build({
+      roles: [{ infoAccess: 'department' }],
+      own: { _id: 'hod', departmentCode: 'ENG' },
+      members: [{ _id: 'hod' }, { _id: 'e1', supervisorId: 'outside-admin' }],
+    });
+    await inContext(mw, async () => {
+      expect(await MssContext.employeeIds()).toEqual(['hod', 'e1']);
+      await expect(MssContext.assertEmployee('e1')).resolves.toBeUndefined();
+      await expect(MssContext.assertEmployee('e2')).rejects.toMatchObject({
+        status: 403,
+        message: 'This employee is not in your department',
+      });
+      await expect(MssContext.assertNotSelf('hod')).rejects.toMatchObject({
+        status: 403,
+      });
+      await expect(MssContext.assertOwnDepartment('SAL')).rejects.toBeDefined();
+      for (const allowed of [
+        'admin1',
+        'colleague-admin',
+        'outside-admin',
+        null,
+      ]) {
+        await expect(
+          MssContext.assertOwnSupervisor(allowed),
+        ).resolves.toBeUndefined();
+      }
+      await expect(
+        MssContext.assertOwnSupervisor('stranger'),
+      ).rejects.toBeDefined();
+    });
+  });
+
+  it('shows nobody to an HOD without a department', async () => {
+    const mw = build({ roles: [{ infoAccess: 'department' }], own: null });
+    await inContext(mw, async () => {
+      expect(await MssContext.employeeIds()).toEqual([]);
+      await expect(MssContext.assertEmployee('e1')).rejects.toBeDefined();
     });
   });
 });

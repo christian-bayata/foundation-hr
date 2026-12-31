@@ -7,6 +7,14 @@ import {
   WorkMode,
 } from '../enum/employee.enum';
 
+const mongoId = (label: string) =>
+  Joi.string()
+    .trim()
+    .pattern(/^[a-f\d]{24}$/i)
+    .messages({
+      'string.pattern.base': `${label} must be a valid MongoDB ID.`,
+    });
+
 export const createEmployeeSchema = Joi.object({
   employeeType: Joi.string()
     .valid(...Object.values(EmployeeType))
@@ -80,7 +88,7 @@ export const createEmployeeSchema = Joi.object({
     .optional()
     .allow('', null)
     .messages({
-      'string.pattern.base': 'Supervisor id must be a valid MongoDB ID.',
+      'string.pattern.base': 'Line manager id must be a valid MongoDB ID.',
     }),
   lineManagerId: Joi.string()
     .trim()
@@ -113,7 +121,17 @@ export const createEmployeesSchema = Joi.object({
   req: Joi.any(),
 });
 
-export const updateEmployeeSchema = createEmployeeSchema.fork(
-  ['email'],
-  (field) => field.optional().allow('', null),
-);
+export const updateEmployeeSchema = createEmployeeSchema
+  .fork(['email'], (field) => field.optional().allow('', null))
+  .keys({
+    // Used when the employee is an HOD and their department changes.
+    newRoleId: mongoId('New role id'),
+    replacedHeads: Joi.array()
+      .items(
+        Joi.object({
+          userId: mongoId('Replaced head user id').required(),
+          newRoleId: mongoId('New role id').required(),
+        }),
+      )
+      .optional(),
+  });

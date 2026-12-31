@@ -12,6 +12,8 @@ import { EmployeeRepository } from '../../../core_hr/employee/repository/employe
 import { AuthUtility } from '../../auth/auth.utility';
 import { EmailService } from '../../../../email/email.service';
 import { AdminStatus } from '../access-control/enum/admin-status.enum';
+import { HeadOfDepartmentService } from '../access-control/head-of-department.service';
+import { OrganizationDepartmentRepository } from '../../../core_hr/organization/repository/organization-department.repository';
 import { SettingsDomainAccessControlService } from './settings.domain.access-control.service';
 
 const ORG_ID = '64f1b2c3d4e5f678901234ab';
@@ -79,6 +81,7 @@ describe('SettingsDomainAccessControlService company admin', () => {
   let inviteeUserRepository: Record<string, jest.Mock<AnyPromiseFn>>;
   let jobTitleRepository: Record<string, jest.Mock<AnyPromiseFn>>;
   let employeeRepository: Record<string, jest.Mock<AnyPromiseFn>>;
+  let departmentRepository: Record<string, jest.Mock<AnyPromiseFn>>;
   let authUtility: Record<string, jest.Mock<AnyFn>>;
   let emailService: Record<string, jest.Mock<AnyPromiseFn>>;
   let configService: { get: jest.Mock<(key: string) => string> };
@@ -129,6 +132,11 @@ describe('SettingsDomainAccessControlService company admin', () => {
       findByOrganizationEmails: jest.fn(),
       findOne: jest.fn(),
     };
+    departmentRepository = {
+      findByCode: jest.fn<AnyPromiseFn>().mockResolvedValue(null),
+      setHead: jest.fn<AnyPromiseFn>().mockResolvedValue(true),
+      clearHead: jest.fn<AnyPromiseFn>().mockResolvedValue(undefined),
+    };
     authUtility = { randomToken: jest.fn<AnyFn>() };
     emailService = { brevoEmailDispatcher: jest.fn() };
     configService = {
@@ -159,6 +167,11 @@ describe('SettingsDomainAccessControlService company admin', () => {
         { provide: InviteeUserRepository, useValue: inviteeUserRepository },
         { provide: JobTitleRepository, useValue: jobTitleRepository },
         { provide: EmployeeRepository, useValue: employeeRepository },
+        HeadOfDepartmentService,
+        {
+          provide: OrganizationDepartmentRepository,
+          useValue: departmentRepository,
+        },
         { provide: AuthUtility, useValue: authUtility },
         { provide: EmailService, useValue: emailService },
         { provide: ConfigService, useValue: configService },

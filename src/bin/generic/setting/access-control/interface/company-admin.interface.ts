@@ -13,8 +13,8 @@ export type TimestampedUserRole = UserRoleDocument & { createdAt?: Date };
 export interface ListCompanyAdminQuery {
   q?: string;
   status?: AdminStatus;
-  /** A system role key or a role id. */
-  role?: string;
+  /** System role keys or role ids, repeated or separated by commas. */
+  role?: string | string[];
   job_title?: string;
   added_by?: string;
   /** The id of the user who added the admin. */

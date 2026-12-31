@@ -73,7 +73,10 @@ import {
   toStoredField,
 } from './form/request-fields';
 import type { StoredFormField } from './form/request-fields';
-import { EmployeeRequest, EmployeeRequestDocument } from './entity/request.schema';
+import {
+  EmployeeRequest,
+  EmployeeRequestDocument,
+} from './entity/request.schema';
 import {
   ApprovalRouteRepository,
   RequestActivityRepository,
@@ -268,9 +271,8 @@ export class RequestFlowService {
   async getApprovalRoutes(organizationId: string) {
     try {
       await this.defaults.ensure(organizationId);
-      const routes = await this.approvalRouteRepository.findByOrganization(
-        organizationId,
-      );
+      const routes =
+        await this.approvalRouteRepository.findByOrganization(organizationId);
       return routes.map((route) => this.toApprovalRouteView(route));
     } catch (error: any) {
       error.location = `RequestFlowService.${this.getApprovalRoutes.name}`;
@@ -339,9 +341,8 @@ export class RequestFlowService {
   async getTypeCatalog(organizationId: string, user?: ICurrentUser) {
     try {
       await this.defaults.ensure(organizationId);
-      let configs = await this.typeConfigRepository.findByOrganization(
-        organizationId,
-      );
+      let configs =
+        await this.typeConfigRepository.findByOrganization(organizationId);
       if (user) {
         const actor = await this.approval.actor(organizationId, user);
         const held = new Set(actor.roles.map((role) => role.id));
@@ -637,10 +638,13 @@ export class RequestFlowService {
         stepId: step.id,
         order: step.order ?? index + 1,
         responsibleParty: step.responsibleParty ?? null,
-        action: (step.action as RequestStepActionKind) ?? RequestStepActionKind.APPROVE,
+        action:
+          (step.action as RequestStepActionKind) ??
+          RequestStepActionKind.APPROVE,
         assigneeUserId: assignee.userId,
         assigneeRole: assignee.role ?? step.assigneeRole ?? null,
-        assigneeEmployeeId: assignee.employeeId ?? step.assigneeEmployeeId ?? null,
+        assigneeEmployeeId:
+          assignee.employeeId ?? step.assigneeEmployeeId ?? null,
         delegatedFromUserId: null,
         dueAt: step.dueHours
           ? new Date(startedAt.getTime() + step.dueHours * 3_600_000)
@@ -677,10 +681,20 @@ export class RequestFlowService {
       };
     }
     const label = (step.responsibleParty ?? '').toLowerCase();
-    if (label.includes('line manager')) {
+    if (label === 'hod' || label.includes('head of department')) {
       return {
         userId: null,
-        employeeId: (employee?.lineManagerId as string | null) ?? null,
+        employeeId: null,
+        role: SystemRole.HEAD_OF_DEPARTMENT,
+      };
+    }
+    if (label.includes('line manager')) {
+      const supervisorId = (employee?.supervisorId as string | null) ?? null;
+      return {
+        userId: supervisorId,
+        employeeId: supervisorId
+          ? null
+          : ((employee?.lineManagerId as string | null) ?? null),
         role: SystemRole.DEPT_MANAGER,
       };
     }
@@ -724,7 +738,11 @@ export class RequestFlowService {
   private async planSteps(
     organizationId: string,
     config: RequestTypeConfig,
-    dto: { requestType: RequestType; workflowId?: string; direction: RequestDirection },
+    dto: {
+      requestType: RequestType;
+      workflowId?: string;
+      direction: RequestDirection;
+    },
     employee: Record<string, unknown> | null,
     settings: RequestSettings,
     now: Date,
@@ -733,11 +751,11 @@ export class RequestFlowService {
       dto.workflowId && dto.workflowId !== config.routeId
         ? null
         : await this.approval.buildRouteSteps(
-          config,
-          (employee?.employeeId as string | undefined) ?? null,
-          now,
-          settings.reminderPolicy?.slaWorkingDays ?? 3,
-        );
+            config,
+            (employee?.employeeId as string | undefined) ?? null,
+            now,
+            settings.reminderPolicy?.slaWorkingDays ?? 3,
+          );
     if (route) {
       return { workflow: route, steps: route.steps };
     }
@@ -775,9 +793,8 @@ export class RequestFlowService {
     value: string,
     noun: 'route' | 'template',
   ): Promise<void> {
-    const types = await this.typeConfigRepository.findByOrganization(
-      organizationId,
-    );
+    const types =
+      await this.typeConfigRepository.findByOrganization(organizationId);
     const users = types.filter((type) => type[key] === value);
     if (users.length > 0) {
       AppResponse.error({
@@ -827,9 +844,7 @@ export class RequestFlowService {
     const fail = (message: string) =>
       AppResponse.error({ message, status: HttpStatus.BAD_REQUEST });
     const direction =
-      data.direction ??
-      existing?.direction ??
-      RequestTypeDirection.TO_EMPLOYEE;
+      data.direction ?? existing?.direction ?? RequestTypeDirection.TO_EMPLOYEE;
     const raiserRoleIds = [
       ...(data.raiserRoleIds ?? existing?.raiserRoleIds ?? []),
     ];
@@ -870,7 +885,9 @@ export class RequestFlowService {
         : existing?.documentTemplateId;
     if (templateId) {
       const settings = await this.settingsRepository.ensure(organizationId);
-      const template = settings.templates.find((item) => item.id === templateId);
+      const template = settings.templates.find(
+        (item) => item.id === templateId,
+      );
       if (!template) {
         if (data.documentTemplateId) fail('Template not found.');
         return;
@@ -902,12 +919,9 @@ export class RequestFlowService {
         status: HttpStatus.NOT_FOUND,
       });
     }
-    const jobTitle =
-      employee!.jobTitleCode
-        ? await this.employeeRepository
-            .findOne({ employeeId })
-            .then(() => null)
-        : null;
+    const jobTitle = employee!.jobTitleCode
+      ? await this.employeeRepository.findOne({ employeeId }).then(() => null)
+      : null;
     void jobTitle;
     return {
       employeeId: String(employee!._id),
@@ -942,7 +956,10 @@ export class RequestFlowService {
     };
   }
 
-  private async getApprovalRouteOrFail(organizationId: string, routeId: string) {
+  private async getApprovalRouteOrFail(
+    organizationId: string,
+    routeId: string,
+  ) {
     if (!Types.ObjectId.isValid(routeId)) {
       AppResponse.error({
         message: 'Approval route not found',
@@ -970,7 +987,9 @@ export class RequestFlowService {
       : RequestTypeDirection.TO_EMPLOYEE;
   }
 
-  private definedValues<T extends Record<string, unknown>>(data: T): Partial<T> {
+  private definedValues<T extends Record<string, unknown>>(
+    data: T,
+  ): Partial<T> {
     return Object.fromEntries(
       Object.entries(data).filter(([, value]) => value !== undefined),
     ) as Partial<T>;
@@ -1036,13 +1055,17 @@ export class RequestFlowService {
 
   private toReminderView(settings: RequestSettings): ReminderPolicy {
     const stored = settings.reminderPolicy;
-    const keys = Object.keys(DEFAULT_REMINDER_POLICY) as (keyof ReminderPolicy)[];
+    const keys = Object.keys(
+      DEFAULT_REMINDER_POLICY,
+    ) as (keyof ReminderPolicy)[];
 
     // `??` would turn a reminder that is switched off (null) back on.
     return Object.fromEntries(
       keys.map((key) => [
         key,
-        stored?.[key] === undefined ? DEFAULT_REMINDER_POLICY[key] : stored[key],
+        stored?.[key] === undefined
+          ? DEFAULT_REMINDER_POLICY[key]
+          : stored[key],
       ]),
     ) as unknown as ReminderPolicy;
   }
@@ -1107,9 +1130,7 @@ export class RequestFlowService {
   }
 
   private toDate(value: unknown): Date | null {
-    return typeof value === 'string' && value.trim()
-      ? new Date(value)
-      : null;
+    return typeof value === 'string' && value.trim() ? new Date(value) : null;
   }
 
   private addDays(date: Date, days: number): Date {

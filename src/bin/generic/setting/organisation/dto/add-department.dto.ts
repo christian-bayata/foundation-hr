@@ -19,9 +19,10 @@ export class AddDepartmentDto {
   })
   name: string;
 
+  /** The parent department's id. */
   @IsString()
   @IsOptional()
-  headOfDepartmentId?: string | null;
+  parentDepartmentId?: string | null;
 
   @IsString()
   @IsOptional()
@@ -45,7 +46,7 @@ export class AddDepartmentsDto {
 
 /**
  * Single-department variant for `POST /departments/add` convenience.
- * Allows clients to send `{ name, headOfDepartmentId, parentCode }` directly
+ * Allows clients to send `{ name, parentDepartmentId }` directly
  * without wrapping in a `departments` array.
  */
 export class AddSingleDepartmentDto extends AddDepartmentDto {}

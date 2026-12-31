@@ -142,6 +142,9 @@ it('treats an admin as an employee on their own appraisal', () => {
   expect(viewerOf(actor({ id: 'manager' }), appraisal())).toBe('manager');
   expect(viewerOf(actor({}), appraisal())).toBeNull();
   expect(viewerOf(actor({}), appraisal(), ['x'])).toBe('panel');
+  expect(viewerOf(actor({ departmentPeople: ['employee'] }), appraisal())).toBe(
+    'head',
+  );
 });
 
 it('scores each part by weight and lists what is missing', () => {

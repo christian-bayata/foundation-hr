@@ -322,7 +322,9 @@ export class EmployeeRepository {
           email: { $in: emails },
           organizationId: { $in: organizationIds },
         })
-        .select('firstName lastName email avatarUrl jobTitleCode organizationId')
+        .select(
+          'firstName lastName email avatarUrl jobTitleCode organizationId',
+        )
         .exec();
     } catch (error) {
       throw error;
@@ -364,6 +366,10 @@ export class EmployeeRepository {
 
     if (filters.organizationId) {
       conditions.push({ organizationId: filters.organizationId });
+    }
+
+    if (filters.employeeIds) {
+      conditions.push({ _id: { $in: filters.employeeIds } });
     }
 
     if (filters.search) {

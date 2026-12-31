@@ -1,7 +1,9 @@
 import {
+  IsArray,
   IsBoolean,
   IsEnum,
   IsInt,
+  IsMongoId,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -10,8 +12,10 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
+import { ReplacedHeadDto } from '../../../generic/setting/access-control/dto/assign-role.dto';
 import { DashboardActivityType } from '../../dashboard/enum/dashboard.enum';
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -37,6 +41,18 @@ export class RoleChangeDto {
   @IsOptional()
   @IsBoolean({ message: 'isPromotion must be true or false.' })
   isPromotion?: boolean;
+
+  /** Required when the employee is an HOD and their department changes. */
+  @IsOptional()
+  @IsMongoId({ message: 'New role ID must be a valid MongoDB ID.' })
+  newRoleId?: string;
+
+  /** Needed when they become HOD of a department that already has one. */
+  @IsOptional()
+  @IsArray({ message: 'Replaced heads must be an array.' })
+  @ValidateNested({ each: true })
+  @Type(() => ReplacedHeadDto)
+  replacedHeads?: ReplacedHeadDto[];
 }
 
 export class SalaryChangeDto {

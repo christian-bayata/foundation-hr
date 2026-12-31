@@ -173,6 +173,7 @@ describe('RequestsService', () => {
           visibilityPolicy: { restrictedVisibleTo: visibleTo },
         }),
       } as any,
+      { findByOrganization: async () => [] } as any,
     );
 
     service = new RequestsService(

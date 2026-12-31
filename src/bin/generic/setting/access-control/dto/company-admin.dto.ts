@@ -1,11 +1,15 @@
+import { Type } from 'class-transformer';
 import {
+  IsArray,
   IsBoolean,
   IsEmail,
   IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
+  ValidateNested,
 } from 'class-validator';
+import { ReplacedHeadDto } from './assign-role.dto';
 
 export type AdminType = 'internal' | 'external';
 
@@ -28,7 +32,9 @@ export class AddCompanyAdminDto {
   adminRole: string;
 
   @IsOptional()
-  @IsIn(['internal', 'external'], { message: 'Admin type must be internal or external.' })
+  @IsIn(['internal', 'external'], {
+    message: 'Admin type must be internal or external.',
+  })
   adminType?: AdminType;
 
   @IsBoolean()
@@ -46,6 +52,13 @@ export class AddCompanyAdminDto {
   @IsBoolean()
   @IsOptional()
   systemSettings?: boolean;
+
+  /** With the HOD role: needed when the person's department already has an HOD. */
+  @IsOptional()
+  @IsArray({ message: 'Replaced heads must be an array.' })
+  @ValidateNested({ each: true })
+  @Type(() => ReplacedHeadDto)
+  replacedHeads?: ReplacedHeadDto[];
 }
 
 export class UpdateCompanyAdminRoleDto {

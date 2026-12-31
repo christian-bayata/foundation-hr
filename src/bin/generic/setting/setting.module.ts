@@ -17,6 +17,8 @@ import { RequestManagementController } from './request-management/request-manage
 import { LeaveManagementController } from './leave-management/leave-management.controller';
 import { OffboardingController } from './offboarding/offboarding.controller';
 import { RoleRepository } from './access-control/repository/role.repository';
+import { HeadOfDepartmentService } from './access-control/head-of-department.service';
+import { RoleUpgradeService } from './access-control/role-upgrade.service';
 import { UserRoleRepository } from './access-control/repository/user-role.repository';
 import { InviteeUserRepository } from './access-control/repository/invitee-user.repository';
 import { Invoice, InvoiceSchema } from './organisation/entity/invoice.schema';
@@ -73,6 +75,8 @@ import {
     SettingService,
     SettingsDomainAccessControlService,
     SettingsDomainOrganisationService,
+    HeadOfDepartmentService,
+    RoleUpgradeService,
     RoleRepository,
     UserRoleRepository,
     InviteeUserRepository,
@@ -85,6 +89,7 @@ import {
     EmployeeRepository,
   ],
   exports: [
+    HeadOfDepartmentService,
     SettingService,
     SettingsDomainAccessControlService,
     SettingsDomainOrganisationService,

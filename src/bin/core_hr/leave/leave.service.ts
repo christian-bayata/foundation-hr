@@ -32,10 +32,7 @@ import {
   LeaveReliefSnapshot,
   LeaveRequestDocument,
 } from './entity/leave-request.schema';
-import {
-  LeaveRequestStatus,
-  LeaveRequestViewStatus,
-} from './enum/leave.enum';
+import { LeaveRequestStatus, LeaveRequestViewStatus } from './enum/leave.enum';
 import {
   LeaveBalanceDefault,
   LeaveBalanceRepository,
@@ -264,6 +261,7 @@ export class LeaveService {
         organizationId,
         dto.leaveRequestId,
       );
+      await MssContext.assertNotSelf(request.employeeId);
       this.assertPending(request);
 
       const reviewer = await this.resolveReviewer(organizationId, user);
@@ -309,6 +307,7 @@ export class LeaveService {
         organizationId,
         dto.leaveRequestId,
       );
+      await MssContext.assertNotSelf(request.employeeId);
       this.assertPending(request);
 
       const reviewer = await this.resolveReviewer(organizationId, user);
@@ -354,9 +353,8 @@ export class LeaveService {
       const yearStart = new Date(year, 0, 1);
       const yearEnd = new Date(year, 11, 31, 23, 59, 59, 999);
 
-      const { categories, leaveBalance } = await this.getLeaveSettings(
-        organizationId,
-      );
+      const { categories, leaveBalance } =
+        await this.getLeaveSettings(organizationId);
 
       const [allEmployees, departments] = await Promise.all([
         this.employeeRepository.findByOrganization(
@@ -394,8 +392,8 @@ export class LeaveService {
         balanceDefaults,
       );
 
-      const [balances, requests, periodRequests, jobTitles] =
-        await Promise.all([
+      const [balances, requests, periodRequests, jobTitles] = await Promise.all(
+        [
           this.leaveBalanceRepository.findForEmployeesYear(
             organizationId,
             employeeIds,
@@ -414,8 +412,12 @@ export class LeaveService {
             period.start,
             new Date(2100, 11, 31),
           ),
-          this.jobTitleRepository.findByOrganization(organizationId, 'code name'),
-        ]);
+          this.jobTitleRepository.findByOrganization(
+            organizationId,
+            'code name',
+          ),
+        ],
+      );
 
       const balanceMap = new Map<string, LeaveBalanceDocument>();
       for (const balance of balances) {
@@ -855,9 +857,8 @@ export class LeaveService {
       const year = query.year ?? new Date().getFullYear();
       const yearStart = new Date(year, 0, 1);
       const yearEnd = new Date(year, 11, 31, 23, 59, 59, 999);
-      const { categories, leaveBalance } = await this.getLeaveSettings(
-        organizationId,
-      );
+      const { categories, leaveBalance } =
+        await this.getLeaveSettings(organizationId);
 
       await this.leaveBalanceRepository.upsertDefaults(
         organizationId,
@@ -896,7 +897,12 @@ export class LeaveService {
         new Map(),
         leaveBalance,
         year,
-        await this.carriedOverDays(organizationId, [employeeId], year, requests),
+        await this.carriedOverDays(
+          organizationId,
+          [employeeId],
+          year,
+          requests,
+        ),
       );
 
       const completedRequests = requests.filter(
@@ -988,7 +994,9 @@ export class LeaveService {
       });
     }
 
-    await MssContext.assertEmployee((request as LeaveRequestDocument).employeeId);
+    await MssContext.assertEmployee(
+      (request as LeaveRequestDocument).employeeId,
+    );
 
     return request as LeaveRequestDocument;
   }
@@ -1114,7 +1122,8 @@ export class LeaveService {
       ),
       restrictedPeriods:
         organization?.leaveEntitlement?.restrictedPeriods ?? [],
-      leaveBalance: organization?.leaveEntitlement?.leaveBalance ?? DEFAULT_LEAVE_BALANCE,
+      leaveBalance:
+        organization?.leaveEntitlement?.leaveBalance ?? DEFAULT_LEAVE_BALANCE,
     };
   }
 
@@ -1542,7 +1551,10 @@ export class LeaveService {
     if (!name) {
       // A failed name lookup must never block the decision.
       const admin = await this.userRepository
-        ?.findUser({ _id: user.adminUserId ?? user.userId }, 'firstName lastName')
+        ?.findUser(
+          { _id: user.adminUserId ?? user.userId },
+          'firstName lastName',
+        )
         .catch(() => null);
       name =
         [admin?.firstName, admin?.lastName].filter(Boolean).join(' ') ||

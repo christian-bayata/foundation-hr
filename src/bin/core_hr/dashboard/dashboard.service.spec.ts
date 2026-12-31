@@ -139,8 +139,8 @@ describe('DashboardService', () => {
 
   it('builds summary metrics and trend buckets from current records', async () => {
     const now = new Date();
-    const previousMonth = new Date(now);
-    previousMonth.setMonth(previousMonth.getMonth() - 1);
+    // Mid-month: the day number may not exist in the previous month.
+    const previousMonth = new Date(now.getFullYear(), now.getMonth() - 1, 15);
 
     const employees = [
       buildEmployee({ _id: 'emp-today', employmentDate: now }),
@@ -394,7 +394,7 @@ describe('DashboardService', () => {
     expect(result.hasData).toBe(false);
   });
 
-  it('shows the person\'s name, not their email, on a completed exit', async () => {
+  it("shows the person's name, not their email, on a completed exit", async () => {
     employeeRepository.findByOrganization.mockResolvedValue([]);
     leaveRepository.findAll.mockResolvedValue([]);
     requestRepository.findAll.mockResolvedValue([buildExitRequest()]);
@@ -407,7 +407,11 @@ describe('DashboardService', () => {
       },
     ]);
     userRepository.findMany.mockResolvedValue([
-      { _id: '64f1b2c3d4e5f678901234e1', firstName: 'Temilade', lastName: 'Odeniyi' },
+      {
+        _id: '64f1b2c3d4e5f678901234e1',
+        firstName: 'Temilade',
+        lastName: 'Odeniyi',
+      },
     ]);
 
     const result = await service.getRecentActivities(ORG_ID, { days: 90 });
@@ -431,7 +435,11 @@ describe('DashboardService', () => {
           employeeId: EMP,
           requestedAt: day('2026-12-01'),
           reviewedAt: day('2026-12-02'),
-          reviewedBy: { userId: 'u-leave', email: 'a@x.com', name: 'Funke Falana' },
+          reviewedBy: {
+            userId: 'u-leave',
+            email: 'a@x.com',
+            name: 'Funke Falana',
+          },
         }),
       ]);
       requestRepository.findAll.mockResolvedValue([]);
@@ -470,7 +478,11 @@ describe('DashboardService', () => {
           status: 'in_review',
           employee: { employeeId: EMP },
           activity: [
-            { type: 'sent', actor: { userId: 'u-leave', name: 'Funke Falana' }, at: day('2026-12-05') },
+            {
+              type: 'sent',
+              actor: { userId: 'u-leave', name: 'Funke Falana' },
+              at: day('2026-12-05'),
+            },
           ],
         },
       ]);
@@ -489,8 +501,16 @@ describe('DashboardService', () => {
           'request_submitted',
         ].sort(),
       );
-      expect(changeRepository.findSince).toHaveBeenCalledWith(ORG_ID, expect.any(Date), EMP);
-      expect(logRepository.findSince).toHaveBeenCalledWith(ORG_ID, expect.any(Date), EMP);
+      expect(changeRepository.findSince).toHaveBeenCalledWith(
+        ORG_ID,
+        expect.any(Date),
+        EMP,
+      );
+      expect(logRepository.findSince).toHaveBeenCalledWith(
+        ORG_ID,
+        expect.any(Date),
+        EMP,
+      );
       expect(leaveRepository.findAll).toHaveBeenCalledWith(
         expect.objectContaining({ employeeId: EMP }),
         expect.anything(),
@@ -498,11 +518,18 @@ describe('DashboardService', () => {
     });
 
     it('combines search, type, actor and date filters', async () => {
-      const search = await service.getEmployeeActivities(ORG_ID, EMP, { search: 'PROMOTED' });
+      const search = await service.getEmployeeActivities(ORG_ID, EMP, {
+        search: 'PROMOTED',
+      });
       expect(search.data.map((e) => e.type)).toEqual(['promotion']);
 
-      const actor = await service.getEmployeeActivities(ORG_ID, EMP, { actorUserId: 'u-promo' });
-      expect(actor.data.map((e) => e.type).sort()).toEqual(['exit_updated', 'promotion']);
+      const actor = await service.getEmployeeActivities(ORG_ID, EMP, {
+        actorUserId: 'u-promo',
+      });
+      expect(actor.data.map((e) => e.type).sort()).toEqual([
+        'exit_updated',
+        'promotion',
+      ]);
 
       const day14 = await service.getEmployeeActivities(ORG_ID, EMP, {
         date: '2026-12-14',

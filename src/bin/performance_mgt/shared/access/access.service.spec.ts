@@ -112,3 +112,21 @@ it('lists who manages performance, leaving out viewers and team leads', async ()
   expect(result.admins.sort()).toEqual(['editor', 'hr', 'owner']);
   expect(result.hrLeads.sort()).toEqual(['hr', 'owner']);
 });
+
+it('lets an HOD read their department and nothing wider', async () => {
+  const hod = role(
+    { view: true, edit: true },
+    { infoAccess: InfoAccess.DEPARTMENT },
+  );
+  const colleagueIds = async () => ['colleague'];
+  expect(await service({ ...hod, colleagueIds }).resolve(admin)).toMatchObject({
+    isAdmin: false,
+    isViewer: false,
+    departmentPeople: ['colleague'],
+  });
+  const hidden = role({ view: false }, { infoAccess: InfoAccess.DEPARTMENT });
+  expect(
+    (await service({ ...hidden, colleagueIds }).resolve(admin))
+      ?.departmentPeople,
+  ).toBeUndefined();
+});

@@ -44,6 +44,7 @@ const ALL_ROLES = [
   SystemRole.HR_ADMIN,
   SystemRole.HR_OPS,
   SystemRole.DEPT_MANAGER,
+  SystemRole.HEAD_OF_DEPARTMENT,
   SystemRole.EMPLOYEE,
   SystemRole.IT_ADMIN,
   SystemRole.FINANCE,

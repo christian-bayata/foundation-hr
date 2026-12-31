@@ -42,9 +42,27 @@ export class PeopleRepository {
         : { email: email?.toLowerCase() };
     return this.model(Employee.name)
       .findOne({ ...where, organizationId })
-      .select('firstName lastName email')
+      .select('firstName lastName email departmentCode')
       .lean()
       .exec();
+  }
+
+  /** Everyone else in an employee's department. */
+  async colleagueIds(
+    organizationId: string,
+    employee: { _id: unknown; departmentCode?: string | null },
+  ): Promise<string[]> {
+    if (!employee.departmentCode) return [];
+    const people = await this.model(Employee.name)
+      .find({
+        organizationId,
+        departmentCode: employee.departmentCode,
+        _id: { $ne: employee._id },
+      })
+      .select('_id')
+      .lean<any[]>()
+      .exec();
+    return people.map((person) => String(person._id));
   }
 
   departments(organizationId: string): Promise<any[]> {

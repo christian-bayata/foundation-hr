@@ -65,7 +65,7 @@ export class ListEmployeesQueryDto {
   jobType?: JobType;
 
   @IsOptional()
-  @IsMongoId({ message: 'Supervisor id must be a valid MongoDB ID.' })
+  @IsMongoId({ message: 'Line manager id must be a valid MongoDB ID.' })
   supervisorId?: string;
 
   @IsOptional()

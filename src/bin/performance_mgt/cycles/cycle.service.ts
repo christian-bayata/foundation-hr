@@ -9,7 +9,7 @@ import {
   overlay,
   PerformanceSettingsService,
 } from '../settings/settings.service';
-import { Actor, canReadAll } from '../shared/access/actor';
+import { Actor, canReadAll, departmentClause } from '../shared/access/actor';
 import { ExportRequest, ExportService } from '../shared/access/export.service';
 import { ActivityEntity } from '../shared/activity/activity.schema';
 import {
@@ -52,7 +52,7 @@ import {
   stageOf,
   stageProblem,
 } from './cycle.rules';
-import {Cycle, CycleStatus, STAGE, type CycleStage } from './cycle.schema';
+import { Cycle, CycleStatus, STAGE, type CycleStage } from './cycle.schema';
 
 type StoredCycle = Stored<Cycle>;
 type StoredAppraisal = Stored<Appraisal>;
@@ -139,6 +139,7 @@ export class CycleService implements OnModuleInit {
             { 'person.id': actor.id },
             { managerId: actor.id },
             { secondReviewerId: actor.id },
+            ...departmentClause(actor),
           ],
         },
         { select: 'cycleId' },
@@ -1394,7 +1395,8 @@ export class CycleService implements OnModuleInit {
         {
           reviews_left: open.length,
           due_date: stage.endDate,
-          admin_note: note ?? this.reminderText(cycle, stage.name, stage.endDate),
+          admin_note:
+            note ?? this.reminderText(cycle, stage.name, stage.endDate),
           not_opened: open.length - started,
           started,
         },
@@ -1463,6 +1465,7 @@ export class CycleService implements OnModuleInit {
         { 'person.id': actor.id },
         { managerId: actor.id },
         { secondReviewerId: actor.id },
+        ...departmentClause(actor),
       ],
     });
     if (!part) forbidden('You are not part of this cycle');

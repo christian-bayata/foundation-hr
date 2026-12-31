@@ -7,6 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Response } from 'express';
+import { AppException } from '../response/app-exception';
 
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
@@ -43,6 +44,12 @@ export class HttpExceptionFilter implements ExceptionFilter {
       status: false,
       statusCode: status,
       message,
+      ...(exception instanceof AppException && exception.code !== undefined
+        ? { code: exception.code }
+        : {}),
+      ...(exception instanceof AppException && exception.data !== undefined
+        ? { data: exception.data }
+        : {}),
     });
   }
 }

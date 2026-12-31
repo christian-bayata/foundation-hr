@@ -17,6 +17,15 @@ import { SystemRole } from '../../auth/enum/role.enum';
 import { InfoAccess } from '../../auth/enum/info-access.enum';
 import { PermissionModule } from '../../auth/enum/module.enum';
 import { UserType } from '../../auth/enum/user.enum';
+import {
+  HeadOfDepartmentService,
+  HeadPlan,
+  ReplacedHead,
+} from '../access-control/head-of-department.service';
+import {
+  HOD_NAME,
+  LINE_MANAGER_NAME,
+} from '../access-control/role-upgrade.service';
 import { CreateRoleDto } from '../access-control/dto/create-role.dto';
 import {
   AddCompanyAdminDto,
@@ -71,9 +80,14 @@ const SYSTEM_ROLE_DEFAULTS: {
     infoAccess: InfoAccess.EVERYONE,
   },
   {
-    name: 'Dept Manager',
+    name: LINE_MANAGER_NAME,
     systemRole: SystemRole.DEPT_MANAGER,
     infoAccess: InfoAccess.DIRECT_REPORTS_ONLY,
+  },
+  {
+    name: HOD_NAME,
+    systemRole: SystemRole.HEAD_OF_DEPARTMENT,
+    infoAccess: InfoAccess.DEPARTMENT,
   },
   {
     name: 'Employee',
@@ -124,6 +138,8 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
     @Inject(EmployeeRepository)
     private readonly employeeRepository: EmployeeRepository,
     @Inject(AuthUtility) private readonly authUtility: AuthUtility,
+    @Inject(HeadOfDepartmentService)
+    private readonly heads: HeadOfDepartmentService,
     private readonly emailService: EmailService,
     private readonly configService: ConfigService,
   ) {}
@@ -834,7 +850,10 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
    * @throws {404} Role not found
    * @throws {403} System roles cannot be deleted
    */
-  async deleteCustomRole(organizationId: string, roleId: string): Promise<void> {
+  async deleteCustomRole(
+    organizationId: string,
+    roleId: string,
+  ): Promise<void> {
     try {
       const role = Types.ObjectId.isValid(roleId)
         ? await this.roleRepository.findById(roleId)
@@ -927,11 +946,31 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
         });
       }
 
-      await this.userRoleRepository.assign({
-        userId,
-        organizationId,
-        roleId: role!._id as Types.ObjectId,
-      });
+      // An HOD holds no other role, so becoming one, or getting another role as
+      // one, replaces what they had.
+      const becomesHead = this.heads.isHeadRole(role);
+      if (becomesHead) {
+        await this.heads.assertNotOwner(organizationId, userId);
+        await this.heads.applyHeads(
+          organizationId,
+          await this.heads.planHeads(
+            organizationId,
+            await this.heads.candidates(organizationId, [userId]),
+          ),
+        );
+      }
+      const replaced =
+        becomesHead || (await this.heads.holdsHeadRole(organizationId, userId))
+          ? await this.heads.setRole(organizationId, userId, role!)
+          : null;
+
+      if (!replaced) {
+        await this.userRoleRepository.assign({
+          userId,
+          organizationId,
+          roleId: role!._id as Types.ObjectId,
+        });
+      }
 
       this.logger.log(
         `Assigned role ${roleId} to user ${userId} in org ${organizationId}`,
@@ -983,6 +1022,9 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
         role!._id as Types.ObjectId,
         organizationId,
       );
+      if (this.heads.isHeadRole(role)) {
+        await this.heads.clearHead(organizationId, userId);
+      }
 
       this.logger.log(
         `Removed role ${roleId} from user ${userId} in org ${organizationId}`,
@@ -1112,6 +1154,13 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
 
       const role = await this.resolveAdminTierRole(organizationId, adminRole);
       this.assertNotOwnerRole(role.parentSystemRole);
+      const becomesHead = this.heads.isHeadRole(role);
+      if (becomesHead && !isInternal) {
+        AppResponse.error({
+          message: "External admins have no department, so they can't be HOD",
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
 
       let employee: EmployeeDocument | null = null;
       let resolvedFirstName = firstName.trim();
@@ -1136,6 +1185,32 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
         resolvedLastName = employee!.lastName ?? resolvedLastName;
         resolvedEmail = employee!.email ?? resolvedEmail;
         resolvedJobTitleCode = employee!.jobTitleCode ?? null;
+      }
+
+      // Checked before an account is created, so a refusal leaves nothing behind.
+      let headPlan: HeadPlan | null = null;
+      if (becomesHead) {
+        const [account] = await this.inviteeUserRepository.findByEmails([
+          resolvedEmail,
+        ]);
+        if (account) {
+          await this.heads.assertNotOwner(organizationId, String(account._id));
+        }
+        headPlan = await this.heads.planHeads(
+          organizationId,
+          [
+            {
+              userId: account ? String(account._id) : null,
+              name: `${resolvedFirstName} ${resolvedLastName}`.trim(),
+              department: await this.heads.departmentByCode(
+                organizationId,
+                employee?.departmentCode,
+              ),
+            },
+          ],
+          addCompanyAdminDto.replacedHeads,
+          addedById,
+        );
       }
 
       const user = await this.resolveOrCreateInviteeUser({
@@ -1166,10 +1241,20 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
         });
       }
 
-      const assignment = await this.userRoleRepository.assign({
-        userId: user._id as unknown as string,
-        organizationId,
-        roleId: role._id as Types.ObjectId,
+      const userId = String(user._id);
+      if (headPlan) {
+        headPlan.appointments.forEach((item) => (item.userId = userId));
+        await this.heads.applyHeads(organizationId, headPlan);
+      }
+      // An HOD holds no other role, so the new role replaces the old one.
+      const replaced =
+        existingRoles.length > 0 &&
+        (becomesHead ||
+          (await this.heads.holdsHeadRole(organizationId, userId)))
+          ? await this.heads.setRole(organizationId, userId, role)
+          : null;
+
+      const details = {
         status: isInternal ? AdminStatus.ACTIVE : AdminStatus.CREATED,
         addedById,
         jobTitleCode: resolvedJobTitleCode ?? '',
@@ -1177,7 +1262,18 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
         isAuthorizedRepresentative: authorizedRepresentative ?? false,
         systemSettings: systemSettings ?? true,
         isCompanyAdmin: true,
-      });
+      };
+      const assignment = replaced
+        ? ((await this.userRoleRepository.updateById(
+            String(replaced._id),
+            details,
+          )) ?? replaced)
+        : await this.userRoleRepository.assign({
+            userId: user._id as unknown as string,
+            organizationId,
+            roleId: role._id as Types.ObjectId,
+            ...details,
+          });
 
       this.logger.log(
         `Added company admin ${resolvedEmail} to org ${organizationId} as ${adminType} with role "${role.name}"`,
@@ -1244,19 +1340,30 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
     try {
       const allRoles =
         (await this.roleRepository.findByOrganization(organizationId)) ?? [];
-      // A role id selects that one role; matching it against the organization's
-      // own roles keeps another organization's id from selecting anything.
-      const scopedRoles =
-        query.role && Types.ObjectId.isValid(query.role)
-          ? allRoles.filter((role) => String(role._id) === query.role)
-          : await this.roleRepository.findByOrganizationAndParentSystemRoles(
-              organizationId,
-              query.role ? [query.role as SystemRole] : ADMIN_TIER_ROLES,
-            );
+      // Keys and ids can be mixed. Matching ids against the organization's own
+      // roles keeps another organization's id from selecting anything.
+      const requested = [query.role ?? []]
+        .flat()
+        .flatMap((value) => String(value).split(','))
+        .map((value) => value.trim())
+        .filter(Boolean);
+      const ids = requested.filter((value) => Types.ObjectId.isValid(value));
+      const keys = requested.filter((value) => !ids.includes(value));
+      const scopedRoles = allRoles.filter((role) =>
+        ids.includes(String(role._id)),
+      );
+      if (keys.length > 0 || requested.length === 0) {
+        scopedRoles.push(
+          ...((await this.roleRepository.findByOrganizationAndParentSystemRoles(
+            organizationId,
+            requested.length === 0 ? ADMIN_TIER_ROLES : (keys as SystemRole[]),
+          )) ?? []),
+        );
+      }
 
       const filters = await this.buildCompanyAdminFilters(
         organizationId,
-        query,
+        { ...query, role: requested },
         scopedRoles,
       );
 
@@ -1371,13 +1478,18 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
    * one role, so the new one replaces whatever they held; the assignment keeps
    * its id, status and flags. Nothing changes unless every user can be moved.
    *
+   * Moving admins to HOD makes each the head of the department they are in.
+   *
    * @param organizationId - The organization that owns the role
    * @param actorId - The user id making the change
    * @param roleId - The role to move the admins into
    * @param userIds - The admins' user ids
+   * @param replacedHeads - The new role of each HOD being replaced
    * @returns {Promise<CompanyAdminRow[]>} The updated admin rows
    *
+   * @throws {400} HOD: someone has no department, or two share one
    * @throws {403} The role is Owner, or an owner or the actor is being moved
+   * @throws {409} HOD: a department has one and `replacedHeads` leaves them out
    * @throws {404} Role not found, or a user is not a company admin
    */
   async moveAdminsToRole(
@@ -1385,6 +1497,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
     actorId: string,
     roleId: string,
     userIds: string[],
+    replacedHeads: ReplacedHead[] = [],
   ): Promise<CompanyAdminRow[]> {
     try {
       const role = Types.ObjectId.isValid(roleId)
@@ -1405,6 +1518,14 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
       }
 
       const ids = [...new Set(userIds)];
+      const headPlan = this.heads.isHeadRole(role)
+        ? await this.heads.planHeads(
+            organizationId,
+            await this.heads.candidates(organizationId, ids),
+            replacedHeads,
+            actorId,
+          )
+        : null;
       if (ids.includes(actorId)) {
         AppResponse.error({
           message: 'You cannot change your own role',
@@ -1412,7 +1533,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
         });
       }
 
-      const moves = await Promise.all(
+      await Promise.all(
         ids.map(async (userId) => {
           const held = await this.userRoleRepository.findByUserAndOrganization(
             userId,
@@ -1422,7 +1543,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
             this.assertMutableCompanyAdmin(assignment, 'change the role of'),
           );
 
-          const admin = held.find((assignment) => {
+          const isAdmin = held.some((assignment) => {
             const current = assignment.roleId as unknown as RoleDocument;
             return (
               assignment.isCompanyAdmin ||
@@ -1430,49 +1551,24 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
                 ADMIN_TIER_ROLES.includes(current.parentSystemRole))
             );
           });
-          if (!admin) {
+          if (!isAdmin) {
             AppResponse.error({
               message: `User ${userId} is not a company admin`,
               status: HttpStatus.NOT_FOUND,
             });
           }
-
-          // Keep the assignment already on this role, if any, so the unique
-          // index is not violated.
-          const kept =
-            held.find((a) => this.roleIdOf(a) === String(role!._id)) ?? admin!;
-
-          return { userId, held, kept };
         }),
       );
 
+      if (headPlan) await this.heads.applyHeads(organizationId, headPlan);
       const updated: UserRoleDocument[] = [];
-      for (const { userId, held, kept } of moves) {
-        const roleChanged = held.some(
-          (a) => this.roleIdOf(a) !== String(role!._id),
-        );
-        for (const other of held) {
-          if (String(other._id) === String(kept._id)) continue;
-          await this.userRoleRepository.remove(
-            userId,
-            new Types.ObjectId(this.roleIdOf(other)),
-            organizationId,
-          );
-        }
-
-        const assignment = await this.userRoleRepository.updateById(
-          String(kept._id),
-          {
-            roleId: role!._id as Types.ObjectId,
-            // Keeps them on the Company admin tab under a non-admin-tier role.
-            isCompanyAdmin: true,
-          },
+      for (const userId of ids) {
+        const assignment = await this.heads.setRole(
+          organizationId,
+          userId,
+          role!,
         );
         if (assignment) updated.push(assignment);
-
-        if (roleChanged) {
-          await this.employeeRepository.clearSupervisor(userId, organizationId);
-        }
       }
 
       this.logger.log(
@@ -1606,7 +1702,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
           organizationId,
           [requested as SystemRole],
         );
-      role = roles[0] ?? null;
+      role = roles.find((item) => item.isSystemRole) ?? roles[0] ?? null;
     }
 
     if (!role) {
@@ -1715,7 +1811,7 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
     const filters: ListCompanyAdminFilters = {
       organizationId,
       roleIds: roles.map((role) => role._id as Types.ObjectId),
-      includeCompanyAdminAssignments: !query.role,
+      includeCompanyAdminAssignments: !query.role?.length,
     };
 
     if (query.status) {
@@ -2019,20 +2115,6 @@ export class SettingsDomainAccessControlService implements OnModuleInit {
           : null,
       dateCreated: (assignment as TimestampedUserRole).createdAt ?? null,
     };
-  }
-
-  /**
-   * @Responsibility: Read the role id off an assignment. A populated role is a
-   * document, so stringifying roleId directly would yield "[object Object]" and
-   * make every comparison against a real role id fail.
-   */
-  private roleIdOf(assignment: UserRoleDocument): string {
-    const role = assignment.roleId as unknown as RoleDocument;
-    return String(
-      role && typeof role === 'object' && role._id
-        ? role._id
-        : assignment.roleId,
-    );
   }
 
   /**

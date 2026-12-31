@@ -110,10 +110,7 @@ export class SettingController {
   @Delete('access-control/role/delete/:id')
   @Roles(SystemRole.COMPANY_OWNER, SystemRole.HR_ADMIN)
   @HttpCode(HttpStatus.OK)
-  async deleteRole(
-    @CurrentUser() user: ICurrentUser,
-    @Param('id') id: string,
-  ) {
+  async deleteRole(@CurrentUser() user: ICurrentUser, @Param('id') id: string) {
     await this.settingService.deleteCustomRole(user.organizationId!, id);
     return AppResponse.success('Role deleted successfully', 200);
   }
@@ -146,6 +143,7 @@ export class SettingController {
       user.userId,
       roleId,
       moveAdminsToRoleDto.userIds,
+      moveAdminsToRoleDto.replacedHeads,
     );
     return AppResponse.success('Role updated successfully', 200, data);
   }

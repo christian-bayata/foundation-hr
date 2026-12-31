@@ -22,10 +22,7 @@ import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import type { CurrentUser as ICurrentUser, IRequest } from '../../../common';
 import { EmployeeService } from './employee.service';
 import { EmployeeChangeService } from './employee-change.service';
-import {
-  RoleChangeDto,
-  SalaryChangeDto,
-} from './dto/employee-change.dto';
+import { RoleChangeDto, SalaryChangeDto } from './dto/employee-change.dto';
 import {
   CreateEmployeeDto,
   CreateEmployeesDto,
@@ -99,8 +96,12 @@ export class EmployeeController {
     const scope = await MssContext.scope();
     const data = await this.employeeService.listEmployees({
       ...query,
-      // An MSS admin only sees their direct reports.
-      ...(scope ? { supervisorId: scope.supervisorId } : {}),
+      // An MSS admin only sees their direct reports; an HOD, their department.
+      ...(scope?.department
+        ? { employeeIds: scope.employeeIds }
+        : scope
+          ? { supervisorId: scope.supervisorId }
+          : {}),
       organizationId: req.user?.organizationId,
     });
 
@@ -194,7 +195,11 @@ export class EmployeeController {
     );
     const data = await this.employeeService.getEmployee(employeeId);
 
-    return AppResponse.success('Employee salary changed successfully', 200, data);
+    return AppResponse.success(
+      'Employee salary changed successfully',
+      200,
+      data,
+    );
   }
 
   @Post('/save-draft/:employeeId')
@@ -224,6 +229,7 @@ export class EmployeeController {
     SystemRole.HR_ADMIN,
     SystemRole.HR_OPS,
     SystemRole.DEPT_MANAGER,
+    SystemRole.HEAD_OF_DEPARTMENT,
     SystemRole.EMPLOYEE,
   )
   @HttpCode(HttpStatus.OK)
@@ -454,16 +460,26 @@ export class EmployeeController {
 
   /**
    * Keep an MSS admin's writes inside their own team: a new employee goes under
-   * them, and nobody can be handed to another supervisor.
+   * them (or, for an HOD, in their department), and nobody can be handed over
+   * to another team.
    */
   private async scopeSupervisor(
-    dto: { supervisorId?: string | null },
+    dto: { supervisorId?: string | null; departmentCode?: string | null },
     assignOnCreate: boolean,
   ): Promise<void> {
     const scope = await MssContext.scope();
     if (!scope) return;
 
-    if (assignOnCreate && dto.supervisorId === undefined) {
+    if (scope.department) {
+      if (assignOnCreate && !dto.departmentCode && scope.department.code) {
+        dto.departmentCode = scope.department.code;
+      }
+      if (assignOnCreate || dto.departmentCode !== undefined) {
+        await MssContext.assertOwnDepartment(dto.departmentCode);
+      }
+    }
+
+    if (assignOnCreate && !scope.department && dto.supervisorId === undefined) {
       dto.supervisorId = scope.supervisorId;
       return;
     }

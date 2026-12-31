@@ -23,6 +23,7 @@ describe('EmployeeChangeService', () => {
     findMany: jest.Mock;
   };
   let employee: any;
+  let heads: Record<string, jest.Mock<any>>;
 
   beforeEach(() => {
     employee = {
@@ -34,6 +35,11 @@ describe('EmployeeChangeService', () => {
       departmentCode: 'D1',
       salary: 1510000,
       salaryCurrency: 'NGN',
+    };
+    heads = {
+      departmentByCode: jest.fn<any>().mockResolvedValue(null),
+      planDepartmentMove: jest.fn<any>().mockResolvedValue(null),
+      applyDepartmentMove: jest.fn<any>().mockResolvedValue(undefined),
     };
     changes = {
       create: jest.fn().mockResolvedValue({}),
@@ -65,6 +71,7 @@ describe('EmployeeChangeService', () => {
       {
         findUser: async () => ({ firstName: 'Temilade', lastName: 'Odeniyi' }),
       } as any,
+      heads as any,
     );
   });
 

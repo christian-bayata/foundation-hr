@@ -4,11 +4,16 @@ import { AppResponse } from '../response/app-response';
 
 /**
  * What a Management Self-Service (MSS) admin is limited to: the employees whose
- * `supervisorId` is the admin's user id.
+ * `supervisorId` is the admin's user id or, for an HOD, everyone in their
+ * department.
  */
 export interface MssScope {
   supervisorId: string;
   employeeIds: string[];
+  /** Set when the scope is a department. Null when the admin has none. */
+  department?: { code: string | null };
+  /** Who else a department's people may report to. */
+  supervisorIds?: string[];
   /** The admin's own employee record, which self-service actions may touch. */
   selfEmployeeId?: string;
 }
@@ -39,13 +44,13 @@ export class MssContext {
     return store.cached;
   }
 
-  /** The direct-report ids a restricted caller may see; null when unrestricted. */
+  /** The employee ids a restricted caller may see; null when unrestricted. */
   static async employeeIds(): Promise<string[] | null> {
     return (await MssContext.scope())?.employeeIds ?? null;
   }
 
   /**
-   * @throws {403} The caller is an MSS admin and the employee is not their direct report
+   * @throws {403} The caller is an MSS admin and the employee is outside their scope
    */
   static async assertEmployee(
     employeeId: string | null | undefined,
@@ -59,7 +64,42 @@ export class MssContext {
       (!scope.employeeIds.includes(id) && id !== scope.selfEmployeeId)
     ) {
       AppResponse.error({
-        message: 'This employee is not one of your direct reports',
+        message: scope.department
+          ? 'This employee is not in your department'
+          : 'This employee is not one of your direct reports',
+        status: HttpStatus.FORBIDDEN,
+      });
+    }
+  }
+
+  /**
+   * @throws {403} The caller is an MSS admin and the employee is themselves
+   */
+  static async assertNotSelf(
+    employeeId: string | null | undefined,
+  ): Promise<void> {
+    const scope = await MssContext.scope();
+    if (scope?.selfEmployeeId && String(employeeId) === scope.selfEmployeeId) {
+      AppResponse.error({
+        message: 'You cannot decide your own request',
+        status: HttpStatus.FORBIDDEN,
+      });
+    }
+  }
+
+  /**
+   * An HOD may only place employees in their own department.
+   *
+   * @throws {403} The caller is an HOD and the department is another one
+   */
+  static async assertOwnDepartment(
+    departmentCode: string | null | undefined,
+  ): Promise<void> {
+    const scope = await MssContext.scope();
+    if (!scope?.department) return;
+    if (!departmentCode || departmentCode !== scope.department.code) {
+      AppResponse.error({
+        message: 'You can only place employees in your own department',
         status: HttpStatus.FORBIDDEN,
       });
     }
@@ -67,7 +107,8 @@ export class MssContext {
 
   /**
    * An MSS admin may only put employees under themselves, so a supervisor they
-   * set must be their own id.
+   * set must be their own id. An HOD may also choose the line managers of their
+   * department, or none.
    *
    * @throws {403} The caller is an MSS admin and `supervisorId` is someone else
    */
@@ -77,9 +118,18 @@ export class MssContext {
     const scope = await MssContext.scope();
     if (!scope) return;
 
+    if (
+      scope.department &&
+      (!supervisorId || scope.supervisorIds?.includes(supervisorId))
+    ) {
+      return;
+    }
+
     if (supervisorId !== scope.supervisorId) {
       AppResponse.error({
-        message: 'You can only assign employees to yourself as supervisor',
+        message: scope.department
+          ? 'You can only choose a line manager from your department'
+          : 'You can only assign employees to yourself as line manager',
         status: HttpStatus.FORBIDDEN,
       });
     }
@@ -96,7 +146,7 @@ export class MssContext {
 
   /**
    * A query fragment limiting per-employee records (requests, leave) to the
-   * caller's direct reports. Empty when the caller is not restricted.
+   * caller's own people. Empty when the caller is not restricted.
    */
   static async employeeFilter(): Promise<{ employeeId?: { $in: string[] } }> {
     const ids = await MssContext.employeeIds();

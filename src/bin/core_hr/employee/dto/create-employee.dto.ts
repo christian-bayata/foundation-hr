@@ -1,4 +1,6 @@
+import { Type } from 'class-transformer';
 import {
+  IsArray,
   IsDateString,
   IsEmail,
   IsEnum,
@@ -6,7 +8,9 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  ValidateNested,
 } from 'class-validator';
+import { ReplacedHeadDto } from '../../../generic/setting/access-control/dto/assign-role.dto';
 import { IRequest } from '../../../../common';
 import {
   ContactType,
@@ -93,7 +97,7 @@ export class CreateEmployeeDto {
   personalEmail?: string;
 
   @IsOptional()
-  @IsMongoId({ message: 'Supervisor id must be a valid MongoDB ID.' })
+  @IsMongoId({ message: 'Line manager id must be a valid MongoDB ID.' })
   supervisorId?: string | null;
 
   @IsOptional()
@@ -112,6 +116,18 @@ export class CreateEmployeeDto {
   @IsOptional()
   contractDetails?: ContractDetailsInput;
 
+  /** Required when the employee is an HOD and their department changes. */
+  @IsOptional()
+  @IsMongoId({ message: 'New role ID must be a valid MongoDB ID.' })
+  newRoleId?: string;
+
+  /** Needed when they become HOD of a department that already has one. */
+  @IsOptional()
+  @IsArray({ message: 'Replaced heads must be an array.' })
+  @ValidateNested({ each: true })
+  @Type(() => ReplacedHeadDto)
+  replacedHeads?: ReplacedHeadDto[];
+
   req?: IRequest;
 }
 
@@ -121,6 +137,11 @@ export class CreateEmployeesDto {
 }
 
 export class UpdateEmployeeDto extends CreateEmployeeDto {
+  /** The id or code of the department to move the employee to. */
+  @IsOptional()
+  @IsString()
+  departmentId?: string | null;
+
   @IsOptional()
   personalDetails?: PersonalDetails;
 

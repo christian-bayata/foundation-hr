@@ -15,7 +15,12 @@ import { QuestionSetService } from '../settings/question-set.service';
 import { CompetencyRepository } from '../settings/settings.repository';
 import type { Settings } from '../settings/settings.defaults';
 import { PerformanceSettingsService } from '../settings/settings.service';
-import { Actor, canReadAll } from '../shared/access/actor';
+import {
+  Actor,
+  canReadAll,
+  canReadPerson,
+  departmentClause,
+} from '../shared/access/actor';
 import { ExportService } from '../shared/access/export.service';
 import { ActivityEntity } from '../shared/activity/activity.schema';
 import {
@@ -107,7 +112,11 @@ export class FeedbackService implements OnModuleInit {
       const mine = await this.subjects.find(
         actor.organizationId,
         {
-          $or: [{ 'person.id': actor.id }, { managerId: actor.id }],
+          $or: [
+            { 'person.id': actor.id },
+            { managerId: actor.id },
+            ...departmentClause(actor),
+          ],
           excluded: false,
         },
         { select: 'cycleId' },
@@ -388,7 +397,11 @@ export class FeedbackService implements OnModuleInit {
     );
     const where: Record<string, any> = { cycleId: query.feedbackCycleId };
     if (!canReadAll(actor))
-      where.$or = [{ 'person.id': actor.id }, { managerId: actor.id }];
+      where.$or = [
+        { 'person.id': actor.id },
+        { managerId: actor.id },
+        ...departmentClause(actor),
+      ];
     const [subjects, raters] = await Promise.all([
       this.subjects.find(actor.organizationId, where, {
         sort: { 'person.name': 1 },
@@ -530,7 +543,11 @@ export class FeedbackService implements OnModuleInit {
         actor.organizationId,
         {
           cycleId: query.feedbackCycleId,
-          $or: [{ 'person.id': actor.id }, { managerId: actor.id }],
+          $or: [
+            { 'person.id': actor.id },
+            { managerId: actor.id },
+            ...departmentClause(actor),
+          ],
         },
         { select: '_id' },
       );
@@ -966,7 +983,7 @@ export class FeedbackService implements OnModuleInit {
   // ---- Reports ----
 
   async report(actor: Actor, subjectId: string, now = new Date()) {
-    const { cycle, subject } = await this.loadSubject(actor, subjectId);
+    const { cycle, subject } = await this.loadSubject(actor, subjectId, true);
     if (!cycle.closedAt)
       return conflict('Results stay sealed until the cycle closes');
     if (subject.excluded)
@@ -1259,13 +1276,15 @@ export class FeedbackService implements OnModuleInit {
       : conflict(`This 360 cycle is ${cycle.status.replace(/_/g, ' ')}`);
   }
 
-  private async loadSubject(actor: Actor, subjectId: string) {
+  /** An HOD only reads: pass `read` where nothing is changed. */
+  private async loadSubject(actor: Actor, subjectId: string, read = false) {
     const subject =
       (await this.subjects.findById(actor.organizationId, subjectId)) ??
       notFound('Person not found in this 360 cycle');
     if (
       !canReadAll(actor) &&
-      ![subject.person.id, subject.managerId].includes(actor.id)
+      ![subject.person.id, subject.managerId].includes(actor.id) &&
+      !(read && canReadPerson(actor, subject.person.id))
     )
       return forbidden('You cannot see this person’s 360');
     return {

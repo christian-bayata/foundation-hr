@@ -10,10 +10,7 @@ import { isValidObjectId, Mongoose, QueryFilter } from 'mongoose';
 import { AppResponse } from '../../../common/response/app-response';
 import { EmailService } from '../../../email/email.service';
 import { MailDispatcherDto } from '../../../email/dto/send-mail.dto';
-import {
-  buildEmail,
-  dateAndTime,
-} from '../../../email/email';
+import { buildEmail, dateAndTime } from '../../../email/email';
 import {
   CreateEmployeeDto,
   UpdateEmployeeDto,
@@ -57,7 +54,10 @@ import { SystemRole } from '../../generic/auth/enum/role.enum';
 import { EmployeeOnboardingStep } from './entity/employee.schema';
 import { EmployeeAcceptInviteDto } from './dto/invite-employees.dto';
 import { EmployeeSetPasswordDto } from './dto/set-password.dto';
-import { contractDetailsSchema, contractFileSchema } from './dto/contract-details.schema';
+import {
+  contractDetailsSchema,
+  contractFileSchema,
+} from './dto/contract-details.schema';
 import { OnboardingContractDto } from './dto/onboarding-contract.dto';
 import { UserRepository } from '../../generic/auth/repository/user.repository';
 import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
@@ -471,7 +471,12 @@ export class EmployeeService {
    */
   private async resolveSupervisor(
     employee: EmployeeDocument,
-  ): Promise<{ id: string; name: string; avatar: string | null; avatarUrl: string | null } | null> {
+  ): Promise<{
+    id: string;
+    name: string;
+    avatar: string | null;
+    avatarUrl: string | null;
+  } | null> {
     if (!employee.supervisorId) return null;
 
     const admin = await this.userRepository.findUser(
@@ -497,8 +502,8 @@ export class EmployeeService {
 
   /**
    * @Responsibility: Check that a supervisor being assigned is an admin of the
-   * organization (holds an active role there), so Dept Managers and other MSS
-   * admins can supervise too. A blank value clears the assignment.
+   * organization (holds an active role there), so Line Managers, HODs and other
+   * admins can all supervise. A blank value clears the assignment.
    *
    * @throws {404} Supervisor not found
    */
@@ -518,7 +523,7 @@ export class EmployeeService {
 
     if (!isAdmin) {
       AppResponse.error({
-        message: `Supervisor not found`,
+        message: `Line manager not found`,
         status: HttpStatus.NOT_FOUND,
       });
     }
@@ -651,6 +656,19 @@ export class EmployeeService {
         update.status = EmployeeStatus.DRAFT;
       }
 
+      // Placing an HOD in another department also needs a new role for them.
+      if (
+        update.departmentCode !== undefined &&
+        update.departmentCode !== (employee.departmentCode ?? null)
+      ) {
+        await this.employeeChangeService.moveHead(
+          employee,
+          update.departmentCode,
+          dto!,
+          dto!.req?.user,
+        );
+      }
+
       const updated = await this.employeeRepository.updateById(
         inviteId,
         update,
@@ -708,11 +726,16 @@ export class EmployeeService {
 
       // Job title, department and salary change through the role-change and
       // salary-change endpoints, so every change is logged as an activity.
-      const locked = ['jobTitleCode', 'departmentCode', 'salary', 'salaryCurrency'];
+      const locked = [
+        'jobTitleCode',
+        'departmentCode',
+        'salary',
+        'salaryCurrency',
+      ];
       if (dto && locked.some((key) => (dto as any)[key] !== undefined)) {
         AppResponse.error({
           message:
-            'Job title, department and salary cannot be edited here. Use the role-change and salary-change endpoints.',
+            'Job title, department and salary cannot be edited here. Use departmentId to change the department, or the role-change and salary-change endpoints.',
           status: HttpStatus.BAD_REQUEST,
         });
       }
@@ -735,7 +758,7 @@ export class EmployeeService {
       ) {
         if (!user.adminUserId) {
           AppResponse.error({
-            message: `Only an administrator can change the supervisor.`,
+            message: `Only an administrator can change the line manager.`,
             status: HttpStatus.FORBIDDEN,
           });
         }
@@ -765,6 +788,15 @@ export class EmployeeService {
         );
       }
 
+      // Last, so an invalid request never moves anyone.
+      if (dto?.departmentId) {
+        await this.employeeChangeService.changeDepartment(
+          employee,
+          dto.departmentId,
+          dto,
+          user,
+        );
+      }
       await this.employeeRepository.updateById(employeeId, update);
 
       return 'Employee details updated';
@@ -1110,7 +1142,9 @@ export class EmployeeService {
         );
       } catch (error: any) {
         result.error = `Employee created, but onboarding failed: ${messageOf(error)}`;
-        this.logger.error(`Onboarding failed for ${result._id}: ${error?.message}`);
+        this.logger.error(
+          `Onboarding failed for ${result._id}: ${error?.message}`,
+        );
         continue;
       }
 
@@ -2208,7 +2242,10 @@ export class EmployeeService {
 
       const { error, value } = contractFileSchema
         .required()
-        .validate(dto?.finalContract, { abortEarly: false, stripUnknown: true });
+        .validate(dto?.finalContract, {
+          abortEarly: false,
+          stripUnknown: true,
+        });
       if (error) {
         AppResponse.error({
           message: error.details.map((d) => d.message).join(' '),
@@ -2220,7 +2257,10 @@ export class EmployeeService {
         'contractDetails.finalContract': value,
       });
 
-      return { ...(details as any).toObject?.() ?? details, finalContract: value };
+      return {
+        ...((details as any).toObject?.() ?? details),
+        finalContract: value,
+      };
     } catch (error: any) {
       error.location = `EmployeeServices.${this.saveOnboardingContract.name} method`;
       AppResponse.error(error);
@@ -2518,6 +2558,7 @@ export class EmployeeService {
         location: query.location?.trim() || undefined,
         supervisorId: query.supervisorId?.trim() || undefined,
         lineManagerId: query.lineManagerId?.trim() || undefined,
+        employeeIds: query.employeeIds,
         organizationId: query.organizationId,
         onLeaveIds: await this.onLeaveIdsFor(query.organizationId),
       };

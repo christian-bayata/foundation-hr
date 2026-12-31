@@ -21,11 +21,32 @@ export interface Actor {
   isViewer: boolean;
   /** Owner or HR admin; approves restricted exports and sees fairness data. */
   isHrLead: boolean;
+  /**
+   * The people of an HOD's department, themselves left out: the HOD reads their
+   * records but changes nothing. Missing for everyone else.
+   */
+  departmentPeople?: string[];
   roleLabel: string;
 }
 
 export const canReadAll = (actor: Actor): boolean =>
   actor.isAdmin || actor.isViewer;
+
+/** Reads this person's records without having a part in them. */
+export const canReadPerson = (
+  actor: Actor,
+  personId?: string | null,
+): boolean =>
+  canReadAll(actor) ||
+  Boolean(personId && actor.departmentPeople?.includes(personId));
+
+/** Query conditions for the department an HOD may read; none for others. */
+export const departmentClause = (
+  actor: Actor,
+): { 'person.id': { $in: string[] } }[] =>
+  actor.departmentPeople?.length
+    ? [{ 'person.id': { $in: actor.departmentPeople } }]
+    : [];
 
 export const PERFORMANCE_ADMIN_KEY = 'performanceAdmin';
 

@@ -69,7 +69,7 @@ export class CreateRoleDto {
   parentSystemRole: SystemRole;
 
   @IsEnum(InfoAccess, {
-    message: 'Info access must be either DIRECT_REPORTS_ONLY or EVERYONE.',
+    message: 'Info access must be direct_reports_only, department or everyone.',
   })
   @IsOptional()
   infoAccess?: InfoAccess;

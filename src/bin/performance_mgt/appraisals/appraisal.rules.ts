@@ -3,7 +3,7 @@ import type { Cycle } from '../cycles/cycle.schema';
 import { goalProgress } from '../goals/goal.rules';
 import type { Goal } from '../goals/goal.schema';
 import type { Settings } from '../settings/settings.defaults';
-import { Actor, canReadAll } from '../shared/access/actor';
+import { Actor, canReadAll, canReadPerson } from '../shared/access/actor';
 import type { Stored } from '../shared/repository/org.repository';
 import { round } from '../shared/util/format';
 import { overallScore, ScoreWeights, weighted } from '../shared/util/scoring';
@@ -185,7 +185,13 @@ export function scoreReview(
 }
 
 export type Viewer =
-  'employee' | 'manager' | 'second_reviewer' | 'panel' | 'admin';
+  | 'employee'
+  | 'manager'
+  | 'second_reviewer'
+  | 'panel'
+  | 'admin'
+  /** The HOD of the person's department: reads, never acts. */
+  | 'head';
 
 /**
  * How someone stands towards an appraisal; null when they may not open it.
@@ -200,7 +206,8 @@ export function viewerOf(
   if (canReadAll(actor)) return 'admin';
   if (appraisal.managerId === actor.id) return 'manager';
   if (appraisal.secondReviewerId === actor.id) return 'second_reviewer';
-  return panelIds.includes(actor.id) ? 'panel' : null;
+  if (panelIds.includes(actor.id)) return 'panel';
+  return canReadPerson(actor, appraisal.person.id) ? 'head' : null;
 }
 
 const rounded = (scores: Scores | null): Scores | null =>
@@ -225,7 +232,7 @@ export function present(
   const out =
     viewer === 'employee'
       ? employeesCanSee(cycle, now)
-      : viewer === 'manager'
+      : viewer === 'manager' || viewer === 'head'
         ? managersCanSee(cycle, now)
         : true;
   const final = appraisal.finalBand;
@@ -324,7 +331,8 @@ export function present(
     (viewer !== 'panel' &&
       general.recommendations.visibleTo === 'hr_and_reviewers');
   const bandsOnly =
-    viewer === 'manager' && visibility.managerSees === 'bands_only';
+    (viewer === 'manager' || viewer === 'head') &&
+    visibility.managerSees === 'bands_only';
   return {
     ...base,
     self: selfVisible ? appraisal.self : null,

@@ -173,6 +173,54 @@ export class OrganizationDepartmentRepository {
   }
 
   /**
+   * @Responsibility: Make someone the head of a department, or remove the head.
+   * Applies only while the head is still the expected one, so two changes at
+   * the same time cannot both succeed.
+   *
+   * @returns {Promise<boolean>} False when the head had already changed
+   */
+  async setHead(
+    organizationId: string,
+    departmentId: string,
+    expectedHeadId: string | null,
+    headId: string | null,
+  ): Promise<boolean> {
+    const result = await this.organizationDepartmentModel.updateOne(
+      {
+        _id: departmentId,
+        organizationId,
+        headOfDepartmentId: expectedHeadId,
+      },
+      { $set: { headOfDepartmentId: headId } },
+    );
+    return result.matchedCount > 0;
+  }
+
+  /** Removes someone as head of every department, except the given one. */
+  async clearHead(
+    organizationId: string,
+    headId: string,
+    exceptDepartmentId?: string,
+  ): Promise<void> {
+    await this.organizationDepartmentModel.updateMany(
+      {
+        organizationId,
+        headOfDepartmentId: headId,
+        ...(exceptDepartmentId ? { _id: { $ne: exceptDepartmentId } } : {}),
+      },
+      { $set: { headOfDepartmentId: null } },
+    );
+  }
+
+  /** Every department that names a head, across all organizations. */
+  async findWithHead(): Promise<OrganizationDepartmentDocument[]> {
+    return this.organizationDepartmentModel
+      .find({ headOfDepartmentId: { $ne: null } })
+      .lean()
+      .exec() as unknown as Promise<OrganizationDepartmentDocument[]>;
+  }
+
+  /**
    * @Responsibility: Create one or more new department documents additively
    * without reconciling/deleting existing departments. Used by the Add
    * Department feature.

@@ -1,8 +1,4 @@
-import {
-  EmployeeStatus,
-  EmployeeType,
-  JobType,
-} from '../enum/employee.enum';
+import { EmployeeStatus, EmployeeType, JobType } from '../enum/employee.enum';
 
 export interface ListEmployeeQuery {
   search?: string;
@@ -15,6 +11,8 @@ export interface ListEmployeeQuery {
   location?: string;
   supervisorId?: string;
   lineManagerId?: string;
+  /** Only these employees; set for callers limited to a department. */
+  employeeIds?: string[];
   organizationId?: string;
   sortBy?: string;
   sortDir?: 'asc' | 'desc';
@@ -33,6 +31,7 @@ export interface ListEmployeeFilters {
   location?: string;
   supervisorId?: string;
   lineManagerId?: string;
+  employeeIds?: string[];
   organizationId?: string;
   /** Ids of employees with approved leave covering today. */
   onLeaveIds?: string[];
@@ -55,7 +54,12 @@ export interface EmployeeDirectoryEntry {
   departmentCode: string | null;
   jobTitleCode: string | null;
   supervisorId: string | null;
-  supervisor: { id: string; name: string; avatar: string | null; avatarUrl: string | null } | null;
+  supervisor: {
+    id: string;
+    name: string;
+    avatar: string | null;
+    avatarUrl: string | null;
+  } | null;
   lineManagerId: string | null;
   lineManager: LineManagerSummary | null;
   location: string | null;

@@ -4,6 +4,7 @@ import { describe, it, expect, beforeEach, jest } from '@jest/globals';
 import { Types } from 'mongoose';
 import { AppException } from '../../../../common/response/app-exception';
 import { OrganizationRepository } from '../../../core_hr/organization/repository/organization.repository';
+import { HeadOfDepartmentService } from '../access-control/head-of-department.service';
 import { OrganizationDepartmentRepository } from '../../../core_hr/organization/repository/organization-department.repository';
 import { JobTitleRepository } from '../../../core_hr/organization/repository/job-title.repository';
 import { EmployeeService } from '../../../core_hr/employee/employee.service';
@@ -51,6 +52,7 @@ describe('SettingsDomainOrganisationService', () => {
     updateOrg: jest.Mock<AnyPromiseFn>;
     updateById: jest.Mock<AnyPromiseFn>;
   };
+  let heads: Record<string, jest.Mock<AnyPromiseFn>>;
   let organizationDepartmentRepository: {
     findByOrganization: jest.Mock<AnyPromiseFn>;
     findByCode: jest.Mock<AnyPromiseFn>;
@@ -132,6 +134,10 @@ describe('SettingsDomainOrganisationService', () => {
     inviteeUserRepository = {
       findByIds: jest.fn<AnyPromiseFn>().mockResolvedValue([]),
     };
+    heads = {
+      changeHead: jest.fn<AnyPromiseFn>().mockResolvedValue(async () => {}),
+      currentHead: jest.fn<AnyPromiseFn>().mockResolvedValue(null),
+    };
     userRoleRepository = {
       findByOrganization: jest.fn<AnyPromiseFn>().mockResolvedValue([]),
     };
@@ -169,6 +175,7 @@ describe('SettingsDomainOrganisationService', () => {
         { provide: FileUploadService, useValue: fileUploadService },
         { provide: InviteeUserRepository, useValue: inviteeUserRepository },
         { provide: UserRoleRepository, useValue: userRoleRepository },
+        { provide: HeadOfDepartmentService, useValue: heads },
         {
           provide: AuthUtility,
           useValue: { generateRandomString: jest.fn(() => 'generated-code') },
@@ -718,15 +725,18 @@ describe('SettingsDomainOrganisationService', () => {
         navigationBackgroundColor: '#FAFDFF',
       });
 
-      expect(organizationRepository.updateOrg).toHaveBeenCalledWith({ _id: ORG_ID }, {
-        branding: {
-          logoUrl: null,
-          navigationBackgroundColor: '#FAFDFF',
-          buttonColor: null,
-          customDomains: [],
-          loginPageImages: [],
+      expect(organizationRepository.updateOrg).toHaveBeenCalledWith(
+        { _id: ORG_ID },
+        {
+          branding: {
+            logoUrl: null,
+            navigationBackgroundColor: '#FAFDFF',
+            buttonColor: null,
+            customDomains: [],
+            loginPageImages: [],
+          },
         },
-      });
+      );
     });
 
     it('throws a 404 when the organization does not exist', async () => {
@@ -739,7 +749,9 @@ describe('SettingsDomainOrganisationService', () => {
 
     it('throws an error when the update fails', async () => {
       organizationRepository.findOrg.mockResolvedValue({ _id: ORG_ID });
-      organizationRepository.updateOrg.mockRejectedValue(new Error('write failed'));
+      organizationRepository.updateOrg.mockRejectedValue(
+        new Error('write failed'),
+      );
 
       await expect(
         service.updateBranding(ORG_ID, { buttonColor: '#43A047' }),
@@ -938,9 +950,16 @@ describe('SettingsDomainOrganisationService', () => {
         headOfDepartmentId: DIRECTOR_ID,
       });
 
+      expect(heads.changeHead).toHaveBeenCalledWith(
+        ORG_ID,
+        FINANCE,
+        DIRECTOR_ID,
+        undefined,
+        undefined,
+      );
       expect(
         organizationDepartmentRepository.updateOrgDept,
-      ).toHaveBeenCalledWith({ organizationId: ORG_ID, code: CODE }, { headOfDepartmentId: DIRECTOR_ID });
+      ).not.toHaveBeenCalled();
       expect(result).toBe('Updated department');
     });
 
@@ -953,7 +972,10 @@ describe('SettingsDomainOrganisationService', () => {
 
       expect(
         organizationDepartmentRepository.updateOrgDept,
-      ).toHaveBeenCalledWith({ organizationId: ORG_ID, code: CODE }, { name: 'Finance & Accounting' });
+      ).toHaveBeenCalledWith(
+        { organizationId: ORG_ID, code: CODE },
+        { name: 'Finance & Accounting' },
+      );
     });
 
     it('clears the head of department with an explicit null', async () => {
@@ -970,9 +992,13 @@ describe('SettingsDomainOrganisationService', () => {
         headOfDepartmentId: null,
       });
 
-      expect(
-        organizationDepartmentRepository.updateOrgDept,
-      ).toHaveBeenCalledWith({ organizationId: ORG_ID, code: CODE }, { headOfDepartmentId: null });
+      expect(heads.changeHead).toHaveBeenCalledWith(
+        ORG_ID,
+        expect.objectContaining({ headOfDepartmentId: DIRECTOR_ID }),
+        null,
+        undefined,
+        undefined,
+      );
     });
 
     it('resolves a parent department by code', async () => {
@@ -986,7 +1012,10 @@ describe('SettingsDomainOrganisationService', () => {
 
       expect(
         organizationDepartmentRepository.updateOrgDept,
-      ).toHaveBeenCalledWith({ organizationId: ORG_ID, code: CODE }, { parentDepartmentId: LEGAL_ID });
+      ).toHaveBeenCalledWith(
+        { organizationId: ORG_ID, code: CODE },
+        { parentDepartmentId: LEGAL_ID },
+      );
     });
 
     it('resolves a parent department by name', async () => {
@@ -1000,7 +1029,10 @@ describe('SettingsDomainOrganisationService', () => {
 
       expect(
         organizationDepartmentRepository.updateOrgDept,
-      ).toHaveBeenCalledWith({ organizationId: ORG_ID, code: CODE }, { parentDepartmentId: LEGAL_ID });
+      ).toHaveBeenCalledWith(
+        { organizationId: ORG_ID, code: CODE },
+        { parentDepartmentId: LEGAL_ID },
+      );
     });
 
     it('clears the parent with an explicit null parentCode', async () => {
@@ -1018,7 +1050,10 @@ describe('SettingsDomainOrganisationService', () => {
 
       expect(
         organizationDepartmentRepository.updateOrgDept,
-      ).toHaveBeenCalledWith({ organizationId: ORG_ID, code: CODE }, { parentDepartmentId: null });
+      ).toHaveBeenCalledWith(
+        { organizationId: ORG_ID, code: CODE },
+        { parentDepartmentId: null },
+      );
     });
 
     it('clears the parent when the parent code cannot be resolved', async () => {
@@ -1028,7 +1063,10 @@ describe('SettingsDomainOrganisationService', () => {
 
       expect(
         organizationDepartmentRepository.updateOrgDept,
-      ).toHaveBeenCalledWith({ organizationId: ORG_ID, code: CODE }, { parentDepartmentId: null });
+      ).toHaveBeenCalledWith(
+        { organizationId: ORG_ID, code: CODE },
+        { parentDepartmentId: null },
+      );
     });
 
     it('clears the parent when the department is set as its own parent', async () => {
@@ -1038,7 +1076,10 @@ describe('SettingsDomainOrganisationService', () => {
 
       expect(
         organizationDepartmentRepository.updateOrgDept,
-      ).toHaveBeenCalledWith({ organizationId: ORG_ID, code: CODE }, { parentDepartmentId: null });
+      ).toHaveBeenCalledWith(
+        { organizationId: ORG_ID, code: CODE },
+        { parentDepartmentId: null },
+      );
     });
 
     it('rejects a name that collides with another department', async () => {
@@ -1064,7 +1105,10 @@ describe('SettingsDomainOrganisationService', () => {
 
       expect(
         organizationDepartmentRepository.updateOrgDept,
-      ).toHaveBeenCalledWith({ organizationId: ORG_ID, code: CODE }, { name: 'Finance' });
+      ).toHaveBeenCalledWith(
+        { organizationId: ORG_ID, code: CODE },
+        { name: 'Finance' },
+      );
     });
 
     it('propagates errors thrown while updating the department', async () => {
@@ -1568,9 +1612,12 @@ describe('SettingsDomainOrganisationService', () => {
         promotionsAndOffers: true,
       });
 
-      expect(organizationRepository.updateOrg).toHaveBeenCalledWith({ _id: ORG_ID }, {
-        notifications: merged,
-      });
+      expect(organizationRepository.updateOrg).toHaveBeenCalledWith(
+        { _id: ORG_ID },
+        {
+          notifications: merged,
+        },
+      );
       expect(result).toBe('Updated notification preferences');
     });
 
@@ -1588,9 +1635,12 @@ describe('SettingsDomainOrganisationService', () => {
         smsNotifications: true,
       });
 
-      expect(organizationRepository.updateOrg).toHaveBeenCalledWith({ _id: ORG_ID }, {
-        notifications: merged,
-      });
+      expect(organizationRepository.updateOrg).toHaveBeenCalledWith(
+        { _id: ORG_ID },
+        {
+          notifications: merged,
+        },
+      );
       expect(result).toBe('Updated notification preferences');
     });
 
@@ -1935,7 +1985,9 @@ describe('SettingsDomainOrganisationService', () => {
         responsibleParty: 'IT',
         taskType: 'Return equipment',
         dueDate: '3_days_before_last_day',
-        completionRequirements: [{ step: 'Laptop returned', isCompleted: false }],
+        completionRequirements: [
+          { step: 'Laptop returned', isCompleted: false },
+        ],
       } as any);
 
       const saved =
@@ -2356,11 +2408,11 @@ describe('SettingsDomainOrganisationService', () => {
       });
       organizationRepository.updateById.mockResolvedValue({ _id: ORG_ID });
 
-      const result = await service.reorderWorkflowSteps(ORG_ID, WorkflowType.ONBOARDING, [
-        String(third._id),
-        String(first._id),
-        String(second._id),
-      ]);
+      const result = await service.reorderWorkflowSteps(
+        ORG_ID,
+        WorkflowType.ONBOARDING,
+        [String(third._id), String(first._id), String(second._id)],
+      );
 
       expect(result).toHaveLength(3);
       expect(result[0].stepName).toBe('Third');
@@ -2390,9 +2442,11 @@ describe('SettingsDomainOrganisationService', () => {
       });
       organizationRepository.updateById.mockResolvedValue({ _id: ORG_ID });
 
-      const result = await service.reorderWorkflowSteps(ORG_ID, WorkflowType.ONBOARDING, [
-        String(third._id),
-      ]);
+      const result = await service.reorderWorkflowSteps(
+        ORG_ID,
+        WorkflowType.ONBOARDING,
+        [String(third._id)],
+      );
 
       expect(result.map((s) => s.stepName)).toEqual([
         'Third',
@@ -2413,7 +2467,9 @@ describe('SettingsDomainOrganisationService', () => {
       });
 
       await expect(
-        service.reorderWorkflowSteps(ORG_ID, WorkflowType.ONBOARDING, ['missing-id']),
+        service.reorderWorkflowSteps(ORG_ID, WorkflowType.ONBOARDING, [
+          'missing-id',
+        ]),
       ).rejects.toThrow(AppException);
       expect(organizationRepository.updateById).not.toHaveBeenCalled();
     });
@@ -2991,7 +3047,9 @@ describe('SettingsDomainOrganisationService', () => {
 
       const result = await service.getRequestWorkflows(ORG_ID);
 
-      expect(result.requestTypes).toHaveLength(Object.values(RequestType).length);
+      expect(result.requestTypes).toHaveLength(
+        Object.values(RequestType).length,
+      );
       expect(result.requestTypes[0]).toEqual({
         type: RequestType.EMPLOYEE_TERMINATION,
         label: 'Employee termination',
@@ -3318,9 +3376,7 @@ describe('SettingsDomainOrganisationService', () => {
       organizationRepository.findOrg.mockResolvedValue({
         _id: ORG_ID,
         leaveManagement: {
-          leaveCategories: [
-            { id: 'annual_leave', label: 'Annual leave' },
-          ],
+          leaveCategories: [{ id: 'annual_leave', label: 'Annual leave' }],
           allowCarryover: false,
           autoApprovalEnabled: false,
           approvalDeadline: null,
@@ -3349,9 +3405,7 @@ describe('SettingsDomainOrganisationService', () => {
       organizationRepository.findOrg.mockResolvedValue({
         _id: ORG_ID,
         leaveManagement: {
-          leaveCategories: [
-            { id: 'annual_leave', label: 'Annual leave' },
-          ],
+          leaveCategories: [{ id: 'annual_leave', label: 'Annual leave' }],
           allowCarryover: false,
           autoApprovalEnabled: false,
           approvalDeadline: null,
@@ -3400,9 +3454,7 @@ describe('SettingsDomainOrganisationService', () => {
       organizationRepository.findOrg.mockResolvedValue({
         _id: ORG_ID,
         leaveManagement: {
-          leaveCategories: [
-            { id: 'annual_leave', label: 'Annual leave' },
-          ],
+          leaveCategories: [{ id: 'annual_leave', label: 'Annual leave' }],
           allowCarryover: false,
           autoApprovalEnabled: false,
           approvalDeadline: null,
@@ -3437,9 +3489,7 @@ describe('SettingsDomainOrganisationService', () => {
       organizationRepository.findOrg.mockResolvedValue({
         _id: ORG_ID,
         leaveManagement: {
-          leaveCategories: [
-            { id: 'annual_leave', label: 'Annual leave' },
-          ],
+          leaveCategories: [{ id: 'annual_leave', label: 'Annual leave' }],
           allowCarryover: false,
           autoApprovalEnabled: false,
           approvalDeadline: null,
@@ -3473,9 +3523,7 @@ describe('SettingsDomainOrganisationService', () => {
       organizationRepository.findOrg.mockResolvedValue({
         _id: ORG_ID,
         leaveManagement: {
-          leaveCategories: [
-            { id: 'annual_leave', label: 'Annual leave' },
-          ],
+          leaveCategories: [{ id: 'annual_leave', label: 'Annual leave' }],
           allowCarryover: false,
           autoApprovalEnabled: false,
           approvalDeadline: null,
@@ -4524,11 +4572,37 @@ describe('SettingsDomainOrganisationService', () => {
         _id: ORG_ID,
         offboardingDocuments: {
           employerExitDocuments: [
-            { id: 'relieving_letter', name: 'Relieving Letter', fileType: 'PDF', url: null, requiresSignature: false },
-            { id: 'final_payslip', name: 'Final Payslip', fileType: null, url: 'https://files.example.com/payslip.pdf', requiresSignature: false },
+            {
+              id: 'relieving_letter',
+              name: 'Relieving Letter',
+              fileType: 'PDF',
+              url: null,
+              requiresSignature: false,
+            },
+            {
+              id: 'final_payslip',
+              name: 'Final Payslip',
+              fileType: null,
+              url: 'https://files.example.com/payslip.pdf',
+              requiresSignature: false,
+            },
           ],
-          complianceChecklist: [{ id: 'it_clearance', label: 'IT clearance', description: null, selected: true }],
-          internalVerifications: [{ id: 'asset_return', label: 'Asset return', description: null, selected: true }],
+          complianceChecklist: [
+            {
+              id: 'it_clearance',
+              label: 'IT clearance',
+              description: null,
+              selected: true,
+            },
+          ],
+          internalVerifications: [
+            {
+              id: 'asset_return',
+              label: 'Asset return',
+              description: null,
+              selected: true,
+            },
+          ],
           dataRetentionPeriod: null,
         },
       });
@@ -4538,21 +4612,42 @@ describe('SettingsDomainOrganisationService', () => {
         url: 'https://files.example.com/relieving.pdf',
       });
 
-      const saved = (organizationRepository.updateById.mock.calls[0] as any[])[1].offboardingDocuments;
-      expect(organizationRepository.updateById).toHaveBeenCalledWith(ORG_ID, expect.anything());
-      expect(saved.employerExitDocuments[0].url).toBe('https://files.example.com/relieving.pdf');
-      expect(saved.employerExitDocuments[1].url).toBe('https://files.example.com/payslip.pdf');
+      const saved = (
+        organizationRepository.updateById.mock.calls[0] as any[]
+      )[1].offboardingDocuments;
+      expect(organizationRepository.updateById).toHaveBeenCalledWith(
+        ORG_ID,
+        expect.anything(),
+      );
+      expect(saved.employerExitDocuments[0].url).toBe(
+        'https://files.example.com/relieving.pdf',
+      );
+      expect(saved.employerExitDocuments[1].url).toBe(
+        'https://files.example.com/payslip.pdf',
+      );
       expect(saved.complianceChecklist).toHaveLength(1);
       expect(saved.internalVerifications).toHaveLength(1);
     });
 
-    it('throws 409 when renaming to another document\'s name', async () => {
+    it("throws 409 when renaming to another document's name", async () => {
       organizationRepository.findOrg.mockResolvedValue({
         _id: ORG_ID,
         offboardingDocuments: {
           employerExitDocuments: [
-            { id: 'relieving_letter', name: 'Relieving Letter', fileType: null, url: null, requiresSignature: false },
-            { id: 'final_payslip', name: 'Final Payslip', fileType: null, url: null, requiresSignature: false },
+            {
+              id: 'relieving_letter',
+              name: 'Relieving Letter',
+              fileType: null,
+              url: null,
+              requiresSignature: false,
+            },
+            {
+              id: 'final_payslip',
+              name: 'Final Payslip',
+              fileType: null,
+              url: null,
+              requiresSignature: false,
+            },
           ],
           complianceChecklist: [],
           dataRetentionPeriod: null,
@@ -4560,7 +4655,9 @@ describe('SettingsDomainOrganisationService', () => {
       });
 
       await expect(
-        service.updateEmployerExitDocument(ORG_ID, 'relieving_letter', { name: 'final payslip' }),
+        service.updateEmployerExitDocument(ORG_ID, 'relieving_letter', {
+          name: 'final payslip',
+        }),
       ).rejects.toMatchObject({ status: 409 });
       expect(organizationRepository.updateById).not.toHaveBeenCalled();
     });

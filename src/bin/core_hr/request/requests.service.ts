@@ -1,6 +1,7 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { QueryFilter, Types } from 'mongoose';
 import type { CurrentUser as ICurrentUser } from '../../../common';
+import { MssContext } from '../../../common/mss/mss-context';
 import { AppResponse } from '../../../common/response/app-response';
 import { buildEmail, buildMessage, lowerFirst } from '../../../email/email';
 import type { BuiltEmail } from '../../../email/email.types';
@@ -751,6 +752,8 @@ export class RequestsService {
     const where: Where = {
       organizationId,
       status: { $ne: RequestStatus.DRAFT },
+      // An MSS admin only exports their own people's requests.
+      ...(await MssContext.employeeFilter()),
     } as Where;
     if (query.requestType) where.requestType = query.requestType;
     const range: Record<string, Date> = {};
@@ -794,6 +797,7 @@ export class RequestsService {
         ],
       },
       dueAt: { $lte: now },
+      ...(await MssContext.employeeFilter()),
     } as Where;
     if (dto.requestId) {
       (where as Record<string, unknown>)._id = dto.requestId;
@@ -952,6 +956,10 @@ export class RequestsService {
   ): Promise<RequestRecordDocument> {
     const record = await this.recordOrFail(organizationId, requestId);
     if (!(await this.canView(record, actor, mode))) {
+      // Outside an HOD's department is a refusal, not a missing request.
+      if (mode === 'admin' && (await MssContext.scope())?.department) {
+        await MssContext.assertEmployee(record.employeeId);
+      }
       this.fail('Request not found', HttpStatus.NOT_FOUND);
     }
     return record;
@@ -1649,7 +1657,8 @@ export class RequestsService {
 
   /**
    * Who acted and in what capacity, kept as it was at the time. Someone who
-   * holds the step's role acts as that role; an Owner or HR Admin without it
+   * holds the step's role, or is the employee's line manager on a Line Manager
+   * step, acts as that role; an Owner or HR Admin without it
    * acts on behalf of the role, under their own role's name.
    */
   private actingAs(
@@ -1658,9 +1667,9 @@ export class RequestsService {
     roleId: string,
     employeeId: string,
   ): Person {
-    const held = actor.roles.find((role) => role.id === roleId);
-    if (held && this.approval.canActAs(actor, roleId, employeeId)) {
-      return { ...person, roleName: held.name, onBehalf: false };
+    const grant = this.approval.grantFor(actor, roleId, employeeId);
+    if (grant && !grant.standIn) {
+      return { ...person, roleName: grant.roleName, onBehalf: false };
     }
     const own =
       actor.roles.find(
@@ -1832,7 +1841,7 @@ export class RequestsService {
     if (scope === 'approvals') {
       where.status = { $ne: RequestStatus.DRAFT };
       if (!actor.isHrAdmin) {
-        const mine = { $in: actor.roles.map((role) => role.id) };
+        const mine = { $in: this.approval.stepRoleIds(actor) };
         where.$or = [
           { 'route.approvers.roleId': mine },
           { 'signatures.roleId': mine },
@@ -1847,7 +1856,7 @@ export class RequestsService {
       where.status = { $ne: RequestStatus.DRAFT };
       if (!actor.isHrAdmin) {
         where['route.approvers.roleId'] = {
-          $in: actor.roles.map((role) => role.id),
+          $in: this.approval.stepRoleIds(actor),
         };
       }
     }

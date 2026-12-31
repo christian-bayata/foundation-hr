@@ -1,4 +1,5 @@
 import {
+  IsMongoId,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -19,6 +20,18 @@ export class UpdateDepartmentDto {
   @IsString()
   @IsOptional()
   headOfDepartmentId?: string | null;
+
+  /** The role the current HOD moves to when they are replaced or removed. */
+  @IsMongoId({
+    message: 'Previous head new role ID must be a valid MongoDB ID.',
+  })
+  @IsOptional()
+  previousHeadNewRoleId?: string;
+
+  /** The parent department's id. */
+  @IsString()
+  @IsOptional()
+  parentDepartmentId?: string | null;
 
   @IsString()
   @IsOptional()

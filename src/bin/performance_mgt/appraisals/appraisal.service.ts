@@ -20,7 +20,7 @@ import { CycleRepository } from '../cycles/cycle.repository';
 import { CycleService } from '../cycles/cycle.service';
 import { GoalRepository } from '../goals/goal.repository';
 import type { Settings } from '../settings/settings.defaults';
-import { Actor, canReadAll } from '../shared/access/actor';
+import { Actor, canReadAll, departmentClause } from '../shared/access/actor';
 import { ExportRequest, ExportService } from '../shared/access/export.service';
 import { ActivityEntity } from '../shared/activity/activity.schema';
 import {
@@ -500,7 +500,7 @@ export class AppraisalService implements OnModuleInit {
       return forbidden(
         'Use your self-assessment or acknowledgement to comment',
       );
-    if (actor.isViewer)
+    if (actor.isViewer || viewer === 'head')
       return forbidden('You can read this appraisal but not comment on it');
     const comment = {
       id: newId(),
@@ -839,11 +839,7 @@ export class AppraisalService implements OnModuleInit {
     });
   }
 
-  async tell(
-    actor: Actor | string,
-    ids: (string | null)[],
-    message: Message,
-  ) {
+  async tell(actor: Actor | string, ids: (string | null)[], message: Message) {
     const directory = await this.people.directory(
       typeof actor === 'string' ? actor : actor.organizationId,
     );
@@ -880,6 +876,7 @@ export class AppraisalService implements OnModuleInit {
         { 'person.id': actor.id },
         { managerId: actor.id },
         { secondReviewerId: actor.id },
+        ...departmentClause(actor),
       ];
     if (query.departmentId) where['person.departmentId'] = query.departmentId;
     if (query.managerId)

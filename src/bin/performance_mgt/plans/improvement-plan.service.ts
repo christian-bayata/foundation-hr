@@ -2,7 +2,12 @@ import { Injectable, OnModuleInit } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { buildEmail } from '../../../email/email';
 import { PerformanceSettingsService } from '../settings/settings.service';
-import { Actor, canReadAll } from '../shared/access/actor';
+import {
+  Actor,
+  canReadAll,
+  canReadPerson,
+  departmentClause,
+} from '../shared/access/actor';
 import { ExportRequest, ExportService } from '../shared/access/export.service';
 import { ActivityEntity } from '../shared/activity/activity.schema';
 import {
@@ -66,7 +71,8 @@ export class ImprovementPlanService implements OnModuleInit {
     const where: Record<string, any> = query.status
       ? { status: query.status }
       : {};
-    if (!canReadAll(actor)) where.requestedById = actor.id;
+    if (!canReadAll(actor))
+      where.$or = [{ requestedById: actor.id }, ...departmentClause(actor)];
     where['person.id'] = { $ne: actor.id };
     const items = await this.requests.find(actor.organizationId, where, {
       sort: { createdAt: -1 },
@@ -178,7 +184,7 @@ export class ImprovementPlanService implements OnModuleInit {
       sort: { createdAt: -1 },
     });
     const rows = plans
-      .filter((plan) => this.canSee(actor, plan))
+      .filter((plan) => this.canRead(actor, plan))
       .filter((plan) =>
         matches(query.search, plan.person.name, plan.managerName),
       )
@@ -194,11 +200,11 @@ export class ImprovementPlanService implements OnModuleInit {
   }
 
   async retrieve(actor: Actor, id: string) {
-    return this.view(actor, await this.load(actor, id), new Date());
+    return this.view(actor, await this.loadToRead(actor, id), new Date());
   }
 
   async listActivity(actor: Actor, query: ActivityQuery & { planId: string }) {
-    await this.load(actor, query.planId);
+    await this.loadToRead(actor, query.planId);
     return this.activity.list(
       actor,
       { entity: ActivityEntity.IMPROVEMENT_PLAN, entityId: query.planId },
@@ -889,6 +895,14 @@ export class ImprovementPlanService implements OnModuleInit {
     );
   }
 
+  /** Adds the HOD, who reads the plans of their department once they start. */
+  private canRead(actor: Actor, plan: ImprovementPlan): boolean {
+    return (
+      this.canSee(actor, plan) ||
+      (plan.status !== 'draft' && canReadPerson(actor, plan.person.id))
+    );
+  }
+
   private view(actor: Actor, plan: StoredPlan, now: Date) {
     const running = ['active', 'awaiting_acknowledgement'].includes(
       plan.status,
@@ -913,6 +927,15 @@ export class ImprovementPlanService implements OnModuleInit {
       (await this.plans.findById(actor.organizationId, id)) ??
       notFound('Improvement plan not found');
     return this.canSee(actor, plan)
+      ? plan
+      : forbidden('You cannot see this plan');
+  }
+
+  private async loadToRead(actor: Actor, id: string): Promise<StoredPlan> {
+    const plan =
+      (await this.plans.findById(actor.organizationId, id)) ??
+      notFound('Improvement plan not found');
+    return this.canRead(actor, plan)
       ? plan
       : forbidden('You cannot see this plan');
   }

@@ -111,6 +111,7 @@ import {
   AddSingleDepartmentDto,
 } from '../organisation/dto/add-department.dto';
 import { AppResponse } from '../../../../common/response/app-response';
+import { HeadOfDepartmentService } from '../access-control/head-of-department.service';
 import { InviteeUserRepository } from '../access-control/repository/invitee-user.repository';
 import { UserRoleRepository } from '../access-control/repository/user-role.repository';
 import { AuthUtility } from '../../auth/auth.utility';
@@ -286,6 +287,8 @@ export class SettingsDomainOrganisationService {
     private readonly inviteeUserRepository: InviteeUserRepository,
     @Inject(UserRoleRepository)
     private readonly userRoleRepository: UserRoleRepository,
+    @Inject(HeadOfDepartmentService)
+    private readonly heads: HeadOfDepartmentService,
   ) {}
 
   /**
@@ -310,7 +313,6 @@ export class SettingsDomainOrganisationService {
       await this.addDepartments(organizationId, {
         departments: missingDepartments.map((name) => ({
           name,
-          headOfDepartmentId: null,
           parentCode: null,
         })) as AddDepartmentsDto['departments'],
       });
@@ -625,9 +627,7 @@ export class SettingsDomainOrganisationService {
    * @param organizationId - The organization to scope the query to
    * @returns {Promise<any[]>}
    */
-  async getOrganisationHierarchy(
-    organizationId: string,
-  ): Promise<any[]> {
+  async getOrganisationHierarchy(organizationId: string): Promise<any[]> {
     try {
       const [employees, departments, jobTitles] = await Promise.all([
         this.employeeService.getOrganisationHierarchy(organizationId),
@@ -706,10 +706,7 @@ export class SettingsDomainOrganisationService {
           );
         }
         // An entry naming neither field unassigns the supervisor.
-        if (
-          dto.supervisorId !== undefined ||
-          dto.lineManagerId === undefined
-        ) {
+        if (dto.supervisorId !== undefined || dto.lineManagerId === undefined) {
           result = await this.employeeService.updateSupervisor(
             dto.employeeId,
             dto.supervisorId ?? null,
@@ -1598,12 +1595,8 @@ export class SettingsDomainOrganisationService {
       );
       const systemStepsMoved =
         requestedSystemIds.length > 0 &&
-        (requestedSystemIds.some(
-          (id, index) => uniqueStepIds[index] !== id,
-        ) ||
-          requestedSystemIds.some(
-            (id, index) => systemStepIds[index] !== id,
-          ));
+        (requestedSystemIds.some((id, index) => uniqueStepIds[index] !== id) ||
+          requestedSystemIds.some((id, index) => systemStepIds[index] !== id));
 
       if (systemStepsMoved) {
         AppResponse.error({
@@ -1621,8 +1614,7 @@ export class SettingsDomainOrganisationService {
         });
 
       const remaining = steps.filter(
-        (step) =>
-          !step.isSystem && !uniqueStepIds.includes(String(step._id)),
+        (step) => !step.isSystem && !uniqueStepIds.includes(String(step._id)),
       );
 
       current[type] = [
@@ -2877,9 +2869,10 @@ export class SettingsDomainOrganisationService {
   /**
    * @Responsibility: Update a single department matched by its unique code.
    * Only the fields present in the payload are applied; omitted fields keep
-   * their current values. An explicit null clears headOfDepartmentId /
-   * parentCode. Parent references are resolved against the organization's
-   * existing departments by code or name; an unresolvable or self-referencing
+   * their current values. A new headOfDepartmentId gives that person the HOD
+   * role and moves the old HOD to previousHeadNewRoleId; null removes the HOD.
+   * An explicit null clears the parent. Parent references are resolved against the organization's
+   * existing departments by id, code or name; an unresolvable or self-referencing
    * parent never blocks the update and falls back to null.
    *
    * @param organizationId - The organization to scope the update to
@@ -2887,13 +2880,15 @@ export class SettingsDomainOrganisationService {
    * @param dto - Partial department payload
    * @returns {Promise<OrganizationDepartment>}
    *
-   * @throws {400} Duplicate department name
+   * @throws {400} Duplicate department name, the new HOD is not in the
+   * department, or the old HOD has no new role
    * @throws {404} Organization or department not found
    */
   async updateDepartments(
     organizationId: string,
     code: string,
     updateDepartmentDto: UpdateDepartmentDto,
+    actorId?: string,
   ): Promise<string> {
     try {
       const found = await this.organizationRepository.findOrg({
@@ -2917,8 +2912,14 @@ export class SettingsDomainOrganisationService {
         });
       }
 
-      const { parentCode, ...fields } = updateDepartmentDto;
-      const update: Partial<OrganizationDepartment> = this.definedOnly(fields);
+      // Picked field by field: the request body is not whitelisted.
+      const { headOfDepartmentId, previousHeadNewRoleId } = updateDepartmentDto;
+      const fields = { name: updateDepartmentDto.name };
+      const parentCode =
+        updateDepartmentDto.parentDepartmentId !== undefined
+          ? updateDepartmentDto.parentDepartmentId
+          : updateDepartmentDto.parentCode;
+      const update: Partial<OrganizationDepartment> = {};
 
       if (fields.name !== undefined || parentCode) {
         const id = String(department!._id);
@@ -2947,6 +2948,7 @@ export class SettingsDomainOrganisationService {
           const key = parentCode.trim().toLowerCase();
           const parent = others.find(
             (other) =>
+              String(other._id) === key ||
               other.code.toLowerCase() === key ||
               other.name.toLowerCase() === key,
           );
@@ -2962,13 +2964,27 @@ export class SettingsDomainOrganisationService {
         update.parentDepartmentId = null;
       }
 
-      await this.organizationDepartmentRepository.updateOrgDept(
-        {
+      // Everything is checked by now, so a refusal changes nothing.
+      if (headOfDepartmentId !== undefined) {
+        const applyHead = await this.heads.changeHead(
           organizationId,
-          code,
-        },
-        update,
-      );
+          department!,
+          headOfDepartmentId || null,
+          previousHeadNewRoleId,
+          actorId,
+        );
+        await applyHead();
+      }
+
+      if (Object.keys(update).length > 0) {
+        await this.organizationDepartmentRepository.updateOrgDept(
+          {
+            organizationId,
+            code,
+          },
+          update,
+        );
+      }
 
       this.logger.log(`Updated department ${code} for org ${organizationId}`);
       return 'Updated department';
@@ -3010,8 +3026,8 @@ export class SettingsDomainOrganisationService {
 
       const incoming = (dto.departments ?? []).map((dept) => ({
         name: dept.name.trim(),
-        headOfDepartmentId: dept.headOfDepartmentId ?? null,
-        parentCode: dept.parentCode?.trim() || null,
+        parentCode:
+          (dept.parentDepartmentId ?? dept.parentCode)?.trim() || null,
       }));
 
       if (incoming.length === 0) {
@@ -3053,14 +3069,26 @@ export class SettingsDomainOrganisationService {
    * @param code - code query param
    * @returns {Promise<string>}
    *
-   * @throws {400} Duplicate department name (in payload or already exists)
-   * @throws {404} Organization not found
+   * @throws {400} The department has an HOD
    */
   async deleteDepartments(
     organizationId: string,
     code: string,
   ): Promise<string> {
     try {
+      const department = await this.organizationDepartmentRepository.findByCode(
+        organizationId,
+        code,
+      );
+      if (
+        department &&
+        (await this.heads.currentHead(organizationId, department))
+      ) {
+        AppResponse.error({
+          message: `${department.name} has an HOD. Remove them as HOD before deleting it.`,
+          status: HttpStatus.BAD_REQUEST,
+        });
+      }
       await this.organizationDepartmentRepository.deleteOrgDepartment({
         organizationId,
         code,
@@ -3104,7 +3132,6 @@ export class SettingsDomainOrganisationService {
     organizationId: string,
     incoming: {
       name: string;
-      headOfDepartmentId: string | null;
       parentCode: string | null;
     }[],
     existing: OrganizationDepartment[] = [],
@@ -3142,7 +3169,9 @@ export class SettingsDomainOrganisationService {
     // Build parent lookup: existing (by name + by code) + incoming siblings
     const combinedByName = new Map<string, { id: Types.ObjectId }>();
     const combinedByCode = new Map<string, { id: Types.ObjectId }>();
+    const combinedById = new Map<string, { id: Types.ObjectId }>();
     for (const dept of existing) {
+      combinedById.set(String(dept._id), { id: dept._id as Types.ObjectId });
       combinedByName.set(dept.name.toLowerCase(), {
         id: dept._id as Types.ObjectId,
       });
@@ -3161,7 +3190,10 @@ export class SettingsDomainOrganisationService {
       if (parentCode != null) {
         const key = parentCode.toLowerCase();
         const parent =
-          combinedByName.get(key) ?? combinedByCode.get(key) ?? null;
+          combinedByName.get(key) ??
+          combinedByCode.get(key) ??
+          combinedById.get(key) ??
+          null;
         if (!parent) {
           this.logger.warn(
             `Unresolvable parent code "${parentCode}" for department "${department.name}" — ignoring parent`,
@@ -3179,7 +3211,8 @@ export class SettingsDomainOrganisationService {
         organizationId,
         code,
         name: department.name,
-        headOfDepartmentId: department.headOfDepartmentId,
+        // Set only by giving someone the HOD role.
+        headOfDepartmentId: null,
         parentDepartmentId,
       } as OrganizationDepartment;
     });
@@ -5848,7 +5881,10 @@ export class SettingsDomainOrganisationService {
       );
       if (!exists) {
         current.internalVerifications.push({
-          id: this.uniqueOffboardingItemId(current.internalVerifications, label),
+          id: this.uniqueOffboardingItemId(
+            current.internalVerifications,
+            label,
+          ),
           label,
           description: dto.description?.trim() || null,
           selected: true,

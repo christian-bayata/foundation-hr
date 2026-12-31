@@ -6,7 +6,7 @@ import { employeesCanSee } from '../cycles/cycle.rules';
 import type { Cycle } from '../cycles/cycle.schema';
 import { CycleService } from '../cycles/cycle.service';
 import { PlanRequestRepository } from '../plans/plan-request.schema';
-import { Actor, canReadAll } from '../shared/access/actor';
+import { Actor, canReadAll, canReadPerson } from '../shared/access/actor';
 import { ActivityEntity } from '../shared/activity/activity.schema';
 import { ActivityService } from '../shared/activity/activity.service';
 import { JobsService } from '../shared/jobs/jobs.service';
@@ -484,11 +484,12 @@ export class ReleaseService implements OnModuleInit {
     actor: Actor,
     appeal: Appeal,
     manages: boolean,
-  ): 'employee' | 'reviewer' | 'manager' | 'admin' | null {
+  ): 'employee' | 'reviewer' | 'manager' | 'admin' | 'head' | null {
     if (appeal.person.id === actor.id) return 'employee';
     if (appeal.reviewerId === actor.id) return 'reviewer';
     if (canReadAll(actor)) return 'admin';
-    return manages ? 'manager' : null;
+    if (manages) return 'manager';
+    return canReadPerson(actor, appeal.person.id) ? 'head' : null;
   }
 
   private viewAppeal(

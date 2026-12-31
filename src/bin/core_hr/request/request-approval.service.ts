@@ -10,6 +10,7 @@ import { RoleRepository } from '../../generic/setting/access-control/repository/
 import { UserRoleRepository } from '../../generic/setting/access-control/repository/user-role.repository';
 import { RequestTypeDirection } from '../../generic/setting/request-management/enum/request-management.enum';
 import { EmployeeRepository } from '../employee/repository/employee.repository';
+import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
 import { OrganizationRepository } from '../organization/repository/organization.repository';
 import { RequestTypeConfig } from './entity/request-flow.schema';
 import {
@@ -37,6 +38,16 @@ export interface RoleInfo {
   infoAccess: InfoAccess;
 }
 
+/** The steps of one role a person may act on, and for which employees. */
+export interface StepGrant {
+  roleId: string;
+  roleName: string;
+  /** Null means every employee. */
+  employeeIds: string[] | null;
+  /** HR standing in for an HOD on the HOD's own requests. */
+  standIn?: boolean;
+}
+
 /** What one identity may do with requests. */
 export interface RequestActor {
   userId: string;
@@ -45,12 +56,17 @@ export interface RequestActor {
   /** Employees who report to this person. */
   reportIds: string[];
   isHrAdmin: boolean;
+  /** Derived from `roles` and `reportIds` when missing. */
+  grants?: StepGrant[];
+  /** Everyone in this person's own department, them included. */
+  departmentIds?: string[];
 }
 
 interface Subject {
   employeeId: string;
   lineManagerId: string | null;
   supervisorId: string | null;
+  departmentCode?: string | null;
 }
 
 type MongoFilter = QueryFilter<EmployeeRequestDocument>;
@@ -78,6 +94,8 @@ export class RequestApprovalService {
     private readonly routeRepository: ApprovalRouteRepository,
     @Inject(RequestSettingsRepository)
     private readonly settingsRepository: RequestSettingsRepository,
+    @Inject(OrganizationDepartmentRepository)
+    private readonly departmentRepository: OrganizationDepartmentRepository,
   ) {}
 
   async roles(organizationId: string): Promise<RoleInfo[]> {
@@ -175,7 +193,7 @@ export class RequestApprovalService {
     }
 
     const roles = all.filter((role) => held.has(role.id));
-    return {
+    const actor: RequestActor = {
       userId,
       employeeId,
       roles,
@@ -186,6 +204,232 @@ export class RequestApprovalService {
           role.parentSystemRole === SystemRole.COMPANY_OWNER,
       ),
     };
+    // An admin token may not say which employee they are; nobody may approve
+    // their own request either way.
+    const own =
+      employeeId ??
+      (adminUserId && roles.length > 0
+        ? await this.employeeOf(organizationId, adminUserId).then((item) =>
+            item ? String(item._id) : null,
+          )
+        : null);
+    actor.departmentIds = roles.some(
+      (role) => role.infoAccess === InfoAccess.DEPARTMENT,
+    )
+      ? await this.colleagueIds(organizationId, own)
+      : [];
+    actor.grants = await this.grants(
+      organizationId,
+      actor,
+      all,
+      adminUserId,
+      own,
+    );
+    return actor;
+  }
+
+  /**
+   * The steps this person may act on:
+   * - Line Manager: whoever has them as `supervisorId`, whatever role they hold.
+   *   An employee without one falls back to the Line Manager in `lineManagerId`.
+   * - HOD: their department, except themselves. HR acts on an HOD's own requests.
+   * - other roles they hold, limited by the role's info access.
+   */
+  private async grants(
+    organizationId: string,
+    actor: RequestActor,
+    all: RoleInfo[],
+    adminUserId: string | null,
+    ownEmployeeId: string | null,
+  ): Promise<StepGrant[]> {
+    const others = (ids: string[]) => ids.filter((id) => id !== ownEmployeeId);
+    const isAdmin = actor.roles.some(
+      (role) => role.parentSystemRole !== SystemRole.EMPLOYEE,
+    );
+
+    const grants: StepGrant[] = [];
+    for (const role of all) {
+      const holds = actor.roles.includes(role);
+      const grant = (employeeIds: string[] | null, standIn = false) =>
+        grants.push({
+          roleId: role.id,
+          roleName: role.name,
+          employeeIds,
+          ...(standIn ? { standIn } : {}),
+        });
+
+      if (this.isStep(role, SystemRole.DEPT_MANAGER)) {
+        if (!adminUserId || !isAdmin) continue;
+        const reports = await this.employeeRepository.findIds({
+          organizationId,
+          $or: [
+            { supervisorId: adminUserId },
+            ...(holds && ownEmployeeId
+              ? [{ supervisorId: null, lineManagerId: ownEmployeeId }]
+              : []),
+          ],
+        });
+        if (reports.length > 0 || holds) grant(others(reports));
+      } else if (this.isStep(role, SystemRole.HEAD_OF_DEPARTMENT)) {
+        if (!adminUserId) continue;
+        if (holds) {
+          const codes = (await this.departments(organizationId))
+            .filter((item) => item.headOfDepartmentId === adminUserId)
+            .map((item) => item.code);
+          grant(
+            codes.length > 0
+              ? others(
+                  await this.employeeRepository.findIds({
+                    organizationId,
+                    departmentCode: { $in: codes },
+                  }),
+                )
+              : [],
+          );
+        }
+        if (
+          actor.isHrAdmin &&
+          (await this.hrHolders(organizationId, all)).includes(adminUserId)
+        ) {
+          grant(await this.headEmployeeIds(organizationId, role), true);
+        }
+      } else if (holds) {
+        grant(
+          role.infoAccess === InfoAccess.DIRECT_REPORTS_ONLY
+            ? actor.reportIds
+            : role.infoAccess === InfoAccess.DEPARTMENT
+              ? others(actor.departmentIds ?? [])
+              : null,
+        );
+      }
+    }
+    return grants;
+  }
+
+  /** The built-in role whose step is routed by reporting line or department. */
+  private isStep(role: RoleInfo, key: SystemRole): boolean {
+    return role.isSystemRole && role.parentSystemRole === key;
+  }
+
+  private async departments(organizationId: string) {
+    return (
+      (await this.departmentRepository.findByOrganization(organizationId)) ?? []
+    );
+  }
+
+  /** Everyone in the same department as an employee. */
+  private async colleagueIds(
+    organizationId: string,
+    employeeId: string | null,
+  ): Promise<string[]> {
+    const own = employeeId
+      ? await this.employeeRepository.findById(employeeId)
+      : null;
+    return own?.departmentCode
+      ? this.employeeRepository.findIds({
+          organizationId,
+          departmentCode: own.departmentCode,
+        })
+      : [];
+  }
+
+  /** Active holders of a role, by user id. */
+  private async holders(
+    organizationId: string,
+    roleIds: string[],
+  ): Promise<string[]> {
+    const assignments =
+      await this.userRoleRepository.findByOrganization(organizationId);
+    return assignments
+      .filter(grantsAccess)
+      .filter((assignment) => roleIds.includes(String(assignment.roleId)))
+      .map((assignment) => assignment.userId);
+  }
+
+  /** Who acts for HR: the HR Admins, or the owner when there are none. */
+  private async hrHolders(
+    organizationId: string,
+    roles: RoleInfo[],
+  ): Promise<string[]> {
+    const admins = await this.holders(
+      organizationId,
+      roles
+        .filter((role) => role.parentSystemRole === SystemRole.HR_ADMIN)
+        .map((role) => role.id),
+    );
+    if (admins.length > 0) return [...new Set(admins)];
+    const owner = await this.ownerId(organizationId);
+    return owner ? [owner] : [];
+  }
+
+  private async ownerId(organizationId: string): Promise<string | null> {
+    const organization = await this.organizationRepository.findOrg(
+      { _id: organizationId },
+      'ownerId',
+    );
+    return organization?.ownerId ? String(organization.ownerId) : null;
+  }
+
+  /** The employee behind an admin account, linked by email. */
+  private async employeeOf(organizationId: string, userId: string) {
+    const admin = await this.userRepository.findUser({ _id: userId }, 'email');
+    return admin
+      ? this.employeeRepository.findOne({ email: admin.email, organizationId })
+      : null;
+  }
+
+  /** The employee records of every current HOD. */
+  private async headEmployeeIds(
+    organizationId: string,
+    role: RoleInfo,
+  ): Promise<string[]> {
+    const holders = await this.holders(organizationId, [role.id]);
+    const heads = (await this.departments(organizationId))
+      .map((item) => item.headOfDepartmentId)
+      .filter((id): id is string => !!id && holders.includes(id));
+    const records = await Promise.all(
+      heads.map((id) => this.employeeOf(organizationId, id)),
+    );
+    return records.flatMap((item) => (item ? [String(item._id)] : []));
+  }
+
+  private grantsOf(actor: RequestActor): StepGrant[] {
+    return (
+      actor.grants ??
+      actor.roles.map((role) => ({
+        roleId: role.id,
+        roleName: role.name,
+        employeeIds:
+          role.infoAccess === InfoAccess.DIRECT_REPORTS_ONLY
+            ? actor.reportIds
+            : role.infoAccess === InfoAccess.DEPARTMENT
+              ? (actor.departmentIds ?? [])
+              : null,
+      }))
+    );
+  }
+
+  /** The grant that lets the actor act on a role's step for this employee. */
+  grantFor(
+    actor: RequestActor,
+    roleId: string,
+    subjectEmployeeId: string,
+  ): StepGrant | undefined {
+    return this.grantsOf(actor).find(
+      (grant) =>
+        grant.roleId === roleId &&
+        (!grant.employeeIds || grant.employeeIds.includes(subjectEmployeeId)),
+    );
+  }
+
+  /** Every role whose steps the actor may act on for someone. */
+  stepRoleIds(actor: RequestActor): string[] {
+    return [
+      ...new Set([
+        ...actor.roles.map((role) => role.id),
+        ...this.grantsOf(actor).map((grant) => grant.roleId),
+      ]),
+    ];
   }
 
   private async reportIds(
@@ -212,18 +456,13 @@ export class RequestApprovalService {
     );
   }
 
-  /** Holds the role and, for direct-report roles, manages the employee. */
+  /** May act on this role's steps for the employee. */
   canActAs(
     actor: RequestActor,
     roleId: string,
     subjectEmployeeId: string,
   ): boolean {
-    const role = actor.roles.find((item) => item.id === roleId);
-    if (!role) return false;
-    return (
-      role.infoAccess !== InfoAccess.DIRECT_REPORTS_ONLY ||
-      actor.reportIds.includes(subjectEmployeeId)
-    );
+    return !!this.grantFor(actor, roleId, subjectEmployeeId);
   }
 
   /** The admin user ids who can act on a role step for this employee. */
@@ -232,20 +471,31 @@ export class RequestApprovalService {
     role: RoleInfo,
     subject: Subject,
   ): Promise<string[]> {
-    const assignments =
-      await this.userRoleRepository.findByOrganization(organizationId);
-    const holders = new Set(
-      assignments
-        .filter(grantsAccess)
-        .filter((assignment) => String(assignment.roleId) === role.id)
-        .map((assignment) => assignment.userId),
-    );
+    if (this.isStep(role, SystemRole.DEPT_MANAGER) && subject.supervisorId) {
+      return this.supervisorOf(organizationId, subject);
+    }
+    if (this.isStep(role, SystemRole.HEAD_OF_DEPARTMENT)) {
+      return this.headOf(organizationId, role, subject);
+    }
+
+    const holders = new Set(await this.holders(organizationId, [role.id]));
     if (role.parentSystemRole === SystemRole.COMPANY_OWNER) {
-      const organization = await this.organizationRepository.findOrg(
-        { _id: organizationId },
-        'ownerId',
-      );
-      if (organization?.ownerId) holders.add(String(organization.ownerId));
+      const owner = await this.ownerId(organizationId);
+      if (owner) holders.add(owner);
+    }
+    if (role.infoAccess === InfoAccess.DEPARTMENT) {
+      const colleagues: string[] = [];
+      for (const userId of holders) {
+        const own = await this.employeeOf(organizationId, userId);
+        if (
+          own?.departmentCode &&
+          own.departmentCode === subject.departmentCode &&
+          String(own._id) !== subject.employeeId
+        ) {
+          colleagues.push(userId);
+        }
+      }
+      return colleagues;
     }
     if (role.infoAccess !== InfoAccess.DIRECT_REPORTS_ONLY) {
       return [...holders];
@@ -258,21 +508,57 @@ export class RequestApprovalService {
         continue;
       }
       if (!subject.lineManagerId) continue;
-      const admin = await this.userRepository.findUser(
-        { _id: userId },
-        'email',
-      );
-      const own = admin
-        ? await this.employeeRepository.findOne({
-            email: admin.email,
-            organizationId,
-          })
-        : null;
+      const own = await this.employeeOf(organizationId, userId);
       if (own && String(own._id) === subject.lineManagerId) {
         managers.push(userId);
       }
     }
     return managers;
+  }
+
+  /** The person in `supervisorId`, whatever role they hold, while an admin. */
+  private async supervisorOf(
+    organizationId: string,
+    subject: Subject,
+  ): Promise<string[]> {
+    const userId = subject.supervisorId!;
+    const assignments =
+      await this.userRoleRepository.findByOrganization(organizationId);
+    const active =
+      assignments.some(
+        (assignment) =>
+          assignment.userId === userId && grantsAccess(assignment),
+      ) || (await this.ownerId(organizationId)) === userId;
+    if (!active) return [];
+    const own = await this.employeeOf(organizationId, userId);
+    return own && String(own._id) === subject.employeeId ? [] : [userId];
+  }
+
+  /**
+   * The HOD of the employee's department. HR acts on the HOD's own requests, so
+   * nobody approves their own.
+   */
+  private async headOf(
+    organizationId: string,
+    role: RoleInfo,
+    subject: Subject,
+  ): Promise<string[]> {
+    const department = subject.departmentCode
+      ? (await this.departments(organizationId)).find(
+          (item) => item.code === subject.departmentCode,
+        )
+      : undefined;
+    const headId = department?.headOfDepartmentId;
+    if (
+      !headId ||
+      !(await this.holders(organizationId, [role.id])).includes(headId)
+    ) {
+      return [];
+    }
+    const own = await this.employeeOf(organizationId, headId);
+    return own && String(own._id) === subject.employeeId
+      ? this.hrHolders(organizationId, await this.roles(organizationId))
+      : [headId];
   }
 
   async subject(employeeId: string): Promise<Subject> {
@@ -281,6 +567,7 @@ export class RequestApprovalService {
       employeeId,
       lineManagerId: employee?.lineManagerId ?? null,
       supervisorId: employee?.supervisorId ?? null,
+      departmentCode: employee?.departmentCode ?? null,
     };
   }
 
@@ -613,16 +900,20 @@ export class RequestApprovalService {
     actor: RequestActor,
     path: 'steps.approverRoleId' | 'waitingOn.roleId',
   ): Record<string, unknown>[] {
-    const direct = actor.roles.filter(
-      (role) => role.infoAccess === InfoAccess.DIRECT_REPORTS_ONLY,
-    );
-    const everyone = actor.roles.filter((role) => !direct.includes(role));
+    const everyone: string[] = [];
+    const limited = new Map<string[], string[]>();
+    for (const { roleId, employeeIds } of this.grantsOf(actor)) {
+      if (!employeeIds) everyone.push(roleId);
+      else {
+        limited.set(employeeIds, [...(limited.get(employeeIds) ?? []), roleId]);
+      }
+    }
     return [
-      { [path]: { $in: everyone.map((role) => role.id) } },
-      {
-        [path]: { $in: direct.map((role) => role.id) },
-        employeeId: { $in: actor.reportIds },
-      },
+      { [path]: { $in: everyone } },
+      ...[...limited].map(([employeeIds, roleIds]) => ({
+        [path]: { $in: roleIds },
+        employeeId: { $in: employeeIds },
+      })),
     ];
   }
 
@@ -681,12 +972,17 @@ export class RequestApprovalService {
         message = 'You can only raise this request for yourself';
       }
     } else if (
-      roles.every(
-        (role) => role.infoAccess === InfoAccess.DIRECT_REPORTS_ONLY,
-      ) &&
-      !actor.reportIds.includes(employeeId)
+      !roles.some((role) =>
+        role.infoAccess === InfoAccess.DIRECT_REPORTS_ONLY
+          ? actor.reportIds.includes(employeeId)
+          : role.infoAccess === InfoAccess.DEPARTMENT
+            ? (actor.departmentIds ?? []).includes(employeeId)
+            : true,
+      )
     ) {
-      message = 'You can only raise this request for your direct reports';
+      message = roles.some((role) => role.infoAccess === InfoAccess.DEPARTMENT)
+        ? 'You can only raise this request for people in your department'
+        : 'You can only raise this request for your direct reports';
     }
 
     if (message) {

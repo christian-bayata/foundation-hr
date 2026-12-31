@@ -2,10 +2,17 @@ import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { isValidObjectId } from 'mongoose';
 import { AppResponse } from '../../../common/response/app-response';
 import type { CurrentUser as ICurrentUser } from '../../../common';
+import { MssContext } from '../../../common/mss/mss-context';
+import {
+  DepartmentMovePlan,
+  HeadOfDepartmentService,
+  ReplacedHead,
+} from '../../generic/setting/access-control/head-of-department.service';
 import { UserRepository } from '../../generic/auth/repository/user.repository';
 import { JobTitleRepository } from '../organization/repository/job-title.repository';
 import { OrganizationDepartmentRepository } from '../organization/repository/organization-department.repository';
 import { RoleChangeDto, SalaryChangeDto } from './dto/employee-change.dto';
+import { EmployeeDocument } from './entity/employee.schema';
 import { EmployeeChange } from './entity/employee-change.schema';
 import {
   EmployeeChangeAction,
@@ -14,6 +21,12 @@ import {
 import { isRealDate } from './employee-change.utility';
 import { EmployeeChangeRepository } from './repository/employee-change.repository';
 import { EmployeeRepository } from './repository/employee.repository';
+
+/** What an HOD's change of department may carry. */
+export interface HeadMove {
+  newRoleId?: string;
+  replacedHeads?: ReplacedHead[];
+}
 
 @Injectable()
 export class EmployeeChangeService {
@@ -30,6 +43,8 @@ export class EmployeeChangeService {
     private readonly departmentRepository: OrganizationDepartmentRepository,
     @Inject(UserRepository)
     private readonly userRepository: UserRepository,
+    @Inject(HeadOfDepartmentService)
+    private readonly heads: HeadOfDepartmentService,
   ) {}
 
   /** Effective date of the employee's latest promotion, or null when never promoted. */
@@ -76,6 +91,9 @@ export class EmployeeChangeService {
         employee.departmentCode,
       );
       const actor = await this.resolveActor(user);
+      if (employee.departmentCode !== dto.departmentCode) {
+        await this.moveHead(employee, dto.departmentCode, dto, user);
+      }
 
       await this.employeeRepository.updateById(employeeId, {
         jobTitleCode: dto.jobTitleCode,
@@ -103,6 +121,95 @@ export class EmployeeChangeService {
       AppResponse.error(error);
       throw error;
     }
+  }
+
+  /**
+   * @Responsibility: Move an employee to another department, logged as a role
+   * change. Does nothing when they are already in it.
+   *
+   * @throws {400} Unknown department, or an HOD without a new role
+   * @throws {403} The user is not an admin, or may not move this employee there
+   */
+  async changeDepartment(
+    employee: EmployeeDocument,
+    departmentRef: string,
+    move: HeadMove,
+    user: ICurrentUser,
+  ): Promise<void> {
+    const organizationId = employee.organizationId ?? user.organizationId!;
+    const department = (
+      (await this.departmentRepository.findByOrganization(organizationId)) ?? []
+    ).find(
+      (item) =>
+        String(item._id) === departmentRef || item.code === departmentRef,
+    );
+    if (!department) this.fail('That department does not exist.');
+    if (department!.code === employee.departmentCode) return;
+
+    if (!user.adminUserId) {
+      AppResponse.error({
+        message: 'Only an administrator can change the department.',
+        status: HttpStatus.FORBIDDEN,
+      });
+    }
+
+    const from = await this.roleNames(
+      organizationId,
+      employee.jobTitleCode,
+      employee.departmentCode,
+    );
+    const actor = await this.resolveActor(user);
+    await this.moveHead(employee, department!.code, move, user);
+
+    const employeeId = String(employee._id);
+    await this.employeeRepository.updateById(employeeId, {
+      departmentCode: department!.code,
+    });
+    await this.changeRepository.create({
+      organizationId,
+      employeeId,
+      type: EmployeeChangeType.ROLE_CHANGE,
+      action: EmployeeChangeAction.CHANGED,
+      from,
+      to: { jobTitle: from.jobTitle, department: department!.name },
+      effectiveDate: new Date().toISOString().slice(0, 10),
+      reason: null,
+      actor,
+    });
+  }
+
+  /**
+   * @Responsibility: What has to happen before an employee's department
+   * changes: the user must be allowed to place them there, and an HOD leaves
+   * their department's top seat for the role in `newRoleId`.
+   *
+   * @throws {400} The employee is an HOD and `newRoleId` is missing
+   */
+  async moveHead(
+    employee: EmployeeDocument,
+    departmentCode: string | null,
+    move: HeadMove,
+    user?: ICurrentUser,
+  ): Promise<void> {
+    const scope = await MssContext.scope();
+    if (scope?.selfEmployeeId === String(employee._id)) {
+      AppResponse.error({
+        message: 'You cannot change your own department',
+        status: HttpStatus.FORBIDDEN,
+      });
+    }
+    await MssContext.assertOwnDepartment(departmentCode);
+
+    const organizationId = employee.organizationId ?? user?.organizationId;
+    if (!organizationId) return;
+    const plan: DepartmentMovePlan | null = await this.heads.planDepartmentMove(
+      organizationId,
+      employee,
+      await this.heads.departmentByCode(organizationId, departmentCode),
+      move,
+      user?.adminUserId ?? user?.userId,
+    );
+    await this.heads.applyDepartmentMove(organizationId, plan);
   }
 
   /** Save a new salary and log it as an increase or a decrease. */

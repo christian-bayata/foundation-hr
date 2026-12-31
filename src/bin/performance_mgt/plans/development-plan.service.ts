@@ -7,7 +7,12 @@ import {
 } from '../feedback/feedback.repository';
 import type { Settings } from '../settings/settings.defaults';
 import { PerformanceSettingsService } from '../settings/settings.service';
-import { Actor, canReadAll } from '../shared/access/actor';
+import {
+  Actor,
+  canReadAll,
+  canReadPerson,
+  departmentClause,
+} from '../shared/access/actor';
 import { ExportService } from '../shared/access/export.service';
 import { ActivityEntity } from '../shared/activity/activity.schema';
 import { ActivityService } from '../shared/activity/activity.service';
@@ -113,7 +118,11 @@ export class DevelopmentPlanService implements OnModuleInit {
     if (query.view === 'mine') where['person.id'] = actor.id;
     else if (query.view === 'team') where.managerId = actor.id;
     else if (!canReadAll(actor))
-      where.$or = [{ 'person.id': actor.id }, { managerId: actor.id }];
+      where.$or = [
+        { 'person.id': actor.id },
+        { managerId: actor.id },
+        ...departmentClause(actor),
+      ];
     const plans = await this.plans.find(actor.organizationId, where, {
       sort: { lastTouchedAt: -1 },
     });
@@ -131,7 +140,7 @@ export class DevelopmentPlanService implements OnModuleInit {
   async retrieve(actor: Actor, id: string) {
     const plan = await this.require(actor, id);
     const settings = await this.settings.get(actor.organizationId);
-    if (!this.isPart(actor, plan) && !canReadAll(actor))
+    if (!this.isPart(actor, plan) && !canReadPerson(actor, plan.person.id))
       return forbidden('You cannot see this plan');
     return this.view(actor, plan, settings);
   }

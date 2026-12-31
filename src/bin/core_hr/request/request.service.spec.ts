@@ -136,10 +136,10 @@ describe('RequestService', () => {
   };
   let requestFormValidator: {
     validate: jest.Mock<
-      (_type: RequestType, details?: Record<string, unknown>) => Record<
-        string,
-        unknown
-      >
+      (
+        _type: RequestType,
+        details?: Record<string, unknown>,
+      ) => Record<string, unknown>
     >;
   };
   let notificationService: { dispatch: jest.Mock<AnyPromiseFn> };
@@ -180,6 +180,7 @@ describe('RequestService', () => {
       { findById: nothing, findOne: nothing, findIds: none } as any,
       { findById: nothing } as any,
       { ensure: async () => ({}) } as any,
+      { findByOrganization: none } as any,
     );
     jest.spyOn(approval, 'assertCanRaise').mockImplementation(() => {});
     jest.spyOn(approval, 'canView').mockResolvedValue(true);
@@ -244,10 +245,17 @@ describe('RequestService', () => {
 
     it('names an admin with no employee record from their user account, not the employee', async () => {
       arrange();
-      userRepository.findUser.mockResolvedValue({ firstName: 'Ada', lastName: 'Admin' });
+      userRepository.findUser.mockResolvedValue({
+        firstName: 'Ada',
+        lastName: 'Admin',
+      });
       const adminId = '64f1b2c3d4e5f678901234cc';
 
-      await service.addRequest(ORG_ID, { userId: adminId, adminUserId: adminId, email: 'ada@example.com' }, dto);
+      await service.addRequest(
+        ORG_ID,
+        { userId: adminId, adminUserId: adminId, email: 'ada@example.com' },
+        dto,
+      );
 
       const created = requestRepository.create.mock.calls[0][0] as any;
       expect(created.createdBy).toEqual({
@@ -256,14 +264,21 @@ describe('RequestService', () => {
         employeeId: null,
         name: 'Ada Admin',
       });
-      expect(userRepository.findUser).toHaveBeenCalledWith({ _id: adminId }, 'firstName lastName');
+      expect(userRepository.findUser).toHaveBeenCalledWith(
+        { _id: adminId },
+        'firstName lastName',
+      );
     });
 
     it('falls back to the admin email when the user account has no name', async () => {
       arrange();
       userRepository.findUser.mockResolvedValue(null);
 
-      await service.addRequest(ORG_ID, { userId: '64f1b2c3d4e5f678901234cc', email: 'ada@example.com' }, dto);
+      await service.addRequest(
+        ORG_ID,
+        { userId: '64f1b2c3d4e5f678901234cc', email: 'ada@example.com' },
+        dto,
+      );
 
       const created = requestRepository.create.mock.calls[0][0] as any;
       expect(created.createdBy.name).toBe('ada@example.com');
@@ -273,20 +288,34 @@ describe('RequestService', () => {
       arrange();
       const managerId = '64f1b2c3d4e5f678901234dd';
 
-      await service.addRequest(ORG_ID, { userId: 'usr9', email: 'mary@example.com', employeeId: managerId }, dto);
+      await service.addRequest(
+        ORG_ID,
+        { userId: 'usr9', email: 'mary@example.com', employeeId: managerId },
+        dto,
+      );
 
       const created = requestRepository.create.mock.calls[0][0] as any;
-      expect(created.createdBy).toMatchObject({ employeeId: managerId, name: 'Mary Manager' });
+      expect(created.createdBy).toMatchObject({
+        employeeId: managerId,
+        name: 'Mary Manager',
+      });
       expect(userRepository.findUser).not.toHaveBeenCalled();
     });
 
     it('names an employee making their own request after themselves', async () => {
       arrange();
 
-      await service.addRequest(ORG_ID, { userId: 'usr1', email: 'john@example.com', employeeId: EMPLOYEE_ID }, dto);
+      await service.addRequest(
+        ORG_ID,
+        { userId: 'usr1', email: 'john@example.com', employeeId: EMPLOYEE_ID },
+        dto,
+      );
 
       const created = requestRepository.create.mock.calls[0][0] as any;
-      expect(created.createdBy).toMatchObject({ employeeId: EMPLOYEE_ID, name: 'John Doe' });
+      expect(created.createdBy).toMatchObject({
+        employeeId: EMPLOYEE_ID,
+        name: 'John Doe',
+      });
     });
   });
 
@@ -408,7 +437,9 @@ describe('RequestService', () => {
       it('still fails for other callers', async () => {
         await expect(
           service.addRequest(ORG_ID, user, dto as any),
-        ).rejects.toThrow('No request workflow configured for this request type');
+        ).rejects.toThrow(
+          'No request workflow configured for this request type',
+        );
         expect(requestRepository.create).not.toHaveBeenCalled();
       });
     });

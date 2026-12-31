@@ -38,7 +38,9 @@ const manageableRoles = (assignments: any[]): RoleGrant[] =>
 
 function rightsOf(owner: boolean, roles: RoleGrant[]) {
   const wide = roles.filter(
-    (role) => role.infoAccess !== InfoAccess.DIRECT_REPORTS_ONLY,
+    (role) =>
+      role.infoAccess !== InfoAccess.DIRECT_REPORTS_ONLY &&
+      role.infoAccess !== InfoAccess.DEPARTMENT,
   );
   const isHrLead =
     owner ||
@@ -62,8 +64,9 @@ export class AccessService {
   /**
    * Admin rights come only from the admin account a request is made with, so
    * someone who is also an employee has none while acting as the employee. A
-   * role limited to direct reports never sees the whole organization, whatever
-   * module rights it carries: those people work through their team instead.
+   * role limited to direct reports or to a department never sees the whole
+   * organization, whatever module rights it carries: those people work through
+   * their team, and an HOD also reads everyone in their department.
    */
   async resolve(user?: CurrentUser): Promise<Actor | null> {
     const organizationId = user?.organizationId;
@@ -93,6 +96,17 @@ export class AccessService {
     if (!employee && !owner && !roles.length) return null;
 
     const { isHrLead, isAdmin, isViewer } = rightsOf(owner, roles);
+    const readsDepartment =
+      !isAdmin &&
+      !isViewer &&
+      roles.some(
+        (role) =>
+          role.infoAccess === InfoAccess.DEPARTMENT && permission(role, 'view'),
+      );
+    const departmentPeople =
+      readsDepartment && employee
+        ? await this.people.colleagueIds(organizationId, employee)
+        : null;
 
     return {
       id: employee ? String(employee._id) : adminId!,
@@ -106,6 +120,7 @@ export class AccessService {
       isAdmin,
       isViewer,
       isHrLead,
+      ...(departmentPeople ? { departmentPeople } : {}),
       roleLabel: isAdmin
         ? 'Performance Admin'
         : isViewer

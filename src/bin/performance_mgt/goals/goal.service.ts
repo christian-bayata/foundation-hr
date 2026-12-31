@@ -7,7 +7,7 @@ import { Cycle, STAGE } from '../cycles/cycle.schema';
 import { CycleService } from '../cycles/cycle.service';
 import type { Settings } from '../settings/settings.defaults';
 import { perspectivesFor } from '../settings/weights.rules';
-import { Actor, canReadAll } from '../shared/access/actor';
+import { Actor, canReadAll, canReadPerson } from '../shared/access/actor';
 import { ActivityEntity } from '../shared/activity/activity.schema';
 import {
   ActivityInput,
@@ -901,7 +901,7 @@ export class GoalService {
   ): boolean {
     const person = directory.get(personId);
     return (
-      canReadAll(actor) ||
+      canReadPerson(actor, personId) ||
       personId === actor.id ||
       managerId === actor.id ||
       person?.managerId === actor.id ||
